@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(silent.to_string(), "it stayed silent");
         assert_eq!(
             silent.said().said(Tongue::brought("ko")),
-            "노드의 답이 돌아오지 않았습니다: 응답이 없습니다"
+            "컴퓨터의 응답을 받지 못했습니다: 응답이 없습니다"
         );
     }
 
@@ -122,13 +122,13 @@ mod tests {
         assert!(
             sentence
                 .said(Tongue::brought("ko"))
-                .contains("이 휴대폰의 네트워크")
+                .contains("이 휴대폰에서 접속")
         );
         assert_eq!(
             Some(sentence.english().as_str()),
             Some(
-                "Nothing answered at 127.0.0.1:33835. Check the address, and that the node is up \
-                 and reachable from this phone's network."
+                "Nothing answered at 127.0.0.1:33835. Check the address and make sure Ducktape is \
+                 running there and reachable from this phone."
             )
         );
         let other = unreachable(
@@ -138,14 +138,14 @@ mod tests {
         );
         assert_eq!(
             other.as_ref().map(|other| other.english()).as_deref(),
-            Some("Something answered at the node, but not a ducktape node. Check the address.")
+            Some("Something other than Ducktape answered at the computer. Check the address.")
         );
         assert_eq!(
             other
                 .as_ref()
                 .map(|other| other.said(Tongue::brought("ko")))
                 .as_deref(),
-            Some("이 노드에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요.")
+            Some("이 컴퓨터에서 Ducktape가 아닌 다른 프로그램이 응답했습니다. 주소를 확인하세요.")
         );
     }
 }

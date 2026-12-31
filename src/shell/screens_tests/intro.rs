@@ -31,7 +31,7 @@ fn intro(native: &mut VisualTestContext) -> bool {
 }
 
 fn launcher(native: &mut VisualTestContext) -> bool {
-    draws("TextInput", "Network name, link or address", native)
+    draws("TextInput", "Workspace name, link or address", native)
 }
 
 fn on_the_page(row: &str, native: &mut VisualTestContext) {

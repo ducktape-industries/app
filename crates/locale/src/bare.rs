@@ -46,7 +46,7 @@ const SHELLS: [&str; 5] = [
     "../host/src/render",
     "../web/src",
 ];
-const SPEAKERS: [&str; 14] = [
+const SPEAKERS: [&str; 15] = [
     "../../src",
     "../phone/src",
     "../web-shell/src",
@@ -55,6 +55,7 @@ const SPEAKERS: [&str; 14] = [
     "../av/src",
     "../noded-client/src",
     "../founding/src",
+    "../found/src",
     "../voice-call/src",
     "../push/src",
     "../wake/src",

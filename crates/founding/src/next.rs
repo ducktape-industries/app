@@ -287,12 +287,12 @@ mod tests {
         let other = sign(&body("other", vec![5; 32]));
         let elsewhere = next(&other, Some(&consent));
         assert!(
-            matches!(elsewhere, Next::Refuse(why) if why.english().contains("for other, not for pond"))
+            matches!(elsewhere, Next::Refuse(why) if why.english().contains("to other instead of pond"))
         );
         let theirs = sign(&body("pond", vec![6; 32]));
         let stranger = next(&theirs, Some(&consent));
         assert!(
-            matches!(stranger, Next::Refuse(why) if why.english().contains("other than its founder's"))
+            matches!(stranger, Next::Refuse(why) if why.english().contains("with a different account key"))
         );
         let garbled = Waiting::Sign { body: vec![1] };
         assert!(matches!(next(&garbled, Some(&consent)), Next::Refuse(_)));

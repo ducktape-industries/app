@@ -4,11 +4,12 @@
 use std::fmt;
 
 use ducktape_founding::{Consent, Next, Press, Unnamed, named, next};
+use ducktape_locale::{Phrase, phrase};
 use noded_client::wire::Waiting;
 use noded_client::wire::setup::{Input, InputKind, Named, Reply};
 use serde::{Deserialize, Serialize};
 
-pub const OLDER_NODE: &str = "This node asks for a model account the way older versions did. Update the node, then start again.";
+pub const OLDER_NODE: Phrase = phrase!(older_sign_in);
 
 /// The state an answer was made for: the founding the node counts in and how many states it has had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +97,7 @@ pub enum Step<'a> {
     /// The founding is done.
     Done,
     /// The founding can't go on from here; the sentence says why.
-    Stop(String),
+    Stop(Phrase),
 }
 
 pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Given) -> Step<'a> {
@@ -126,17 +127,15 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
         Next::Ask(Input {
             kind: InputKind::ModelAccount { .. },
             ..
-        }) => Step::Stop(OLDER_NODE.to_owned()),
+        }) => Step::Stop(OLDER_NODE),
         Next::Ask(input) => answered(input, at, given).unwrap_or(Step::Show(Shown::Input(input))),
         Next::Confirm { network, founded } => Step::Show(Shown::Key { network, founded }),
         Next::Key { network, founded } => Step::Key { network, founded },
         Next::Sign(body) => match consent {
             Some(consent) => Step::Sign { body, consent },
-            None => {
-                Step::Stop("No founder key on this machine consented to this frame.".to_owned())
-            }
+            None => Step::Stop(phrase!(not_approved)),
         },
-        Next::Refuse(why) => Step::Stop(why.english().to_string()),
+        Next::Refuse(why) => Step::Stop(why),
         Next::Done => Step::Done,
         Next::Failed(why) => Step::Show(Shown::Failed(why)),
     }
@@ -184,7 +183,7 @@ mod tests {
 
     fn text() -> Waiting {
         Waiting::Input(Input {
-            title: "Name your network".to_owned(),
+            title: "Name your workspace".to_owned(),
             caption: String::new(),
             kind: InputKind::Text {
                 default: String::new(),
@@ -299,7 +298,7 @@ mod tests {
         let old = asked(InputKind::ModelAccount { node: vec![4; 32] });
         let given = Given::default();
         let stopped = step(&old, AT, &[], &given);
-        assert_eq!(stopped, Step::Stop(OLDER_NODE.to_owned()));
+        assert_eq!(stopped, Step::Stop(OLDER_NODE));
     }
 
     #[test]

@@ -648,7 +648,7 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     let Stage::Opening(missing) = at.stage(cx) else {
         panic!("no account opened a desk")
     };
-    assert!(missing.stopped.unwrap().english().contains("no account"));
+    assert!(missing.stopped.unwrap().english().contains("No account"));
     assert!(missing.missing);
     assert!(arrived.borrow().is_empty());
     at.known(Some(4), cx);
@@ -1300,7 +1300,10 @@ fn a_resumed_founding_whose_key_is_gone_says_so_and_makes_none() {
     let Err(said) = lost else {
         panic!("a key no store holds was taken up");
     };
-    assert!(said.english().contains("no longer holds"), "{said:?}");
+    assert!(
+        said.english().contains("no longer has the account key"),
+        "{said:?}"
+    );
     let held = crate::contract::testing::held_key_for_test;
     assert!(
         !held("lost-key", crate::contract::KeyKind::MlDsa65),
@@ -1320,7 +1323,9 @@ fn a_founding_kept_by_an_older_build_finds_its_keyring_by_its_mark_or_says_its_k
     let (_, old) = futures::executor::block_on(old).expect("an older build's founder key is held");
     assert_eq!(old.public_key(), classical.public_key());
     let unmarked = futures::executor::block_on(held_founder_key(None, "mark-gone", 7));
-    assert!(unmarked.is_err_and(|said| said.said(Tongue::brought("ko")).contains("더는 없어")));
+    assert!(
+        unmarked.is_err_and(|said| said.said(Tongue::brought("ko")).contains("계정 키가 없어"))
+    );
 }
 
 #[gpui_kit::test]

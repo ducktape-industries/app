@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ducktape_founding::Consent;
+use ducktape_locale::{Tongue, say};
 use keystore::{Kind, userkey, wallet};
 use noded_client::Signer;
 use serde::{Deserialize, Serialize};
@@ -100,20 +101,12 @@ fn opened(workspace: &Path, wallet: &str, password: &str) -> Result<Arc<dyn Sign
     Ok(Arc::new(key))
 }
 
-pub fn closing(workspace: &Path, kept: &Kept, node: &str) -> String {
+pub fn closing(workspace: &Path, kept: &Kept, address: &str, t: Tongue) -> String {
     let wallet = wallet::key_file(workspace, &kept.wallet);
-    format!(
-        "The founding of {network} is done. Its node answers at {node}.\n\n\
-         Two keys nothing can bring back, not even a later release:\n\
-         - Your account's key: {wallet}, opened with its password. Lost with its 24 recovery words, the account is gone.\n\
-         - The node's key: identity.key in the node's workspace on the computer that runs it, or in the folder its --node-keys names. \
-         It is the network's only validator key. Lost, the network never makes another block. \
-         While the network runs on one computer, losing that computer loses the network, and a copy of the key does not bring it back. \
-         Once a second computer has joined, copy that file somewhere private, so the computer that is left can go on. \
-         Whoever holds a copy can decide for the network.",
-        network = kept.network,
-        wallet = wallet.display(),
-    )
+    let ready = say!(t, workspace_ready, network = kept.network, address);
+    let account = say!(t, account_key, wallet = wallet.display());
+    let computer = say!(t, computer_key);
+    format!("{ready}\n\n- {account}\n- {computer}")
 }
 
 fn record(workspace: &Path, kept: &Kept) -> Result<(), String> {
@@ -242,13 +235,27 @@ mod tests {
     fn a_done_founding_names_both_keys_and_where_each_is() {
         let workspace = tempfile::tempdir().unwrap();
         let kept = made(workspace.path(), "pond", 9, PASSWORD, seen).unwrap();
-        let said = closing(workspace.path(), &kept, "http://127.0.0.1:7070");
+        let address = "http://127.0.0.1:7070";
+        let said = closing(workspace.path(), &kept, address, Tongue::ENGLISH);
+        let korean = closing(workspace.path(), &kept, address, Tongue::brought("ko"));
+        for named in [
+            address,
+            "pond 워크스페이스",
+            "identity.key",
+            "복구 단어 24개",
+            "--node-keys",
+        ] {
+            assert!(korean.contains(named), "{named} in {korean}");
+        }
         let wallet = wallet::key_file(workspace.path(), &kept.wallet);
         for named in [
             "http://127.0.0.1:7070",
             &wallet.display().to_string(),
             "identity.key",
-            "only validator key",
+            "workspace pond",
+            "Without that key nobody can save another change",
+            "even with a copy of the key",
+            "Anyone with a copy can make decisions",
             "24 recovery words",
         ] {
             assert!(said.contains(named), "{named} in {said}");

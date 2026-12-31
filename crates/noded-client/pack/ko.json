@@ -104,16 +104,16 @@
     "노드의 상태를 묻지 않았습니다"
   ],
   "node": [
-    "the node",
-    "이 노드"
+    "the computer",
+    "이 컴퓨터"
   ],
   "node_address_is_host_and": [
-    "A node address is a host and an optional port (127.0.0.1:8844), with http:// or https:// in front if you like, and nothing else.",
-    "호스트 이름이나 IP 주소를 입력하세요. 포트 번호는 생략할 수 있습니다(예: 127.0.0.1:8844). 앞에 http://나 https://만 붙일 수 있습니다."
+    "Enter just the computer’s address, like 127.0.0.1:8844. The port and http:// or https:// are optional.",
+    "127.0.0.1:8844처럼 컴퓨터 주소만 입력하세요. 포트와 http:// 또는 https://는 생략해도 됩니다."
   ],
   "node_answered_status_sentence": [
-    "The node answered {status}: {sentence}",
-    "노드가 {status, particle, 으로/로} 답했습니다: {sentence}"
+    "The computer replied with {status}: {sentence}",
+    "컴퓨터가 {status}로 응답했습니다: {sentence}"
   ],
   "node_closed_connection_before_it": [
     "the node closed the connection before it said where the network stands",
@@ -124,12 +124,12 @@
     "노드가 연결을 닫았습니다"
   ],
   "node_could_not_be_reached": [
-    "The node could not be reached: {why}",
-    "노드에 연결하지 못했습니다: {why}"
+    "Couldn’t reach the computer: {why}",
+    "컴퓨터에 연결하지 못했습니다: {why}"
   ],
   "node_did_not_answer_within": [
-    "the node did not answer within {within}",
-    "노드가 {within} 안에 답하지 않았습니다"
+    "no reply within {within}",
+    "{within} 안에 응답이 없습니다"
   ],
   "node_did_not_take_changes": [
     "the node did not take the changes socket",
@@ -140,20 +140,20 @@
     "노드에서 변경 사항 전송을 종료했습니다"
   ],
   "node_named_no_network": [
-    "The node named no network.",
-    "노드가 네트워크 이름을 알려 주지 않았습니다."
+    "The computer did not say which workspace it runs.",
+    "컴퓨터가 어떤 워크스페이스를 실행 중인지 알려 주지 않았습니다."
   ],
   "nodes_answer_did_not_come": [
-    "The node's answer did not come back: {why}",
-    "노드의 답이 돌아오지 않았습니다: {why}"
+    "No reply came from the computer: {why}",
+    "컴퓨터의 응답을 받지 못했습니다: {why}"
   ],
   "nodes_answer_does_not_read": [
-    "The node's answer does not read: {why}",
-    "노드의 답을 읽지 못했습니다: {why}"
+    "Ducktape couldn’t read the reply: {why}",
+    "Ducktape가 응답을 읽지 못했습니다: {why}"
   ],
   "nothing_answered_at_host_check": [
-    "Nothing answered at {host}. Check the address, and that the node is up and reachable from this {device}'s network.",
-    "{host}에서 응답이 없습니다. 주소가 맞는지, 노드가 켜져 있는지, 이 {device}의 네트워크에서 연결할 수 있는지 확인하세요."
+    "Nothing answered at {host}. Check the address and make sure Ducktape is running there and reachable from this {device}.",
+    "{host}에서 응답이 없습니다. 주소가 맞는지, 그 컴퓨터에서 Ducktape가 실행 중이고 이 {device}에서 접속할 수 있는지 확인하세요."
   ],
   "nothing_came_from_node_for": [
     "nothing came from the node for {idle}",
@@ -176,8 +176,8 @@
     "다른 경로로 노드에 연결해 세션을 계속합니다"
   ],
   "something_answered_at_host_but": [
-    "Something answered at {host}, but not a ducktape node. Check the address.",
-    "{host}에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요."
+    "Something other than Ducktape answered at {host}. Check the address.",
+    "{host}에서 Ducktape가 아닌 다른 프로그램이 응답했습니다. 주소를 확인하세요."
   ],
   "this_app_is_older_than": [
     "This app is older than the network, so no device would find its code. Update this app, then try again.",
@@ -224,8 +224,8 @@
     "{uri}에 호스트가 없습니다"
   ],
   "what_answered_is_not_ducktape": [
-    "What answered is not a ducktape node. Check the address.",
-    "응답한 서버가 ducktape 노드가 아닙니다. 주소를 확인하세요."
+    "Ducktape isn’t running at this address. Check the address.",
+    "이 주소에서는 Ducktape가 실행되고 있지 않습니다. 주소를 확인하세요."
   ],
   "what_answers_at_base_is": [
     "what answers at {base} is not the node, and no other way to the node opened",

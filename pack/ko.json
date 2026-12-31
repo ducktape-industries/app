@@ -108,8 +108,8 @@
     "{network}에 이 기기 추가하는 중"
   ],
   "address_node_printed": [
-    "The address the node printed",
-    "노드가 출력한 주소"
+    "The address shown by ducktape run",
+    "ducktape run에 표시된 주소"
   ],
   "address_of_page_sign_in": [
     "The address of the page the sign-in ended on",
@@ -264,8 +264,8 @@
     "에이전트에게 묻기"
   ],
   "ask_for_invite": [
-    "No link yet? Ask someone on the network for one.",
-    "링크가 없으시면 네트워크에 있는 분께 초대 링크를 요청하세요."
+    "No link yet? Ask someone in the workspace for one.",
+    "링크가 없으신가요? 워크스페이스 구성원에게 초대 링크를 요청하세요."
   ],
   "ask_mode": [
     "Ask mode",
@@ -560,8 +560,8 @@
     "에이전트 연결"
   ],
   "connect_to_network": [
-    "Connect to a network",
-    "네트워크에 연결"
+    "Connect to a workspace",
+    "워크스페이스 연결"
   ],
   "connecting": [
     "Connecting",
@@ -572,8 +572,8 @@
     "연결하는 중"
   ],
   "connecting_to_node": [
-    "Connecting to the node",
-    "노드에 연결하는 중"
+    "Connecting to the computer",
+    "컴퓨터에 연결하는 중"
   ],
   "console": [
     "Console",
@@ -792,8 +792,8 @@
     "그래도 이 컴퓨터에서 지우기"
   ],
   "delete_networks_keys": [
-    "Delete the network's keys",
-    "네트워크 키 지우기"
+    "Delete the keys for this workspace",
+    "이 워크스페이스의 키 삭제"
   ],
   "delete_shown_too_network_this": [
     "Delete {shown} too. The network this node ran may stop for everyone, for good.",
@@ -808,8 +808,8 @@
     "데스크"
   ],
   "desk_hasnt_opened_yet": [
-    "The desk hasn’t opened yet",
-    "데스크를 아직 열지 못했습니다"
+    "Your workspace hasn’t opened yet",
+    "아직 워크스페이스가 열리지 않았습니다"
   ],
   "desktop_banners": [
     "Desktop banners",
@@ -980,8 +980,8 @@
     "{name} 끝내기"
   ],
   "end_network": [
-    "End network",
-    "네트워크 끝내기"
+    "End and remove",
+    "종료하고 삭제"
   ],
   "ended_name": [
     "Ended {name}",
@@ -1040,8 +1040,8 @@
     "아래 항목을 순서대로 이 컴퓨터에서 삭제합니다. 네트워크에는 변경 사항이 없으며 기존 노드에서 계속 실행됩니다."
   ],
   "everything_below_goes_in_this": [
-    "Everything below goes, in this order. Nothing changes until you press End network.",
-    "‘네트워크 끝내기’를 누르면 아래 항목을 순서대로 삭제합니다. 그전에는 아무것도 바뀌지 않습니다."
+    "Nothing changes until you press End and remove. Ducktape then takes these steps in order.",
+    "종료하고 삭제를 누르면 아래 작업을 순서대로 진행합니다. 그전에는 아무것도 바뀌지 않습니다."
   ],
   "everything_below_goes_in_this_order": [
     "Everything below goes, in this order. The node you ticked goes without telling its network first.",
@@ -1104,16 +1104,16 @@
     "앞으로"
   ],
   "found_network": [
-    "Start {network}",
+    "Create {network}",
     "{network} 만들기"
   ],
   "founding_network": [
-    "Starting a network",
-    "네트워크 만들기"
+    "Workspace setup",
+    "워크스페이스 설정"
   ],
   "founding_stopped": [
-    "Network setup stopped",
-    "네트워크 만들기가 멈췄습니다"
+    "Workspace setup stopped",
+    "워크스페이스 설정이 중단됐습니다"
   ],
   "from_network_itself": [
     "From {network} itself",
@@ -1152,8 +1152,8 @@
     "노드를 다시 켜는 중"
   ],
   "give_up_this_founding": [
-    "Stop setting up this network",
-    "그만 만들기"
+    "Stop setting up this workspace",
+    "워크스페이스 설정 중단"
   ],
   "given_at_first": [
     "{given} at first",
@@ -1168,12 +1168,12 @@
     "그래도 넘어가기"
   ],
   "go_on_founding_network": [
-    "Go on starting {network}",
-    "{network} 이어서 만들기"
+    "Finish setting up {network}",
+    "{network} 설정 마치기"
   ],
   "go_on_founding_your_network": [
-    "Go on starting your network",
-    "만들던 네트워크 이어서 만들기"
+    "Finish setting up your workspace",
+    "워크스페이스 설정 마치기"
   ],
   "go_to_window": [
     "Go to Window",
@@ -1716,20 +1716,20 @@
     "‘복구 단어 만들기…’를 누르고 표시된 단어를 종이에 적어 안전한 곳에 보관하세요. 기기를 모두 잃어버려도 이 단어로 다시 로그인하고 이전에 암호화한 메시지도 열 수 있습니다. 단어를 아는 사람은 누구나 둘 다 할 수 있습니다."
   ],
   "make_your_own": [
-    "Make a new one of your own",
-    "내 네트워크를 새로 만듭니다."
+    "Set it up on your own computer",
+    "내 컴퓨터에서 시작하기"
   ],
   "making": [
     "Making",
     "만들기"
   ],
   "making_network": [
-    "Making the network",
-    "네트워크를 만드는 중"
+    "Creating the workspace",
+    "워크스페이스 만드는 중"
   ],
   "making_your_network": [
-    "Making your network",
-    "네트워크를 만들고 있습니다"
+    "Creating your workspace",
+    "워크스페이스 만드는 중"
   ],
   "manage_networks": [
     "Manage networks…",
@@ -1944,16 +1944,16 @@
     "현재 {network}에 등록되지 않았습니다"
   ],
   "network_explained": [
-    "A network is your team’s workspace and the computers that run it.",
-    "네트워크는 팀이 함께 일하는 공간과 그 공간을 운영하는 컴퓨터를 말합니다."
+    "A workspace keeps your chats, files and tasks together on a computer you choose.",
+    "워크스페이스에는 대화, 파일, 할 일이 함께 모입니다. 어디에 보관할지는 직접 컴퓨터를 골라 정합니다."
   ],
   "network_has_no_page_for": [
     "{network} has no page for this computer yet. Ask one of your agents to change what may run here, and you approve what it sends you.",
     "{network}에는 아직 이 컴퓨터의 관리 화면이 없습니다. 실행할 작업을 변경하려면 에이전트에게 요청한 뒤 에이전트가 보낸 내용을 확인하고 승인하세요."
   ],
   "network_is_already_made_try": [
-    "The network is already made. Try again, or open the desk first.",
-    "네트워크는 이미 만들어졌습니다. 다시 시도하거나, 데스크부터 열어도 됩니다."
+    "Your workspace is ready. Try again or open it as it is.",
+    "워크스페이스는 만들어졌습니다. 다시 시도하거나 지금 상태로 여세요."
   ],
   "network_keeps_running_on_its": [
     "The network keeps running on its other nodes. This computer's part goes, in this order.",
@@ -1968,8 +1968,8 @@
     "네트워크 목록에 이 컴퓨터가 계속 남을 수 있습니다."
   ],
   "network_name": [
-    "Network name",
-    "네트워크 이름"
+    "Workspace name",
+    "워크스페이스 이름"
   ],
   "network_network": [
     "Network: {network}",
@@ -2132,8 +2132,8 @@
     "네트워크 없음"
   ],
   "no_network_yet": [
-    "No network yet.",
-    "아직 네트워크가 없습니다."
+    "No workspace yet.",
+    "아직 워크스페이스가 없습니다."
   ],
   "no_program_for_this_platform": [
     "{url} has no {program} for {platform}.",
@@ -2168,32 +2168,32 @@
     "노드 작업"
   ],
   "node_address": [
-    "Node address",
-    "노드 주소"
+    "Computer address",
+    "컴퓨터 주소"
   ],
   "node_contract": [
     "Node contract",
     "노드 계약"
   ],
   "node_could_not_be_taken": [
-    "The node could not be taken off this computer.",
-    "이 컴퓨터에서 노드를 제거하지 못했습니다."
+    "Couldn’t remove it from this computer.",
+    "이 컴퓨터에서 삭제하지 못했습니다."
   ],
   "node_did_not_start_why": [
-    "The node did not start: {why}",
-    "노드를 켜지 못했습니다: {why}"
+    "Ducktape couldn’t start in the background: {why}",
+    "Ducktape가 백그라운드에서 실행되지 않았습니다. {why}"
   ],
   "node_disconnected": [
     "Node: disconnected",
     "노드: 연결 끊김"
   ],
   "node_doesnt_answer": [
-    "The node doesn’t answer",
-    "노드가 응답하지 않습니다"
+    "The computer isn’t responding",
+    "컴퓨터가 응답하지 않습니다"
   ],
   "node_drawn_in_characters": [
-    "A node, drawn in characters.",
-    "글자로 그린 노드."
+    "A computer drawn with text.",
+    "글자로 그린 컴퓨터입니다."
   ],
   "node_in_at_may_be": [
     "the node in {at} may be one of it: {why}",
@@ -2212,8 +2212,8 @@
     "노드가 네트워크 이름을 알려 주지 않았습니다."
   ],
   "node_of_your_own": [
-    "A node of your own.",
-    "나만의 노드."
+    "Your own workspace.",
+    "나만의 워크스페이스."
   ],
   "node_on_this_computer_host": [
     "Node on this computer · {host}",
@@ -2248,8 +2248,8 @@
     "노드 삭제에 실패해 이 컴퓨터에 노드와 관련 파일이 남아 있을 수 있습니다."
   ],
   "node_you_started_with_ducktape": [
-    "A node you started with ducktape run, like a server that is always on.",
-    "늘 켜 두는 서버처럼, ducktape run으로 켠 노드를 씁니다."
+    "Start Ducktape there with ducktape run. Enter the address and code it shows.",
+    "그 컴퓨터에서 ducktape run을 실행하고 화면에 나온 주소와 코드를 입력하세요."
   ],
   "nodes": [
     "Nodes",
@@ -2368,8 +2368,8 @@
     "왼쪽 창"
   ],
   "on_network": [
-    "On the network",
-    "네트워크에서"
+    "For everyone",
+    "모든 사람에게 적용"
   ],
   "on_right": [
     "On the Right",
@@ -2400,8 +2400,8 @@
     "이 노드를 실행하는 컴퓨터에서만 초대장을 만들 수 있습니다."
   ],
   "only_someone_holding_this_code": [
-    "Only someone holding this code can found the network.",
-    "이 코드를 가진 사람만 네트워크를 만들 수 있습니다."
+    "Only someone with this code can create the workspace there. Keep it private.",
+    "이 코드가 있어야 그 컴퓨터에 워크스페이스를 만들 수 있습니다. 다른 사람에게 알려 주지 마세요."
   ],
   "only_this_computer_lets_devices_in": [
     "Only this {device} can let a device in for now. Add your phone before you leave home, and out there you can let the next one in from the phone.",
@@ -2424,8 +2424,8 @@
     "로그인할 때 열기"
   ],
   "open_desk": [
-    "Open the desk",
-    "데스크 열기"
+    "Open workspace",
+    "워크스페이스 열기"
   ],
   "open_dots": [
     "Open…",
@@ -2544,8 +2544,8 @@
     "열린 창"
   ],
   "opening_desk": [
-    "Opening the desk",
-    "데스크를 여는 중"
+    "Opening your workspace",
+    "워크스페이스 여는 중"
   ],
   "opening_this_devices_key": [
     "Opening this device's key",
@@ -2576,8 +2576,8 @@
     "{alone, particle, 이나/나} 제목 막대를 두 번 누르는 동작으로 해당 창만 볼 수 있습니다. 같은 동작을 반복하면 다른 창도 함께 보입니다."
   ],
   "or_enter_address": [
-    "Or enter a network’s name, link or address",
-    "또는 네트워크 이름이나 링크, 주소를 입력하세요."
+    "Or enter a workspace name, link or address",
+    "또는 워크스페이스 이름, 링크, 주소 입력"
   ],
   "or_make_shortcut_for_this": [
     "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens Search.",
@@ -2828,8 +2828,8 @@
     "로그인 항목 읽기를 마치지 못했습니다."
   ],
   "reading_this_computers_nodes_did": [
-    "reading this computer's nodes did not finish",
-    "이 컴퓨터의 노드 읽기를 마치지 못했습니다."
+    "Ducktape didn’t finish checking what runs on this computer",
+    "Ducktape가 이 컴퓨터에서 실행 중인 항목을 다 확인하지 못했습니다."
   ],
   "reading_this_networks_folders_did": [
     "reading this network's folders did not finish",
@@ -2936,8 +2936,8 @@
     "이 컴퓨터의 키 제거"
   ],
   "remove_this_node": [
-    "Remove this node",
-    "이 노드 제거"
+    "Remove from this computer",
+    "이 컴퓨터에서 삭제"
   ],
   "removed_from": [
     "Removed from {network}",
@@ -3123,10 +3123,6 @@
     "Sessions outside the app can't reach it: {why}",
     "외부 세션에서 앱에 연결할 수 없습니다: {why}"
   ],
-  "set_up_new_node": [
-    "Set up a new node",
-    "새 노드 설정"
-  ],
   "setting_up": [
     "Setting up",
     "설정하는 중"
@@ -3296,8 +3292,8 @@
     "노드 켜기"
   ],
   "start_network": [
-    "Start a network",
-    "네트워크 만들기"
+    "Start a workspace",
+    "워크스페이스 만들기"
   ],
   "start_over": [
     "Start over",
@@ -3340,16 +3336,16 @@
     "그래도 멈추기"
   ],
   "stop_node_and_delete_its": [
-    "Stop the node and delete its files",
-    "노드를 멈추고 파일 지우기"
+    "Stop running it here and delete its files",
+    "이 컴퓨터에서 실행을 멈추고 파일 삭제"
   ],
   "stop_node_in_shown_too": [
     "Stop the node in {shown} too; its folder stays. The network it ran may stop for everyone.",
     "{shown}의 노드도 중지합니다. 폴더는 유지됩니다. 이 노드가 운영하던 네트워크 전체가 중단될 수 있습니다."
   ],
   "stop_node_its_folder_stays": [
-    "Stop the node; its folder stays",
-    "노드 멈추기. 폴더는 그대로 남습니다"
+    "Stop running it here but keep its folder",
+    "이 컴퓨터에서 실행을 멈추고 폴더는 유지"
   ],
   "stopped": [
     "Stopped",
@@ -3608,8 +3604,8 @@
     "이 기기에 키가 있지만 노드에서 계정 정보 요청을 거부했습니다."
   ],
   "this_device_makes_founders_key": [
-    "This device makes the founder's key and signs the network's first steps.",
-    "이 기기가 창립자 키를 만들고 네트워크의 첫 단계에 서명합니다."
+    "This device will create and keep your account key and use it to approve the setup for you.",
+    "이 기기에서 내 계정 키를 만들어 보관하고, 이 키로 워크스페이스 설정을 대신 승인합니다."
   ],
   "this_devices_key": [
     "This device's key",
@@ -3676,8 +3672,8 @@
     "이 네트워크에는 화면이 있는 프로그램이 없습니다."
   ],
   "this_node_asks_for_model": [
-    "This node asks for a model account the way older apps answered. Update the node, then start again.",
-    "이 노드가 이전 앱에서 쓰던 방식으로 모델 계정을 요청합니다. 노드를 업데이트한 뒤 다시 시작하세요."
+    "The computer uses an older sign-in method for AI accounts. Update Ducktape on that computer and start again.",
+    "컴퓨터에서 이전 방식으로 AI 계정 로그인을 요청했습니다. 해당 컴퓨터의 Ducktape를 업데이트한 뒤 다시 시작하세요."
   ],
   "this_node_runs_network_with": [
     "This node runs the network with others now, so it has to leave first.",
@@ -3780,8 +3776,8 @@
     "{page}에서 Ducktape node를 켜면 바로 연결됩니다."
   ],
   "turned_off_it_stops_network": [
-    "Turned off, it stops the network; lost, it takes the network along.",
-    "이 컴퓨터를 끄면 네트워크도 중단됩니다. 컴퓨터를 잃어버리면 네트워크도 잃게 됩니다."
+    "If you turn it off, everyone loses access until it’s back on. If you lose it, you lose the workspace.",
+    "끄면 다시 켤 때까지 아무도 쓸 수 없습니다. 이 컴퓨터를 잃으면 워크스페이스도 잃게 됩니다."
   ],
   "type_code_again": [
     "Type the code again",
@@ -3800,8 +3796,8 @@
     "실행 취소"
   ],
   "unfinished_here": [
-    "You left it half made on this computer",
-    "이 컴퓨터에서 만들던 네트워크입니다."
+    "Finish setting it up on this computer",
+    "이 컴퓨터에서 설정 마치기"
   ],
   "unlock": [
     "Unlock",
@@ -3936,8 +3932,8 @@
     "새 기기를 기다리는 중"
   ],
   "waiting_for_node_to_answer": [
-    "Waiting for the node to answer",
-    "노드의 응답을 기다리는 중"
+    "Waiting for the computer to respond",
+    "컴퓨터 응답 기다리는 중"
   ],
   "waiting_for_system": [
     "Waiting for the system",
@@ -3992,8 +3988,8 @@
     "어떤 이름을 사용할까요?"
   ],
   "what_was_asked_of_node": [
-    "what was asked of the node in {named} did not finish",
-    "{named}의 노드에 요청한 작업이 완료되지 않았습니다."
+    "Ducktape didn’t finish the request in {named}",
+    "Ducktape가 {named}에서 요청을 끝내지 못했습니다."
   ],
   "when_you_click_another_networks": [
     "When you click another network's notification",
@@ -4135,6 +4131,10 @@
     "Word {nth}",
     "{nth}번째 단어"
   ],
+  "workspace": [
+    "Workspace",
+    "워크스페이스"
+  ],
   "writing": [
     "Writing",
     "글쓰기"
@@ -4200,8 +4200,8 @@
     "{marks} 계정 메뉴를 여는 내 이름, Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴가 있습니다."
   ],
   "your_node_runs_apart_from": [
-    "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.",
-    "노드는 Ducktape와 별도로 실행됩니다. 로그인하면 창을 띄우지 않고 Ducktape가 열립니다. 노드가 중지된 상태라면 다시 시작됩니다. 설정 › 네트워크에서 변경할 수 있습니다."
+    "Your workspace keeps running when you close the app. If you choose Open at login, Ducktape opens without a window when you log in and restarts the workspace if it stopped. To change this later, turn off “Open Ducktape at login” in Settings.",
+    "앱을 닫아도 워크스페이스는 계속 실행됩니다. ‘로그인할 때 열기’를 선택하면 로그인할 때 Ducktape가 창 없이 열리고, 워크스페이스가 멈췄다면 다시 시작합니다. 나중에 설정에서 ‘로그인할 때 Ducktape 열기’를 끌 수 있습니다."
   ],
   "your_own_key_binder": [
     "Your own key binder",

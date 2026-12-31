@@ -95,9 +95,9 @@ fn who_has_the_keys_is_told_as_a_screen_takes_their_control_away(cx: &mut TestAp
     };
     told(&mut native);
     for name in [
-        "Start a network",
+        "Start a workspace",
         "Join with an invite",
-        "Network name, link or address",
+        "Workspace name, link or address",
     ] {
         native.simulate_keystrokes("tab");
         assert_eq!(have_the_keys(&told(&mut native)), [name]);

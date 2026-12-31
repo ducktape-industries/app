@@ -748,8 +748,8 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     assert_eq!(asked.get(), 1);
     assert_eq!(
         failed.error.english(),
-        "Nothing answered at 127.0.0.1:1. Check the address, and that the node is up and \
-         reachable from this computer's network."
+        "Nothing answered at 127.0.0.1:1. Check the address and make sure Ducktape is running there and \
+         reachable from this computer."
     );
     session.update(cx, |session, cx| {
         session.set_endpoint("not a url at all".into(), cx)

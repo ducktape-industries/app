@@ -149,7 +149,7 @@ fn the_invite_has_its_own_empty_field_and_gives_back_the_address_form(cx: &mut T
     native.update(|window, cx| press("launcher", "invite-back", window, cx));
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Network name, link or address")["value"],
+        find(&nodes, "TextInput", "Workspace name, link or address")["value"],
         ""
     );
     assert!(
@@ -170,7 +170,7 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
 
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Network name, link or address")["value"],
+        find(&nodes, "TextInput", "Workspace name, link or address")["value"],
         "127.0.0.1:9000"
     );
     assert_eq!(
@@ -181,7 +181,7 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
     native.update(|window, cx| type_into("endpoint/field", "10.0.0.5:8844", window, cx));
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Network name, link or address")["value"],
+        find(&nodes, "TextInput", "Workspace name, link or address")["value"],
         "10.0.0.5:8844"
     );
 }
@@ -196,7 +196,7 @@ fn a_console_that_moved_on_before_its_window_stood_draws_the_network_it_moved_to
     let (_, _, _view, mut native) = super::layers::tests::open_moved_on(seed, cx);
 
     let nodes = native.update(draw);
-    let field = find(&nodes, "TextInput", "Network name, link or address");
+    let field = find(&nodes, "TextInput", "Workspace name, link or address");
     assert_ne!(field["value"], left);
 }
 
@@ -562,7 +562,7 @@ fn a_screen_change_that_unmounts_the_focused_control_refocuses_the_window(cx: &m
     native.simulate_keystrokes("tab tab tab");
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Network name, link or address")["keys"],
+        find(&nodes, "TextInput", "Workspace name, link or address")["keys"],
         true,
         "sanity: tab reaches the endpoint field"
     );
@@ -592,7 +592,7 @@ fn shift_tab_leaves_a_text_field_and_tab_comes_back(cx: &mut TestAppContext) {
         native.simulate_keystrokes(keys);
         native.update(|window, cx| {
             let nodes = draw(window, cx);
-            let field = &find(&nodes, "TextInput", "Network name, link or address")["keys"];
+            let field = &find(&nodes, "TextInput", "Workspace name, link or address")["keys"];
             (window.focused(cx), *field == true)
         })
     };
@@ -801,7 +801,7 @@ fn the_address_field_shows_where_the_session_moved_it(cx: &mut TestAppContext) {
     });
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Network name, link or address")["value"],
+        find(&nodes, "TextInput", "Workspace name, link or address")["value"],
         "http://127.0.0.1:1"
     );
     native.update(|window, cx| type_into("endpoint/field", "10.0.0.6:8844", window, cx));
@@ -841,7 +841,7 @@ fn the_reaching_line_names_the_address_the_connect_was_started_with(cx: &mut Tes
     native.update(|window, cx| type_into("endpoint/field", "http://127.0.0.1:19", window, cx));
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Network name, link or address")["value"],
+        find(&nodes, "TextInput", "Workspace name, link or address")["value"],
         "http://127.0.0.1:19"
     );
     find(&nodes, "Status", "Reaching http://127.0.0.1:1…");
@@ -1096,7 +1096,7 @@ fn a_recent_network_is_forgotten_only_once_its_question_is_answered(cx: &mut Tes
     find(&native.update(draw), "Heading", "Forget away?");
     assert_eq!(kept_networks(&app, &native), ["away"], "forgotten unasked");
     press("Cancel", &mut native);
-    find(&native.update(draw), "Heading", "Connect to a network");
+    find(&native.update(draw), "Heading", "Connect to a workspace");
     forget(&mut native);
     press("Forget this network", &mut native);
     assert_eq!(kept_networks(&app, &native), [""; 0]);
@@ -1133,7 +1133,7 @@ fn recent_forgets_no_network_whose_node_the_app_keeps(cx: &mut TestAppContext) {
     find(&native.update(draw), "Heading", "Forget away?");
     keeps_away_with_its_node(&app, &mut native);
     let recent = native.update(draw);
-    find(&recent, "Heading", "Connect to a network");
+    find(&recent, "Heading", "Connect to a workspace");
     assert!(
         !offers(&recent),
         "its node would run on with no list to show it"

@@ -1,78 +1,78 @@
 {
   "app_is_connected_to_different": [
-    "The app is connected to a different network.",
-    "앱이 다른 네트워크에 연결돼 있습니다."
+    "The app is connected to another workspace.",
+    "앱이 다른 워크스페이스에 연결돼 있습니다."
   ],
   "enter_your_name_first": [
     "Enter your name first.",
     "먼저 이름을 입력하세요."
   ],
   "name_network_first": [
-    "Name the network first.",
-    "먼저 네트워크 이름을 지으세요."
+    "Enter a workspace name first.",
+    "먼저 워크스페이스 이름을 입력하세요."
   ],
   "networks_name_is_lowercase_letters": [
-    "A network's name is lowercase letters, digits and - only, like my-network.",
-    "네트워크 이름에는 영어 소문자, 숫자, -만 쓸 수 있습니다. 예: my-network"
+    "Use only lowercase letters, digits and - in the workspace name, like paper-kite.",
+    "워크스페이스 이름에는 paper-kite처럼 영문 소문자, 숫자, -만 쓸 수 있습니다."
   ],
   "node_answered_something_other_than": [
-    "The node answered something other than its founding's state.",
-    "노드에서 네트워크 생성 상태 대신 다른 응답을 보냈습니다."
+    "The computer sent something other than the current setup status.",
+    "컴퓨터에서 현재 설정 상태가 아닌 다른 응답을 보냈습니다."
   ],
   "node_asked_this_device_to_sign": [
-    "The node asked this device to sign something not a frame.",
-    "노드가 이 기기에 서명을 요청한 데이터가 프레임이 아닙니다."
+    "The computer asked this device to approve an invalid request.",
+    "컴퓨터가 이 기기에 잘못된 요청을 승인하라고 했습니다."
   ],
   "node_asked_this_device_to_sign_for": [
-    "The node asked this device to sign for {named}, not for {network}.",
-    "노드가 이 기기에 {network, particle, 이/가} 아닌 {named} 네트워크의 서명을 요청했습니다."
+    "The computer asked this device to approve a change to {named} instead of {network}.",
+    "컴퓨터가 이 기기에 {network} 대신 {named}의 변경 사항을 승인하라고 했습니다."
   ],
   "node_asked_this_device_to_sign_for_network": [
-    "The node asked this device to sign for {network} with a key other than its founder's.",
-    "노드가 이 기기에 {network} 창립자 키가 아닌 다른 키로 서명하도록 요청했습니다."
+    "The computer asked this device to approve a change to {network} with a different account key.",
+    "컴퓨터가 이 기기에 다른 계정 키로 {network}의 변경 사항을 승인하라고 했습니다."
   ],
   "node_did_not_take_it": [
-    "The node did not take it: {why}",
-    "노드가 요청을 거부했습니다: {why}"
+    "The computer refused the request: {why}",
+    "컴퓨터에서 요청을 거절했습니다: {why}"
   ],
   "node_started_again_while_it": [
-    "The node started again while it was asked. Try again.",
-    "요청 처리 중 노드가 다시 시작됐습니다. 다시 시도하세요."
+    "The computer restarted Ducktape during setup. Try again.",
+    "설정 중에 컴퓨터에서 Ducktape가 다시 시작됐습니다. 다시 시도하세요."
   ],
   "setup_code_is_32_letters": [
-    "A setup code is 32 letters and digits, as the node printed it.",
-    "설정 코드는 노드가 출력한 영문자와 숫자 32자리입니다."
+    "Enter the 32 letters and digits in the setup code shown by ducktape run.",
+    "ducktape run에 표시된 설정 코드 32자리를 영문과 숫자로 입력하세요."
   ],
   "that_setup_code_does_not": [
-    "That setup code does not match this node.",
-    "설정 코드가 이 노드와 맞지 않습니다."
+    "That setup code doesn't match this computer.",
+    "설정 코드가 이 컴퓨터의 코드와 일치하지 않습니다."
   ],
   "this_device_opened_different_key": [
-    "This device opened a different key from the founder's.",
-    "이 기기가 창립자 키가 아닌 다른 키를 열었습니다."
+    "This device opened a different key from the one used to create the workspace.",
+    "이 기기에서 워크스페이스를 만들 때 쓴 키가 아닌 다른 키를 열었습니다."
   ],
   "this_network_was_started_on": [
-    "This network was started on another device or in another browser. Finish it there.",
-    "다른 기기나 브라우저에서 만들기 시작한 네트워크입니다. 처음 사용한 기기나 브라우저에서 계속하세요."
+    "You started setting up this workspace on another device or in another browser. Finish there.",
+    "다른 기기나 브라우저에서 이 워크스페이스 설정을 시작했습니다. 거기에서 마치세요."
   ],
   "this_node_and_app_are": [
-    "This node and the app are different versions. Update the node, then try again.",
-    "이 노드와 앱의 버전이 다릅니다. 노드를 업데이트한 뒤 다시 시도하세요."
+    "The computer and this app use different versions of Ducktape. Update Ducktape on the computer and try again.",
+    "컴퓨터와 앱의 Ducktape 버전이 다릅니다. 컴퓨터의 Ducktape를 업데이트한 뒤 다시 시도하세요."
   ],
   "this_node_answered_for_different": [
-    "This node answered for a different network. Check its address before trying again.",
-    "이 노드는 다른 네트워크로 응답했습니다. 주소를 확인하고 다시 시도하세요."
+    "The computer replied for a different workspace. Check its address before trying again.",
+    "컴퓨터가 다른 워크스페이스의 정보를 보냈습니다. 주소를 확인한 뒤 다시 시도하세요."
   ],
   "this_node_is_founded_already": [
-    "This node is founded already. Connect to it instead.",
-    "이 노드에는 이미 네트워크가 있습니다. 대신 그 네트워크에 연결하세요."
+    "There’s already a workspace here. Connect to it instead.",
+    "이미 워크스페이스가 있습니다. 새로 만들지 말고 연결하세요."
   ],
   "this_node_is_older_than": [
-    "This node is older than the app. Update it, then try again.",
-    "이 노드는 앱보다 오래된 버전입니다. 업데이트한 뒤 다시 시도하세요."
+    "The computer runs an older version of Ducktape. Update it and try again.",
+    "컴퓨터에서 이전 버전의 Ducktape를 실행 중입니다. 업데이트한 뒤 다시 시도하세요."
   ],
   "what_you_sent_could_not": [
-    "What you sent could not be sealed for the node: {unclosed}",
-    "노드에 보낼 내용을 암호화하지 못했습니다: {unclosed}"
+    "Ducktape couldn't encrypt your message for the computer: {unclosed}",
+    "컴퓨터로 보낼 내용을 암호화하지 못했습니다: {unclosed}"
   ]
 }

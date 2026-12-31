@@ -124,8 +124,8 @@
     "앱 로그와 화면별 휴대폰 자원 사용 기록입니다. 오류를 신고할 때 함께 보내세요."
   ],
   "ask_for_invite": [
-    "No link yet? Ask someone on the network for one.",
-    "링크가 없으시면 네트워크에 있는 분께 초대 링크를 요청하세요."
+    "No link yet? Ask someone in the workspace for one.",
+    "링크가 없으신가요? 워크스페이스 구성원에게 초대 링크를 요청하세요."
   ],
   "back": [
     "Back",
@@ -220,8 +220,8 @@
     "연결"
   ],
   "connect_to_network": [
-    "Connect to a network",
-    "네트워크에 연결"
+    "Connect to a workspace",
+    "워크스페이스 연결"
   ],
   "connecting": [
     "Connecting",
@@ -656,8 +656,8 @@
     "{network} · 연결 끊김"
   ],
   "network_explained": [
-    "A network is your team’s workspace and the computers that run it.",
-    "네트워크는 팀이 함께 일하는 공간과 그 공간을 운영하는 컴퓨터를 말합니다."
+    "A workspace keeps your chats, files and tasks together on a computer you choose.",
+    "워크스페이스에는 대화, 파일, 할 일이 함께 모입니다. 어디에 보관할지는 직접 컴퓨터를 골라 정합니다."
   ],
   "network_gave_call_no_link": [
     "the network gave the call no link to open",
@@ -820,8 +820,8 @@
     "열기"
   ],
   "open_and_start": [
-    "Open it and press Start a network",
-    "앱을 열고 ‘네트워크 만들기’를 누르세요."
+    "Open Ducktape and choose Start a workspace",
+    "Ducktape를 열고 ‘워크스페이스 만들기’를 누르세요"
   ],
   "open_invite": [
     "Open an invite",
@@ -844,8 +844,8 @@
     "1. 새 기기에서 여세요"
   ],
   "or_enter_address": [
-    "Or enter a network’s name, link or address",
-    "또는 네트워크 이름이나 링크, 주소를 입력하세요."
+    "Or enter a workspace name, link or address",
+    "또는 워크스페이스 이름, 링크, 주소 입력"
   ],
   "or_go_back_and_paste": [
     "Or go back and paste the invite.",
@@ -996,8 +996,8 @@
     "대화와 페이지의 글이 이 크기로 보입니다."
   ],
   "runs_on_computer": [
-    "A network runs on a computer that stays on: a Mac or a Linux computer. A phone can’t run one, but it can use it.",
-    "네트워크를 운영하려면 Mac이나 Linux 컴퓨터를 켜 두어야 합니다. 휴대폰에서는 네트워크를 이용할 수만 있습니다."
+    "Your workspace needs a Mac or Linux computer that stays on. You can use it from your phone once it’s set up.",
+    "워크스페이스를 실행하려면 계속 켜 둘 Mac이나 Linux 컴퓨터가 필요합니다. 컴퓨터에서 만든 뒤 휴대폰으로도 쓸 수 있습니다."
   ],
   "saved": [
     "Saved",
@@ -1080,12 +1080,12 @@
     "표준"
   ],
   "start_network": [
-    "Start a network",
-    "네트워크 만들기"
+    "Start a workspace",
+    "워크스페이스 만들기"
   ],
   "start_on_computer": [
-    "Start a network on a computer",
-    "컴퓨터에서 네트워크 만들기"
+    "Start a workspace on a computer",
+    "컴퓨터에서 워크스페이스 만들기"
   ],
   "still_where_one_doesnt_forward": [
     "{still} Where one doesn't, forward UDP {port} to the node's computer in that router's settings.",

@@ -4,3 +4,5 @@
 pub mod consent;
 pub mod decide;
 pub mod told;
+
+ducktape_locale::sentences!();

@@ -187,7 +187,7 @@ mod tests {
         };
         assert_eq!(
             refused(failed).english(),
-            "That setup code does not match this node."
+            "That setup code doesn't match this computer."
         );
     }
 
@@ -196,13 +196,13 @@ mod tests {
         let cut = refused(Error::Transport(words::own("connection reset by peer")));
         assert_eq!(
             cut.said(Tongue::brought("ko")),
-            "노드의 답이 돌아오지 않았습니다: connection reset by peer"
+            "컴퓨터의 응답을 받지 못했습니다: connection reset by peer"
         );
         let answer = abi::encode(&SetupAnswer::Refused("not now".to_owned()));
         let untaken = heard(&answer).expect_err("a refusal");
         assert_eq!(
             untaken.said(Tongue::brought("ko")),
-            "노드가 요청을 거부했습니다: not now"
+            "컴퓨터에서 요청을 거절했습니다: not now"
         );
     }
 

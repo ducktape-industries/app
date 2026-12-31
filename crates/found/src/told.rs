@@ -1,20 +1,32 @@
 //! What a terminal is told as a founding's steps move on: each step's line whenever it changes, and
 //! what comes of the step as soon as the founding says it, again only where it says otherwise.
 
+use ducktape_locale::{Tongue, say};
 use noded_client::wire::setup::{Progress, Step};
 
 /// The steps as they were told last.
 #[derive(Default)]
-pub struct Told(Vec<Step>);
+pub struct Told {
+    before: Vec<Step>,
+    tongue: Tongue,
+}
 
 impl Told {
+    pub fn new(tongue: Tongue) -> Self {
+        Self {
+            tongue,
+            ..Self::default()
+        }
+    }
+
     pub fn lines(&mut self, steps: &[Step]) -> Vec<String> {
         let mut lines = Vec::new();
+        let line = |step: &Step| line(step, self.tongue);
         for (nth, step) in steps.iter().enumerate() {
             let Some(now) = line(step) else {
                 continue;
             };
-            let before = self.0.get(nth);
+            let before = self.before.get(nth);
             let begun = before.filter(|before| before.progress != Progress::Waiting);
             if begun.and_then(line).as_ref() != Some(&now) {
                 lines.push(now);
@@ -24,18 +36,19 @@ impl Told {
                 lines.push(format!("{:>6}  {}", "", step.about));
             }
         }
-        self.0 = steps.to_vec();
+        self.before = steps.to_vec();
         lines
     }
 }
 
-fn line(step: &Step) -> Option<String> {
+fn line(step: &Step, t: Tongue) -> Option<String> {
     let mark = match step.progress {
         Progress::Waiting => return None,
-        Progress::Running => "...",
-        Progress::Done => "done",
-        Progress::Failed => "failed",
+        Progress::Running => ducktape_locale::Words::as_is("..."),
+        Progress::Done => say!(t, done),
+        Progress::Failed => say!(t, failed),
     };
+    let mark: &str = &mark;
     Some(format!("{mark:>6}  {}  {}", step.title, step.caption))
 }
 
@@ -45,7 +58,7 @@ mod tests {
 
     fn step(caption: &str, progress: Progress) -> Step {
         Step {
-            title: "Making your network".into(),
+            title: "Creating your workspace".into(),
             caption: caption.into(),
             progress,
             about: "Updates come from harbor.".into(),
@@ -61,16 +74,19 @@ mod tests {
         let about = "        Updates come from harbor.";
         assert_eq!(
             told.lines(&begun),
-            ["   ...  Making your network  Reading the programs", about]
+            [
+                "   ...  Creating your workspace  Reading the programs",
+                about
+            ]
         );
         assert!(told.lines(&begun).is_empty());
         assert_eq!(
             told.lines(&[step("", Progress::Done)]),
-            ["  done  Making your network  "]
+            ["  done  Creating your workspace  "]
         );
         assert_eq!(
             Told::default().lines(&[step("", Progress::Done)]),
-            ["  done  Making your network  ", about],
+            ["  done  Creating your workspace  ", about],
             "a run that finds the step done tells it too"
         );
     }
@@ -82,8 +98,8 @@ mod tests {
             about: about.into(),
             ..step(caption, Progress::Running)
         };
-        let asking = "   ...  Making your network  Asking";
-        let starting = "   ...  Making your network  Starting";
+        let asking = "   ...  Creating your workspace  Asking";
+        let starting = "   ...  Creating your workspace  Starting";
         assert_eq!(told.lines(&[says("", "Asking")]), [asking]);
         let updates = "Updates come from harbor.";
         let about = "        Updates come from harbor.";

@@ -1,12 +1,12 @@
 //! ducktape-found: the founding a node runs, answered from a terminal or by an agent through the
 //! library the app answers it with, from its first question to the network it opens.
 
-use ducktape_locale::Phrase;
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ducktape_founding::{self as founding, Consent, FOUNDED_ALREADY, Heard, Said};
+use ducktape_locale::{Phrase, Tongue, say};
 use node_seal::channel::Asking;
 use noded_client::Client;
 use noded_client::wire::Watching;
@@ -16,32 +16,32 @@ use ducktape_found::consent::{self, Kept};
 use ducktape_found::decide::{self, Answer, At, Given, Shown, Step};
 use ducktape_found::told::Told;
 
+ducktape_locale::sentences!();
+
 const WAITS_ON_AN_ANSWER: u8 = 3;
 const ANOTHER_WAY: &str =
     "Or choose another way, by its id where --choose takes it, or by none to see them again:";
 
-const WORDS_COME: &str = "The founder key's 24 recovery words print once, on stderr, when it is made: they are for the founder's eyes only.";
-const ENGLISH: &[String] = &[];
-const CLOSE_TAB: &str = "<!doctype html><meta charset=\"utf-8\"><title>ducktape</title><p>Back in ducktape. You can close this tab.</p>";
+const WORDS_COME: &str = "Your account’s 24 recovery words will print once on stderr. Keep them private. Anyone with them can use your account.";
 
 /// The founding procedure a node runs, answered as the app answers it.
 #[derive(clap::Parser)]
 #[command(
     name = "ducktape-found",
-    about = "Found a network from the node `ducktape run` set up: answer each step of its founding, \
-             as the app does, in a terminal or one answer per run"
+    about = "Create a workspace on the computer running `ducktape run`. Answer the setup questions \
+             in a terminal or one per run"
 )]
 struct Args {
-    #[arg(long, help = "the node's address, as `ducktape run` printed it")]
+    #[arg(long, help = "the computer address shown by `ducktape run`")]
     node: String,
     #[arg(
         long,
-        help = "the workspace whose wallet keeps the founder's key [default: $DUCKTAPE_HOME]"
+        help = "the local folder whose wallet keeps your account key [default: $DUCKTAPE_HOME]"
     )]
     workspace: Option<PathBuf>,
     #[arg(
         long,
-        help = "a file holding the node's setup code, such as its workspace's setup-code \
+        help = "a file holding the private setup code shown by `ducktape run` \
                 [default: $DUCKTAPE_SETUP_CODE]"
     )]
     code_file: Option<PathBuf>,
@@ -63,19 +63,19 @@ struct Args {
     choose: Vec<String>,
     #[arg(
         long,
-        help = "the network's name, and the founder's consent to make its key for it"
+        help = "name the workspace and agree to create your account key on this computer"
     )]
     found: Option<String>,
-    #[arg(long, help = "the founder's account name")]
+    #[arg(long, help = "the name people will see for your account")]
     user: Option<String>,
     #[arg(
         long,
         requires = "at",
         conflicts_with = "restart",
-        help = "open the network with what a stopped founding made so far"
+        help = "open the workspace as it is if setup stopped"
     )]
     open_desk: bool,
-    #[arg(long, help = "run a stopped founding again from where it stopped")]
+    #[arg(long, help = "resume setup where it stopped")]
     restart: bool,
 }
 
@@ -93,7 +93,8 @@ struct Run {
     workspace: PathBuf,
     node: String,
     again: String,
-    terminal: bool,
+    terminal: Option<Tongue>,
+    languages: Vec<String>,
 }
 
 /// What finished a terminal page first: the browser coming back, or the person's typed line.
@@ -127,14 +128,29 @@ fn main() -> ExitCode {
     }
 }
 
+fn terminal_language(terminal: bool, get: impl Fn(&str) -> Option<String>) -> Option<Tongue> {
+    terminal.then(|| {
+        let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+            .into_iter()
+            .filter_map(get)
+            .find(|value| !value.is_empty())
+            .unwrap_or_default();
+        Tongue::brought(locale.split(['.', '@']).next().unwrap_or_default())
+    })
+}
+
 async fn found(args: Args) -> Result<Ended, String> {
-    let terminal = std::io::stdin().is_terminal();
+    let terminal = terminal_language(std::io::stdin().is_terminal(), |key| {
+        std::env::var(key).ok()
+    });
+    let t = terminal.unwrap_or_default();
+    let explain = |why: Phrase| why.said(t).to_string();
     let workspace = match &args.workspace {
         Some(dir) => dir.clone(),
         None => ducktape_home::root()?,
     };
     let asking =
-        founding::asking(&setup_code(args.code_file.as_deref(), terminal)?).map_err(english)?;
+        founding::asking(&setup_code(args.code_file.as_deref(), terminal)?).map_err(explain)?;
     let mut given = given(&args)?;
     let run = Run {
         client: Client::new(args.node.clone()),
@@ -143,17 +159,21 @@ async fn found(args: Args) -> Result<Ended, String> {
         node: args.node.clone(),
         again: again(&args),
         terminal,
+        languages: terminal
+            .into_iter()
+            .map(|t| t.language().to_owned())
+            .collect(),
     };
     let mut password = None;
-    let mut told = Told::default();
+    let mut told = Told::new(t);
     let mut shown: Option<Watching> = None;
     let first = Watching {
         founding: 0,
         seen: 0,
     };
-    let mut heard = founding::watch(&run.client, &run.asking, ENGLISH, first)
+    let mut heard = founding::watch(&run.client, &run.asking, &run.languages, first)
         .await
-        .map_err(english)?;
+        .map_err(explain)?;
     loop {
         let setup = match heard {
             Heard::Over => return run.founded().await,
@@ -174,39 +194,41 @@ async fn found(args: Args) -> Result<Ended, String> {
         let held: Vec<Consent> = kept.iter().map(Kept::consent).collect();
         let then = match decide::step(&setup.waiting, at, &held, &given) {
             Step::Watch => Then::Heard(
-                founding::watch(&run.client, &run.asking, ENGLISH, standing)
+                founding::watch(&run.client, &run.asking, &run.languages, standing)
                     .await
-                    .map_err(english)?,
+                    .map_err(explain)?,
             ),
             Step::Reply(reply) => Then::Heard(run.tell(standing, Said::Reply(reply)).await?),
             Step::OpenDesk => Then::Opening,
             Step::Name(named) => Then::Heard(run.tell(standing, Said::Name(named)).await?),
             Step::Key { network, founded } => {
                 let password = opened(&mut password, run.terminal)?;
-                let kept = consent::made(&run.workspace, network, founded, password, show_words)?;
+                let kept = consent::made(&run.workspace, network, founded, password, |words| {
+                    show_words(words, t)
+                })?;
                 let key = consent::signer(&run.workspace, &kept, password)?;
                 Then::Heard(run.tell(standing, founding::keyed(key.as_ref())).await?)
             }
             Step::Sign { body, consent } => {
                 let password = opened(&mut password, run.terminal)?;
                 let signing = kept.iter().find(|kept| kept.consent() == *consent);
-                let signing = signing.ok_or("the founder key's record went away")?;
+                let signing = signing.ok_or_else(|| say!(t, lost_record).to_string())?;
                 let key = consent::signer(&run.workspace, signing, password)?;
                 let said = founding::signed(key.as_ref(), body)
                     .await
-                    .map_err(english)?;
+                    .map_err(explain)?;
                 Then::Heard(run.tell(standing, said).await?)
             }
             Step::Restart => Then::Restarting,
             Step::Show(waits) => match run.terminal {
-                true => asked(&waits, at).await?,
-                false => {
+                Some(t) => asked(&waits, at, t).await?,
+                None => {
                     run.print_waiting(&waits, at);
                     Then::Ended(Ended::WaitsOnAnAnswer)
                 }
             },
             Step::Done => Then::Ended(run.founded().await?),
-            Step::Stop(why) => Then::Ended(Ended::Stopped(why)),
+            Step::Stop(why) => Then::Ended(Ended::Stopped(explain(why))),
         };
         heard = match then {
             Then::Named { network, user } => {
@@ -242,21 +264,22 @@ async fn found(args: Args) -> Result<Ended, String> {
 
 impl Run {
     async fn tell(&self, at: Watching, said: Said) -> Result<Heard, String> {
-        founding::tell(&self.client, &self.asking, ENGLISH, at, said)
+        founding::tell(&self.client, &self.asking, &self.languages, at, said)
             .await
-            .map_err(english)
+            .map_err(|why| why.said(self.terminal.unwrap_or_default()).to_string())
     }
 
     async fn founded(&self) -> Result<Ended, String> {
         let status = self.client.status().await;
-        let status = status.map_err(|error| error.to_string())?;
+        let t = self.terminal.unwrap_or_default();
+        let status = status.map_err(|error| error.said().said(t).to_string())?;
         let kept = consent::kept(&self.workspace)?;
         match consent::founder(&kept, &status.network, status.time) {
             Some(kept) => {
-                println!("{}", consent::closing(&self.workspace, kept, &self.node));
+                println!("{}", consent::closing(&self.workspace, kept, &self.node, t));
                 Ok(Ended::Done)
             }
-            None => Ok(Ended::Stopped(english(FOUNDED_ALREADY))),
+            None => Ok(Ended::Stopped(FOUNDED_ALREADY.said(t).to_string())),
         }
     }
 
@@ -265,16 +288,16 @@ impl Run {
         match waits {
             Shown::Details(refused) => {
                 if let Some(why) = refused {
-                    println!("{}", english(why.said()));
+                    println!("{}", why.said().english());
                 }
                 println!(
-                    "Name the network and yourself, with DUCKTAPE_PASSWORD set to the founder's wallet's password:\n  {again} --found <network> --user <your-name>"
+                    "Name your workspace and your account. Set DUCKTAPE_PASSWORD to your wallet password. This creates your account key on this computer:\n  {again} --found <workspace> --user <your-name>"
                 );
                 println!("{WORDS_COME}");
             }
             Shown::Stopped(why) => {
                 println!(
-                    "The founding stopped: {why}\n  {again} --restart\n  {again} --at {at} --open-desk"
+                    "Setup stopped: {why}\n  {again} --restart\n  {again} --at {at} --open-desk"
                 );
             }
             Shown::Input(input) => {
@@ -315,50 +338,44 @@ impl Run {
                         );
                         println!("{ANOTHER_WAY}\n  {again} --at {at} --choose ''");
                     }
-                    InputKind::ModelAccount { .. } => println!("{}", decide::OLDER_NODE),
+                    InputKind::ModelAccount { .. } => println!("{}", decide::OLDER_NODE.english()),
                 }
             }
             Shown::Key { network, .. } => {
                 println!(
-                    "The founding makes the founder's key for {network} next, kept in the wallet of {}.",
+                    "Next, create your account key for {network} and keep it in the wallet in {}.",
                     self.workspace.display()
                 );
                 println!(
-                    "To found {network}, with DUCKTAPE_PASSWORD set to the wallet's password:\n  {again} --found '{network}'"
+                    "To continue setting up {network}, set DUCKTAPE_PASSWORD to your wallet password:\n  {again} --found '{network}'"
                 );
                 println!("{WORDS_COME}");
             }
             Shown::Failed(why) => {
-                println!("The founding stopped: {why}");
+                println!("Setup stopped: {why}");
                 println!("To run it again from where it stopped:\n  {again} --restart");
             }
         }
     }
 }
 
-async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
+async fn asked(waits: &Shown<'_>, at: At, t: Tongue) -> Result<Then, String> {
     match waits {
         Shown::Details(refused) => {
             if let Some(why) = refused {
-                println!("{}", english(why.said()));
+                println!("{}", why.said().said(t));
             }
-            let network = prompt("Network name: ")?;
-            let user = prompt("Your name: ")?;
-            let yes = prompt(&format!(
-                "Found {network} as {user}, with its founder's key kept in this machine's wallet? [y/N] "
-            ))?;
+            let network = prompt(&say!(t, workspace_name), t)?;
+            let user = prompt(&say!(t, your_name), t)?;
+            let yes = prompt(&say!(t, confirm_workspace, network, user), t)?;
             match yes.eq_ignore_ascii_case("y") {
                 true => Ok(Then::Named { network, user }),
-                false => Ok(Then::Ended(Ended::Stopped("Not founded.".to_owned()))),
+                false => Ok(Then::Ended(Ended::Stopped(say!(t, cancelled).to_string()))),
             }
         }
         Shown::Stopped(why) => {
-            println!("The founding stopped: {why}");
-            match prompt(
-                "Try again, or open the network with what is made so far? [retry/open/leave] ",
-            )?
-            .as_str()
-            {
+            println!("{}", say!(t, stopped, why));
+            match prompt(&say!(t, retry_or_open), t)?.as_str() {
                 "retry" => Ok(Then::Restarting),
                 "open" => Ok(Then::Opening),
                 _ => Ok(Then::Ended(Ended::Stopped((*why).to_owned()))),
@@ -371,7 +388,7 @@ async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
             }
             let answer = match &input.kind {
                 InputKind::Text { default } => {
-                    let typed = prompt(&format!("[{default}] "))?;
+                    let typed = prompt(&format!("[{default}]"), t)?;
                     let text = if typed.is_empty() {
                         default.clone()
                     } else {
@@ -384,40 +401,38 @@ async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
                         let mark = if choice.chosen { "*" } else { " " };
                         println!(" {mark}{}. {} {}", nth + 1, choice.title, choice.caption);
                     }
-                    let typed = prompt("numbers, comma-separated (Enter keeps the starred): ")?;
+                    let typed = prompt(&say!(t, choose_numbers), t)?;
                     let chosen = match typed.is_empty() {
                         true => choices
                             .iter()
                             .filter(|choice| choice.chosen)
                             .map(|choice| choice.id.clone())
                             .collect(),
-                        false => numbered(&typed, choices)?,
+                        false => numbered(&typed, choices, t)?,
                     };
                     Answer::Chosen(chosen)
                 }
-                InputKind::Open { url, back } => pasted(returned(url, back).await?),
+                InputKind::Open { url, back } => pasted(returned(url, back, t).await?),
                 InputKind::Secret => pasted(
-                    rpassword::prompt_password(
-                        "answer (nothing and Enter, to choose another way): ",
-                    )
-                    .map_err(|error| error.to_string())?,
+                    rpassword::prompt_password(format!("{} ", say!(t, enter_secret)))
+                        .map_err(|error| error.to_string())?,
                 ),
-                InputKind::ModelAccount { .. } => return Err(decide::OLDER_NODE.to_owned()),
+                InputKind::ModelAccount { .. } => {
+                    return Err(decide::OLDER_NODE.said(t).to_string());
+                }
             };
             Ok(Then::Answered(at, answer))
         }
         Shown::Key { network, .. } => {
-            let typed = prompt(&format!(
-                "Found {network}, with its founder's key kept in this machine's wallet? [y/N] "
-            ))?;
+            let typed = prompt(&say!(t, confirm_key, network), t)?;
             match typed.eq_ignore_ascii_case("y") {
                 true => Ok(Then::Consented((*network).to_owned())),
-                false => Ok(Then::Ended(Ended::Stopped("Not founded.".to_owned()))),
+                false => Ok(Then::Ended(Ended::Stopped(say!(t, cancelled).to_string()))),
             }
         }
         Shown::Failed(why) => {
-            println!("The founding stopped: {why}");
-            let typed = prompt("Run it again from where it stopped? [y/N] ")?;
+            println!("{}", say!(t, stopped, why));
+            let typed = prompt(&say!(t, run_again), t)?;
             match typed.eq_ignore_ascii_case("y") {
                 true => Ok(Then::StartingOver),
                 false => Ok(Then::Ended(Ended::Stopped((*why).to_owned()))),
@@ -436,6 +451,7 @@ fn pasted(text: String) -> Answer {
 fn numbered(
     typed: &str,
     choices: &[noded_client::wire::setup::Choice],
+    t: Tongue,
 ) -> Result<Vec<String>, String> {
     typed
         .split(',')
@@ -444,28 +460,27 @@ fn numbered(
             let choice = picked.and_then(|nth| choices.get(nth.wrapping_sub(1)));
             choice
                 .map(|choice| choice.id.clone())
-                .ok_or_else(|| format!("{} is not one of the numbers shown.", number.trim()))
+                .ok_or_else(|| say!(t, other_number, number = number.trim()).to_string())
         })
         .collect()
 }
 
-async fn returned(url: &str, back: &str) -> Result<String, String> {
+async fn returned(url: &str, back: &str, t: Tongue) -> Result<String, String> {
     let loopback = rt::net::Loopback::parse(back);
     let bound = loopback.as_ref().map(rt::net::Loopback::bind);
     if let Some(Err(error)) = &bound {
-        println!(
-            "This computer did not let ducktape-found listen at {back} ({error}): paste instead."
-        );
+        println!("{}", say!(t, cannot_listen, back, error));
     }
-    println!("Open this page: {url}");
-    println!(
-        "Then paste the address the browser ended on, or the code the page shows. Nothing and Enter chooses another way."
-    );
-    let typed = rt::task::blocking(read_line);
+    println!("{}", say!(t, open_page, url));
+    println!("{}", say!(t, paste_address));
+    let typed = rt::task::blocking(move || read_line(t));
     let (Some(loopback), Some(Ok(listener))) = (loopback, bound) else {
         return joined(typed.await);
     };
-    let back = loopback.returned(listener, CLOSE_TAB);
+    let close = say!(t, close_tab);
+    let page =
+        format!("<!doctype html><meta charset=\"utf-8\"><title>Ducktape</title><p>{close}</p>");
+    let back = loopback.returned(listener, &page);
     tokio::pin!(back, typed);
     let first = tokio::select! {
         came = &mut back => Pasted::CameBack(came),
@@ -474,7 +489,7 @@ async fn returned(url: &str, back: &str) -> Result<String, String> {
     match first {
         Pasted::CameBack(came) => {
             let address = came.map_err(|error| error.to_string())?;
-            println!("The page came back. Press Enter to go on.");
+            println!("{}", say!(t, came_back));
             joined((&mut typed).await)?;
             Ok(address)
         }
@@ -482,17 +497,11 @@ async fn returned(url: &str, back: &str) -> Result<String, String> {
     }
 }
 
-fn english(why: Phrase) -> String {
-    why.english().to_string()
-}
-
-fn show_words(words: &str) -> Result<(), String> {
-    writeln!(
-        std::io::stderr(),
-        "The founder key's 24 recovery words, shown this once:\n\n  {words}\n\n\
-         Write them down and keep them private. Whoever has them has the account, and nothing else brings it back."
-    )
-    .map_err(|error| error.to_string())
+fn show_words(words: &str, t: Tongue) -> Result<(), String> {
+    let heading = say!(t, recovery_words);
+    let warning = say!(t, keep_private);
+    writeln!(std::io::stderr(), "{heading}\n\n  {words}\n\n{warning}")
+        .map_err(|error| error.to_string())
 }
 
 fn given(args: &Args) -> Result<Given, String> {
@@ -543,7 +552,7 @@ fn again(args: &Args) -> String {
     again
 }
 
-fn setup_code(file: Option<&Path>, terminal: bool) -> Result<String, String> {
+fn setup_code(file: Option<&Path>, terminal: Option<Tongue>) -> Result<String, String> {
     if let Some(file) = file {
         let text = std::fs::read_to_string(file)
             .map_err(|error| format!("{}: {error}", file.display()))?;
@@ -553,49 +562,82 @@ fn setup_code(file: Option<&Path>, terminal: bool) -> Result<String, String> {
         return Ok(code);
     }
     match terminal {
-        true => rpassword::prompt_password("setup code: ").map_err(|error| error.to_string()),
-        false => {
-            Err("Give the node's setup code in DUCKTAPE_SETUP_CODE or with --code-file.".to_owned())
-        }
+        Some(t) => rpassword::prompt_password(format!("{} ", say!(t, setup_code)))
+            .map_err(|error| error.to_string()),
+        None => Err(
+            "Give the private setup code in DUCKTAPE_SETUP_CODE or with --code-file.".to_owned(),
+        ),
     }
 }
 
-fn opened(password: &mut Option<String>, terminal: bool) -> Result<&str, String> {
+fn opened(password: &mut Option<String>, terminal: Option<Tongue>) -> Result<&str, String> {
     if password.is_none() {
         *password = Some(wallet_password(terminal)?);
     }
     Ok(password.as_deref().unwrap_or_default())
 }
 
-fn wallet_password(terminal: bool) -> Result<String, String> {
+fn wallet_password(terminal: Option<Tongue>) -> Result<String, String> {
     if let Ok(password) = std::env::var("DUCKTAPE_PASSWORD") {
         return Ok(password);
     }
     match terminal {
-        true => rpassword::prompt_password("wallet password: ").map_err(|error| error.to_string()),
-        false => Err("Set DUCKTAPE_PASSWORD to the wallet's password.".to_owned()),
+        Some(t) => rpassword::prompt_password(format!("{} ", say!(t, wallet_password)))
+            .map_err(|error| error.to_string()),
+        None => Err("Set DUCKTAPE_PASSWORD to the wallet's password.".to_owned()),
     }
 }
 
-fn prompt(asked: &str) -> Result<String, String> {
-    print!("{asked}");
+fn prompt(asked: &str, t: Tongue) -> Result<String, String> {
+    print!("{asked} ");
     std::io::stdout()
         .flush()
         .map_err(|error| error.to_string())?;
-    read_line()
+    read_line(t)
 }
 
-fn read_line() -> Result<String, String> {
+fn read_line(t: Tongue) -> Result<String, String> {
     let mut typed = String::new();
     let read = std::io::stdin()
         .read_line(&mut typed)
         .map_err(|error| error.to_string())?;
     match read {
-        0 => Err("The input closed before an answer.".to_owned()),
+        0 => Err(say!(t, input_closed).to_string()),
         _ => Ok(typed.trim().to_owned()),
     }
 }
 
 fn joined(read: Result<Result<String, String>, rt::task::Lost>) -> Result<String, String> {
     read.map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_terminal_uses_its_message_locale_and_scripts_keep_their_own_protocol() {
+        let locale = |name: &str| {
+            Some(
+                match name {
+                    "LC_ALL" => "",
+                    "LC_MESSAGES" => "ko_KR.UTF-8",
+                    _ => "en_US.UTF-8",
+                }
+                .to_owned(),
+            )
+        };
+        assert_eq!(terminal_language(false, locale), None);
+        let korean = terminal_language(true, locale).unwrap();
+        assert_eq!(korean.language(), "ko");
+        assert_eq!(say!(korean, workspace_name), "워크스페이스 이름:");
+        let english = terminal_language(true, |_| Some("C".into())).unwrap();
+        assert_eq!(say!(english, workspace_name), "Workspace name:");
+        for (t, key) in [(korean, "계정 키"), (english, "account key")] {
+            let question = say!(t, confirm_workspace, network = "pond", user = "Ada");
+            for word in ["pond", "Ada", key, "[y/N]"] {
+                assert!(question.contains(word), "{question}");
+            }
+        }
+    }
 }

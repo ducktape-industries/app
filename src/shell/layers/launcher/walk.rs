@@ -348,7 +348,7 @@ mod tests {
         use Progress::{Done, Running, Waiting as Not};
         let now = |stage: Stage| wait(&on(stage), T);
         let making = |now: &str| Wait {
-            said: said("Making your network", None),
+            said: said("Creating your workspace", None),
             now: Words::as_is(now.to_owned()),
         };
         let own = |caption: &str, start: Progress| {
@@ -358,19 +358,19 @@ mod tests {
             };
             installing(vec![
                 step("Downloading ducktape", caption, download),
-                step("Starting the node", "", start),
+                step("Starting Ducktape", "", start),
             ])
         };
         assert_eq!(now(own("", Not)), making("Downloading ducktape"));
         assert_eq!(now(own("43%", Not)), making("Downloading ducktape · 43%"));
-        assert_eq!(now(own("100%", Running)), making("Starting the node"));
+        assert_eq!(now(own("100%", Running)), making("Starting Ducktape"));
         let reaching = Stage::Attached(Box::default());
-        assert_eq!(now(reaching), making("Connecting to the node"));
+        assert_eq!(now(reaching), making("Connecting to the computer"));
         let fetching = vec![step("This release's programs", "3 of 9", Running)];
         let fetching = now(attached(fetching, Waiting::Working));
         assert_eq!(fetching, making("This release's programs · 3 of 9"));
         let quiet = now(attached(Vec::new(), Waiting::Working));
-        assert_eq!(quiet, making("Making the network"));
+        assert_eq!(quiet, making("Creating the workspace"));
 
         let network = |progress| stage("Making it", &[("pond", Done)], progress);
         let team = |progress| stage("Making your team", &[("chief", progress)], progress);
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(later.said.headline, "Making your team");
         let opening = now(Stage::Opening(founded(vec![network(Done), team(Done)])));
         assert_eq!(opening.said, said("Making your team", None));
-        assert_eq!(opening.now, "Opening the desk");
+        assert_eq!(opening.now, "Opening your workspace");
     }
 
     #[test]
@@ -401,7 +401,7 @@ mod tests {
             Progress::Failed,
         );
         failing.caption = "Your first pages aren't there yet".into();
-        let made = "The network is already made. Try again, or open the desk first.";
+        let made = "Your workspace is ready. Try again or open it as it is.";
         let stop = on(attached(vec![failing.clone()], stopped()));
         assert_eq!(
             unmade(&stop, T),
@@ -417,7 +417,7 @@ mod tests {
         let quiet = on(attached(vec![failing], stopped()));
         assert_eq!(
             unmade(&quiet, T),
-            Some(said("Network setup stopped", Some(made)))
+            Some(said("Workspace setup stopped", Some(made)))
         );
 
         let install = vec![step(
@@ -438,7 +438,7 @@ mod tests {
             ..Attached::default()
         };
         let gone = unmade(&on(Stage::Attached(Box::new(gone))), T);
-        assert_eq!(gone, Some(said("The node doesn’t answer", None)));
+        assert_eq!(gone, Some(said("The computer isn’t responding", None)));
 
         let refused = Stage::Attached(Box::new(Attached {
             refused: Some(Phrase::as_is("Update the app or node.")),
@@ -447,7 +447,7 @@ mod tests {
         let refused = unmade(&on(refused), T);
         assert_eq!(
             refused,
-            Some(said("Network setup stopped", None)),
+            Some(said("Workspace setup stopped", None)),
             "nothing goes on under a line that says it does"
         );
 
@@ -456,7 +456,7 @@ mod tests {
         opening.error = Phrase::as_is("refused");
         assert_eq!(
             unmade(&opening, T),
-            Some(said("The desk hasn’t opened yet", None))
+            Some(said("Your workspace hasn’t opened yet", None))
         );
     }
 

@@ -4065,6 +4065,7 @@ dependencies = [
  "node-seal",
  "noded-client",
  "rpassword",
+ "sentences",
  "serde",
  "serde_json",
  "tempfile",

@@ -345,8 +345,7 @@ impl LauncherLayer {
         });
         let entry = self.founding.read(cx).entry();
         let start = match entry {
-            Entry::New if READS_ACCESS => say!(t, start_network),
-            Entry::New => say!(t, set_up_new_node),
+            Entry::New => say!(t, start_network),
             Entry::GoOn(None) => say!(t, go_on_founding_your_network),
             Entry::GoOn(Some(network)) => say!(t, go_on_founding_network, network),
         };
@@ -363,7 +362,7 @@ impl LauncherLayer {
             caption,
             now: None,
             footer: Footer::default(),
-            label: say!(t, network),
+            label: say!(t, workspace),
             headline: say!(t, connect_to_network),
             lead: None,
             body: Vec::new(),

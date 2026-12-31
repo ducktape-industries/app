@@ -717,7 +717,7 @@ mod tests {
     use std::path::PathBuf;
 
     const NODE: &str = "http://127.0.0.1:8545";
-    const STOPS: &str = "Stop the node and delete its files";
+    const STOPS: &str = "Stop running it here and delete its files";
 
     fn node_at(path: &str) -> Workspace {
         Workspace {
@@ -822,7 +822,7 @@ mod tests {
             "{confirming:?}"
         );
         assert!(
-            named(&confirming, "Delete the network's keys"),
+            named(&confirming, "Delete the keys for this workspace"),
             "{confirming:?}"
         );
         assert!(!named(&confirming, STOPS), "{confirming:?}");
@@ -857,7 +857,7 @@ mod tests {
         let confirming = drawn(&mut native);
         assert!(named(&confirming, "End home-net"), "{confirming:?}");
         assert!(named(&confirming, STOPS), "{confirming:?}");
-        assert!(named(&confirming, "End network"), "{confirming:?}");
+        assert!(named(&confirming, "End and remove"), "{confirming:?}");
         assert!(
             computer.removed().is_empty(),
             "something was deleted before the confirm"
@@ -944,7 +944,7 @@ mod tests {
         let (_app, mut native) = home_net_opened(cx);
         press("End home-net", &mut native);
         let confirming = drawn(&mut native);
-        let stays = "Stop the node; its folder stays";
+        let stays = "Stop running it here but keep its folder";
         assert!(named(&confirming, stays), "{confirming:?}");
         assert!(!named(&confirming, STOPS), "{confirming:?}");
         press("Remove", &mut native);
@@ -1213,7 +1213,7 @@ mod tests {
         let told = |step, why| why_refused(&step, &why, ducktape_host::locale::Tongue::ENGLISH);
         assert_eq!(
             told(node(), Why::Logged),
-            "The node could not be taken off this computer. The app's log says why. Settings, About shows where it is."
+            "Couldn’t remove it from this computer. The app's log says why. Settings, About shows where it is."
         );
         let connected = told(Step::Links, Why::ConnectedTo("other-net".to_owned()));
         assert!(connected.contains("connected to other-net"), "{connected}");
@@ -1269,7 +1269,10 @@ mod tests {
             teardown.seed(home_net(), walk, cx)
         });
         let shown = drawn(&mut native);
-        assert!(named(&shown, "Delete the network's keys"), "{shown:?}");
+        assert!(
+            named(&shown, "Delete the keys for this workspace"),
+            "{shown:?}"
+        );
         assert!(!named(&shown, STOPS), "{shown:?}");
         let unchanged = "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes.";
         assert!(named(&shown, unchanged), "{shown:?}");
@@ -1294,7 +1297,7 @@ mod tests {
         };
         assert_eq!(
             shown(Ending::Node),
-            (Words::as_is("End home-net"), Words::as_is("End network"))
+            (Words::as_is("End home-net"), Words::as_is("End and remove"))
         );
         assert_eq!(
             shown(Ending::Member),

@@ -1428,7 +1428,7 @@ mod tests {
         let later = Choice {
             id: "later".into(),
             title: "Choose later".into(),
-            caption: "The network opens without agents".into(),
+            caption: "Your workspace will open without agents".into(),
             chosen: false,
         };
         let kind = InputKind::Choose {
@@ -1497,7 +1497,7 @@ mod tests {
             &app,
             &mut native,
         );
-        assert!(named(&shown, "The network opens without agents"));
+        assert!(named(&shown, "Your workspace will open without agents"));
         assert!(!named(&shown, "Next"), "a press answers: {shown:?}");
         press("Claude", &mut native);
         assert_eq!(sent(&app, &native).as_deref(), Some("Claude"));
@@ -1877,7 +1877,7 @@ mod tests {
     fn the_name_of_a_network_is_typed_at_once(cx: &mut TestAppContext) {
         let (app, _, root, mut native) = open_console(Seed::boot(), cx);
         show(Stage::Names, &app, &mut native);
-        press("Start a network", &mut native);
+        press("Start a workspace", &mut native);
         assert!(named(&drawn(&mut native), "Start"));
         let launcher = root.read_with(&native, |root, _| root.launcher().clone());
         let takes_the_keys = |native: &mut VisualTestContext| {
@@ -1967,7 +1967,7 @@ mod tests {
         let mut attached = pond();
         attached.accept(heard(1, Waiting::Working));
         let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
-        assert!(named(&shown, "Making your network"), "{shown:?}");
+        assert!(named(&shown, "Creating your workspace"), "{shown:?}");
         assert!(named(&shown, "Another computer"), "{shown:?}");
         press("Leave", &mut native);
         assert!(named(&drawn(&mut native), "Welcome to Ducktape"));
@@ -2045,7 +2045,7 @@ mod tests {
         let missing = at(&shown, "Your first pages aren't there yet");
         let why = at(&shown, "The account is at its limit");
         assert!(missing.1 <= why.0, "{missing:?} {why:?}");
-        for wanted in ["pond", "Open the desk", "Try again"] {
+        for wanted in ["pond", "Open workspace", "Try again"] {
             assert!(named(&shown, wanted), "{wanted} in {shown:?}");
         }
     }
@@ -2123,11 +2123,11 @@ mod tests {
         let shown = drawn(&mut native);
         assert!(named(&shown, "End pond"), "{shown:?}");
         assert!(
-            named(&shown, "Stop the node and delete its files"),
+            named(&shown, "Stop running it here and delete its files"),
             "{shown:?}"
         );
         assert!(computer.removed().is_empty(), "deleted before the confirm");
-        press("End network", &mut native);
+        press("End and remove", &mut native);
         assert_eq!(computer.removed(), vec![Step::Node("/nodes/a".into())]);
     }
 }
