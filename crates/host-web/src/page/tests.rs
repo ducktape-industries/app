@@ -1,4 +1,5 @@
 use super::*;
+use js_sys::Array;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -108,12 +109,12 @@ fn scripts_started() -> Array {
 #[wasm_bindgen_test]
 async fn a_view_opens_and_a_kept_module_runs_with_no_file_asked_of_the_node() {
     let runner = web_runner();
+    let scripts = scripts_started();
     let hash = [10; 32];
     let _held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
         .await
         .expect("prepares");
-    let scripts = scripts_started();
     let _one = seated(&runner, hash).await;
     let _another = seated(&runner, hash).await;
     let kept = kept(&runner).await;
@@ -122,7 +123,7 @@ async fn a_view_opens_and_a_kept_module_runs_with_no_file_asked_of_the_node() {
         .filter_map(|script| script.as_string())
         .collect();
     let at_hand = scripts.iter().filter(|script| script.starts_with("blob:"));
-    assert_eq!((at_hand.count(), scripts.len()), (3, 3), "{scripts:?}");
+    assert_eq!((at_hand.count(), scripts.len()), (4, 4), "{scripts:?}");
 }
 
 #[wasm_bindgen_test]

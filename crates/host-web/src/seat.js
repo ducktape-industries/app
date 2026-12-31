@@ -159,5 +159,4 @@ function serve(paused) {
     };
 }
 
-// by name: the meter's worker loads the page's bindings, which import this file too
-if (typeof WorkerGlobalScope !== 'undefined' && self.name === SEAT) serve(PAUSED);
+if (typeof WorkerGlobalScope !== 'undefined') serve(PAUSED);

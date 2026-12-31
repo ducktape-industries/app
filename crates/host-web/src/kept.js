@@ -1,5 +1,6 @@
 // A module the runner keeps (a grammar that colours code) in a worker of its own: `openKept` is the page's side of it, and the worker it starts runs `serve`, which runs its calls one after another, in one instance it makes at the first and again after one that failed.
 // The worker's script is this same file, or `carriedScript` for a page a node serves (seat.js says why).
+// The page runs calls of its own module this way too (meter.js, apart.rs): what that imports is only on the page, so a call that asks for it fails.
 // Nothing bounds such a call: a grammar may take minutes over a text it was not made for. So none runs on the page's own thread, which every view's calls pass, and what it holds up is that module's own next call.
 
 const KEPT = 'ducktape-kept';
@@ -43,8 +44,18 @@ function serve() {
     let made = null;
 
     const refused = words => ({ kind: 'refused', words });
+    const instance = () => {
+        const imports = {};
+        for (const { module: from, name } of WebAssembly.Module.imports(module)) {
+            imports[from] ??= {};
+            imports[from][name] = () => {
+                throw new Error(`${name} is only on the page`);
+            };
+        }
+        return new WebAssembly.Instance(module, imports).exports;
+    };
     const run = (name, input) => {
-        made ??= new WebAssembly.Instance(module, {}).exports;
+        made ??= instance();
         if (typeof made[name] !== 'function') return refused(`the module exports no ${name}`);
         const ptr = made.alloc(input.length) >>> 0;
         new Uint8Array(made.memory.buffer, ptr, input.length).set(input);
@@ -74,5 +85,4 @@ function serve() {
     };
 }
 
-// by name: the meter's worker loads the page's bindings, which import this file too
-if (typeof WorkerGlobalScope !== 'undefined' && self.name === KEPT) serve();
+if (typeof WorkerGlobalScope !== 'undefined') serve();

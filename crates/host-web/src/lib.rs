@@ -2,6 +2,8 @@
 //! `prepare` meters the code in a worker (the page counts no fuel and bounds no memory) and starts the page's compile; a seat lands once the page instantiated it, and every call lands before it returns.
 
 #[cfg(target_family = "wasm")]
+pub mod apart;
+#[cfg(target_family = "wasm")]
 mod page;
 
 #[cfg(target_family = "wasm")]

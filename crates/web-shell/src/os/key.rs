@@ -65,9 +65,8 @@ async fn public_half(pair: &CryptoKeyPair) -> Result<[u8; 32], JsValue> {
         .map_err(|raw: Vec<u8>| JsValue::from_str(&format!("{} bytes, not 32", raw.len())))
 }
 
-/// The page's, or in the signing worker its own.
 fn crypto() -> Result<Crypto, JsValue> {
-    Reflect::get(&js_sys::global(), &"crypto".into()).map(JsCast::unchecked_into)
+    crate::node::page().crypto()
 }
 
 fn subtle() -> Result<SubtleCrypto, JsValue> {
@@ -148,7 +147,7 @@ pub async fn held(keyring: &str) -> Result<Option<Arc<dyn noded_client::Signer>>
 
 /// This browser's ML-DSA-65 key for `keyring`, made and kept on first ask.
 pub async fn made(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
-    BINDINGS.with(|bindings| open_signer(bindings, &wasm_bindgen::module()));
+    open_signer(&wasm_bindgen::module());
     let (seal_name, seed_name) = (format!("{keyring}#mldsa65-seal"), seed_name(keyring));
     let seal: CryptoKey = match idb::get(idb::KEYS, &seal_name)
         .await
@@ -231,18 +230,19 @@ async fn sealed_with(seal: &CryptoKey, seed: &[u8]) -> Result<Vec<u8>, JsValue> 
     Ok([iv.as_slice(), sealed.as_slice()].concat())
 }
 
+fn unsealing(sealed: &[u8]) -> Result<(Object, Uint8Array), JsValue> {
+    let (iv, sealed) = sealed
+        .split_at_checked(IV_LEN)
+        .ok_or_else(|| JsValue::from_str("the sealed key is cut short"))?;
+    Ok((seal_params(Some(iv))?, Uint8Array::from(sealed)))
+}
+
 async fn opened_with(
     seal: &CryptoKey,
     sealed: &[u8],
 ) -> Result<zeroize::Zeroizing<[u8; 32]>, JsValue> {
-    let (iv, sealed) = sealed
-        .split_at_checked(IV_LEN)
-        .ok_or_else(|| JsValue::from_str("the sealed key is cut short"))?;
-    let opening = subtle()?.decrypt_with_object_and_buffer_source(
-        &seal_params(Some(iv))?,
-        seal,
-        &Uint8Array::from(sealed),
-    )?;
+    let (how, sealed) = unsealing(sealed)?;
+    let opening = subtle()?.decrypt_with_object_and_buffer_source(&how, seal, &sealed)?;
     let opened = Uint8Array::new(&JsFuture::from(opening).await?);
     let mut seed = zeroize::Zeroizing::new([0u8; 32]);
     if opened.length() as usize != seed.len() {
@@ -277,52 +277,41 @@ impl noded_client::Signer for MovedKey {
         let seal = SEALS.with(|seals| seals.borrow().get(&self.keyring).cloned());
         Box::pin(async move {
             let seal = seal.ok_or(noded_client::SignError(NOT_OPEN))?;
-            let signing = BINDINGS.with(|bindings| {
-                sign_apart(
-                    bindings,
-                    &wasm_bindgen::module(),
-                    &seal,
-                    self.sealed.clone(),
-                    namespace.to_vec(),
-                    message.to_vec(),
-                )
-            });
+            let (how, sealed) = unsealing(&self.sealed).map_err(sign_refused)?;
+            let length = (namespace.len() as u32).to_le_bytes();
+            let message = [&length[..], namespace, message].concat();
+            let signing = sign_apart(&wasm_bindgen::module(), &seal, &how, &sealed, message);
             let signature = JsFuture::from(signing).await.map_err(sign_refused)?;
             Ok(Uint8Array::new(&signature).to_vec())
         })
     }
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(thread_local_v2, js_namespace = ["import", "meta"], js_name = url)]
-    static BINDINGS: String;
-}
-
 #[wasm_bindgen(module = "/src/os/signer.js")]
 extern "C" {
     #[wasm_bindgen(js_name = openSigner)]
-    fn open_signer(bindings: &str, module: &JsValue);
+    fn open_signer(module: &JsValue);
     #[wasm_bindgen(js_name = signApart)]
     fn sign_apart(
-        bindings: &str,
         module: &JsValue,
         seal: &CryptoKey,
-        sealed: Vec<u8>,
-        namespace: Vec<u8>,
+        how: &Object,
+        sealed: &Uint8Array,
         message: Vec<u8>,
     ) -> Promise;
 }
 
-#[wasm_bindgen(js_name = signSealed)]
-pub async fn sign_sealed(
-    seal: CryptoKey,
-    sealed: Vec<u8>,
-    namespace: Vec<u8>,
-    message: Vec<u8>,
-) -> Result<Vec<u8>, JsValue> {
-    let seed = opened_with(&seal, &sealed).await?;
-    Ok(mldsa::SigningKey::from_seed(&seed).sign(&namespace, &message))
+/// Takes the seed a worker opened, the namespace's length, the namespace and the message, and answers the signature.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sign_opened(ptr: *mut u8, len: u32) -> u64 {
+    let signature = |asked: Vec<u8>| {
+        let asked = zeroize::Zeroizing::new(asked);
+        let (seed, rest) = asked.split_first_chunk().expect("a seed is 32 bytes");
+        let (length, rest) = rest.split_first_chunk().expect("the page writes a length");
+        let (namespace, message) = rest.split_at(u32::from_le_bytes(*length) as usize);
+        mldsa::SigningKey::from_seed(seed).sign(namespace, message)
+    };
+    unsafe { ducktape_host_web::apart::answered(ptr, len, signature) }
 }
 
 #[cfg(test)]
@@ -368,9 +357,12 @@ pub(super) mod tests {
     }
 
     /// Called by every test that opens a key, since one signing worker serves them all: wasm-bindgen's test page puts a
-    /// `Worker` of its own over the page's, whose first message is lost.
+    /// `Worker` of its own over the page's, whose first message is lost. `started` holds the name and the script of each
+    /// worker from then on.
     pub fn on_the_pages_own_workers() {
-        let own = "globalThis.Worker = Worker.prototype.constructor";
+        let own = "globalThis.started ??= [];
+            const construct = (own, [script, as]) => (started.push([as?.name, String(script)]), new own(script, as));
+            globalThis.Worker = new Proxy(Worker.prototype.constructor, { construct });";
         js_sys::Function::new_no_args(own)
             .call0(&JsValue::NULL)
             .expect("the page has workers");
@@ -393,50 +385,24 @@ pub(super) mod tests {
         }
     }
 
-    #[wasm_bindgen(inline_js = "
-        export async function refusedWhereTheFileRunsTwice(bindings, module, seal, sealed) {
-            const loaded = performance.getEntriesByType('resource').map(({ name }) => name);
-            const file = loaded.find(name => name.endsWith('/signer.js'));
-            const again = `export * from '${bindings}'; import '${file}?again';`;
-            const importing = URL.createObjectURL(new Blob([again], { type: 'text/javascript' }));
-            const worker = new Worker(file, { type: 'module', name: 'ducktape-signer' });
-            worker.postMessage({ bindings: importing, module });
-            const refusals = [];
-            for (const id of [1, 2]) {
-                const answered = new Promise(resolve => worker.onmessage = resolve);
-                const empty = new Uint8Array();
-                worker.postMessage({ id, seal, sealed, namespace: empty, message: empty });
-                refusals.push((await answered).data.refused);
-            }
-            worker.terminate();
-            return refusals.filter(refused => refused).join();
-        }
-    ")]
-    extern "C" {
-        #[wasm_bindgen(js_name = refusedWhereTheFileRunsTwice)]
-        fn refused_where_the_file_runs_twice(
-            bindings: &str,
-            module: &JsValue,
-            seal: &CryptoKey,
-            sealed: &JsValue,
-        ) -> Promise;
-    }
-
     #[wasm_bindgen_test]
-    async fn a_worker_whose_file_runs_again_as_its_bindings_import_it_goes_on_signing() {
+    async fn the_signing_worker_starts_with_no_file_asked_of_the_node() {
         on_the_pages_own_workers();
         idb::open().await.expect("IndexedDB opens");
-        made("again").await.expect("a key is made");
-        let seal = SEALS.with(|seals| seals.borrow().get("again").cloned());
-        let sealed = idb::get(idb::KEYS, &seed_name("again")).await;
-        let (seal, sealed) = (seal.expect("its seal"), sealed.expect("the store answers"));
-        let sealed = sealed.expect("its seed");
-        let refused = BINDINGS.with(|bindings| {
-            let module = wasm_bindgen::module();
-            refused_where_the_file_runs_twice(bindings, &module, &seal, &sealed)
-        });
-        let refused = JsFuture::from(refused).await.expect("it answers twice");
-        assert_eq!(refused.as_string().as_deref(), Some(""));
+        let key = made("carried").await.expect("a key is made");
+        key.sign(b"ducktape", b"query").await.expect("it signs");
+        let signers = "return started.filter(([name]) => name === 'ducktape-signer').map(([, script]) => script);";
+        let scripts = js_sys::Function::new_no_args(signers).call0(&JsValue::NULL);
+        let scripts: Array = scripts.expect("they are told").unchecked_into();
+        let scripts: Vec<String> = scripts
+            .iter()
+            .filter_map(|script| script.as_string())
+            .collect();
+        assert!(!scripts.is_empty());
+        assert!(
+            scripts.iter().all(|script| script.starts_with("blob:")),
+            "{scripts:?}"
+        );
     }
 
     #[wasm_bindgen_test]

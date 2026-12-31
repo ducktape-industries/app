@@ -1,9 +1,7 @@
-//! The runner on the page's one thread, its seats each in a worker: code metered in a worker (`meter.js`) and kept by hash while it is held, its compile a promise of the page's, and each seat's worker (`seat.js`) and each kept module's (`kept.js`) in a map by id, so an instance stays `Send`.
+//! The runner on the page's one thread, its seats each in a worker: code metered in a worker (`meter.js`, `meter_view`) and kept by hash while it is held, its compile a promise of the page's, and each seat's worker (`seat.js`) and each kept module's (`kept.js`) in a map by id, so an instance stays `Send`.
 //! A call is a message to that worker and lands when it answers, so a view that never returns holds up nothing here and can be ended.
 
-use js_sys::{
-    Array, ArrayBuffer, BigInt, Function, Object, Promise, Reflect, Uint8Array, WebAssembly,
-};
+use js_sys::{ArrayBuffer, BigInt, Function, Object, Promise, Reflect, Uint8Array, WebAssembly};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,7 +17,6 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 const NOT_HELD: &str = "the view's code is not prepared, or nothing holds it any more";
-const UNSUPPORTED: &str = "unsupported";
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -87,15 +84,15 @@ impl WebRunner {
                 hold: held,
             });
         }
-        let metered = METERING.with_borrow_mut(|metering| {
+        let asked = METERING.with_borrow_mut(|metering| {
             metering
                 .entry((hash, view_bytes))
-                .or_insert_with(|| metered_apart(code.bytes, view_bytes))
+                .or_insert_with(|| meters(code.bytes, view_bytes))
                 .clone()
         });
-        let metered = JsFuture::from(metered).await;
+        let metered = metered(asked).await;
         METERING.with_borrow_mut(|metering| metering.remove(&(hash, view_bytes)));
-        let metered: Uint8Array = metered.map_err(refusal::<Failure>)?.unchecked_into();
+        let metered = metered?;
         if let Some(held) = self.held_compiling(&hash, view_bytes) {
             return Ok(Prepared {
                 source: CodeSource::Memory,
@@ -127,34 +124,10 @@ impl WebRunner {
     }
 }
 
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(thread_local_v2, js_namespace = ["import", "meta"], js_name = url)]
-    static BINDINGS: String;
-}
-
 #[wasm_bindgen(module = "/src/meter.js")]
 extern "C" {
     #[wasm_bindgen(js_name = meterApart)]
-    fn meter_apart(bindings: &str, module: &JsValue, code: Uint8Array, view_bytes: u64) -> Promise;
-    #[wasm_bindgen(js_name = compileApart)]
-    fn compile_apart(
-        bindings: &str,
-        module: &JsValue,
-        code: Uint8Array,
-        view_bytes: u64,
-    ) -> Promise;
-}
-
-#[wasm_bindgen(js_name = meterView)]
-pub fn meter_view(code: &[u8], view_bytes: u64) -> Result<Vec<u8>, JsValue> {
-    view_meter::meter(code, view_bytes).map_err(|refusal| {
-        let kind = match refusal {
-            view_meter::Refusal::Unsupported(_) => UNSUPPORTED,
-            view_meter::Refusal::Memory { .. } => "memory",
-        };
-        Array::of2(&kind.into(), &refusal.to_string().into()).into()
-    })
+    fn meter_apart(page: &WebKept, input: Uint8Array) -> Promise;
 }
 
 #[wasm_bindgen(module = "/src/seat.js")]
@@ -185,30 +158,57 @@ extern "C" {
     fn end(this: &WebKept);
 }
 
-fn metered_apart(code: &[u8], view_bytes: u64) -> Promise {
-    BINDINGS.with(|bindings| {
-        meter_apart(
-            bindings,
-            &wasm_bindgen::module(),
-            Uint8Array::from(code),
-            view_bytes,
-        )
-    })
+const METERED: u8 = 0;
+const PAST_ITS_MEMORY: u8 = 1;
+const UNSUPPORTED: u8 = 2;
+const BOUND: usize = size_of::<u64>();
+
+/// Takes a view's code with the bytes its memory may reach behind it, and answers the metered code, or the words that
+/// refuse it, with which of these it is in one byte behind that.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn meter_view(ptr: *mut u8, len: u32) -> u64 {
+    let metered = |input: Vec<u8>| {
+        let bound = input.split_last_chunk::<BOUND>();
+        let (code, bound) = bound.expect("the page writes the bound");
+        let metered = view_meter::meter(code, u64::from_le_bytes(*bound));
+        let which = match &metered {
+            Ok(_) => METERED,
+            Err(view_meter::Refusal::Memory { .. }) => PAST_ITS_MEMORY,
+            Err(view_meter::Refusal::Unsupported(_)) => UNSUPPORTED,
+        };
+        let mut said = metered.unwrap_or_else(|refusal| refusal.to_string().into_bytes());
+        said.push(which);
+        said
+    };
+    unsafe { crate::apart::answered(ptr, len, metered) }
+}
+
+fn meters(code: &[u8], view_bytes: u64) -> Promise {
+    let input = Uint8Array::new_with_length((code.len() + BOUND) as u32);
+    let bound_at = code.len() as u32;
+    input.subarray(0, bound_at).copy_from(code);
+    input
+        .subarray(bound_at, input.length())
+        .copy_from(&view_bytes.to_le_bytes());
+    let page: WebAssembly::Module = wasm_bindgen::module().unchecked_into();
+    KEPT_SCRIPT.with(|script| meter_apart(&open_kept(&page, script), input))
+}
+
+async fn metered(asked: Promise) -> Result<Uint8Array, Failure> {
+    let said = returned(asked, &Mutex::default()).await;
+    let said = said.map_err(|fault| Failure::Runner(fault.to_string()))?;
+    let which_at = said.length().saturating_sub(1);
+    let what = said.subarray(0, which_at);
+    let words = || String::from_utf8_lossy(&what.to_vec()).into_owned();
+    match said.get_index(which_at) {
+        METERED => Ok(what),
+        UNSUPPORTED => Err(Failure::Unsupported(words())),
+        _ => Err(Failure::Runner(words())),
+    }
 }
 
 fn refusal<R: From<Failure>>(refused: JsValue) -> R {
-    let words = |value: JsValue| value.as_string().unwrap_or_else(|| format!("{value:?}"));
-    let failure = match refused.dyn_into::<Array>() {
-        Ok(refused) => {
-            let said = words(refused.get(1));
-            match refused.get(0).as_string().as_deref() == Some(UNSUPPORTED) {
-                true => Failure::Unsupported(said),
-                false => Failure::Runner(said),
-            }
-        }
-        Err(stopped) => Failure::Runner(words(stopped)),
-    };
-    R::from(failure)
+    R::from(Failure::Runner(said(&refused)))
 }
 
 fn compiling(id: u64) -> Option<Promise> {
@@ -258,15 +258,8 @@ impl ViewRunner for WebRunner {
         _hash: [u8; 32],
         module: Code<'_>,
     ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>> {
-        let promise = BINDINGS.with(|bindings| {
-            compile_apart(
-                bindings,
-                &wasm_bindgen::module(),
-                Uint8Array::from(module.bytes),
-                crate::DESCRIBE_MEMORY,
-            )
-        });
-        Box::pin(async move { describer(promise).await })
+        let asked = meters(module.bytes, crate::DESCRIBE_MEMORY);
+        Box::pin(async move { describer(asked).await })
     }
 
     fn module(
@@ -307,8 +300,9 @@ impl Describer for WebDescriber {
     }
 }
 
-async fn describer(promise: Promise) -> Result<Arc<dyn Describer>, Unanswered> {
-    let module = JsFuture::from(promise)
+async fn describer(asked: Promise) -> Result<Arc<dyn Describer>, Unanswered> {
+    let code = metered(asked).await.map_err(Unanswered::from)?;
+    let module = JsFuture::from(WebAssembly::compile(&code))
         .await
         .map_err(refusal::<Unanswered>)?;
     let module: WebAssembly::Module = module.unchecked_into();
@@ -512,6 +506,10 @@ fn message<const N: usize>(fields: [(&str, JsValue); N]) -> Object {
 }
 
 async fn ran(answered: Promise, stats: &Mutex<Stats>) -> Result<Vec<u8>, Fault> {
+    Ok(returned(answered, stats).await?.to_vec())
+}
+
+async fn returned(answered: Promise, stats: &Mutex<Stats>) -> Result<Uint8Array, Fault> {
     let answered = JsFuture::from(answered).await;
     let answered = answered.map_err(|error| Fault::Runner(said(&error)))?;
     let field = |name: &str| Reflect::get(&answered, &name.into()).unwrap_or_default();
@@ -522,7 +520,7 @@ async fn ran(answered: Promise, stats: &Mutex<Stats>) -> Result<Vec<u8>, Fault> 
     stats.memory = number("memory") as usize;
     let fault = match field("kind").as_string().as_deref() {
         Some("returned") => {
-            return Ok(field("bytes").unchecked_into::<Uint8Array>().to_vec());
+            return Ok(field("bytes").unchecked_into());
         }
         Some("panicked") => Fault::Panicked(words),
         Some("trapped") => {

@@ -26,9 +26,6 @@ thread_local! {
 
 #[cfg_attr(not(test), wasm_bindgen(start))]
 pub fn run() {
-    if web_sys::window().is_none() {
-        return;
-    }
     draw_panics_on_the_page();
     register_the_worker();
     wasm_bindgen_futures::spawn_local(boot());
