@@ -19,6 +19,10 @@ pub(in crate::runtime) fn own_network() -> std::sync::Arc<crate::runtime::Networ
 /// A view holding every capability, its code doing nothing, on the test's
 /// [`own_network`].
 pub(in crate::runtime) fn view() -> View {
+    view_on(&own_network())
+}
+
+fn view_on(network: &crate::runtime::Network) -> View {
     let code = crate::runtime::view::prepared_for_test(
         r#"(module
             (memory (export "memory") 1)
@@ -29,7 +33,7 @@ pub(in crate::runtime) fn view() -> View {
             (func (export "restore") (param i32 i32) (result i64) i64.const 0))"#,
     );
     let mut view = View::instantiate(
-        &own_network(),
+        network,
         "request-test",
         crate::contract::runner(),
         code,
@@ -403,6 +407,24 @@ fn a_method_is_reached_only_through_its_declared_capability() {
     );
 }
 
+fn what_it_answers(view: &mut View) -> methods::Hosted {
+    let asked = wire::Request {
+        id: 1,
+        kind: "host.methods".into(),
+        payload: methods::HostMethods::encode_request(&()),
+    };
+    view.answer(asked, &None);
+    let Some(wire::Event::Response {
+        result: Ok(bytes),
+        done: true,
+        ..
+    }) = view.pending.pop()
+    else {
+        panic!("host.methods answers once");
+    };
+    methods::HostMethods::decode_reply(&bytes).unwrap()
+}
+
 // `host.methods` says what this host answers, to a view that declares
 // nothing: every method but those this build or platform has none of
 // (J-085).
@@ -412,21 +434,7 @@ fn every_view_asks_what_this_host_answers() {
         let mut view = view();
         view.listing.capabilities = Vec::new();
         view.floats = floats;
-        let asked = wire::Request {
-            id: 1,
-            kind: "host.methods".into(),
-            payload: methods::HostMethods::encode_request(&()),
-        };
-        view.answer(asked, &None);
-        let Some(wire::Event::Response {
-            result: Ok(bytes),
-            done: true,
-            ..
-        }) = view.pending.pop()
-        else {
-            panic!("host.methods answers once");
-        };
-        let hosted = methods::HostMethods::decode_reply(&bytes).unwrap();
+        let hosted = what_it_answers(&mut view);
         assert_eq!(hosted.level, wire::WIRE_LEVEL);
         assert!(hosted.has("link.visit") && hosted.has("host.methods"));
         assert!(hosted.has("link.open"), "what a view built before asks for");
@@ -452,6 +460,29 @@ fn every_view_asks_what_this_host_answers() {
             let methods = [methods::ALL, methods::former::ALL].concat();
             marked | drawn | methods.contains(&kind.as_str())
         }));
+    }
+}
+
+#[test]
+fn a_host_with_no_feeds_neither_offers_nor_opens_them() {
+    let network = crate::runtime::Network::without_feeds();
+    let mut view = view_on(&network);
+    let hosted = what_it_answers(&mut view);
+    assert!(hosted.has("program.query"));
+    for kind in ["program.watch", "program.changes"] {
+        assert!(!hosted.has(kind));
+        view.answer(
+            wire::Request {
+                id: 2,
+                kind: kind.into(),
+                payload: Default::default(),
+            },
+            &None,
+        );
+        assert_eq!(
+            refusal_code(&mut view).as_deref(),
+            Some(refusal::UNKNOWN_REQUEST)
+        );
     }
 }
 

@@ -291,7 +291,10 @@ impl View {
         let wire::Request { id, kind, payload } = request;
         self.replies
             .trace_request(self.perf_key(), self.frame_rev, id, &kind, &payload);
-        let Some((capability, operation)) = Capability::of_kind(&kind) else {
+        let method = Capability::of_kind(&kind);
+        #[cfg(test)]
+        let method = method.filter(|_| !self.connection.on.omitted().contains(&kind.as_str()));
+        let Some((capability, operation)) = method else {
             self.refuse(
                 id,
                 refusal::UNKNOWN_REQUEST,

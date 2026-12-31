@@ -313,9 +313,17 @@ pub(super) fn answer(
             node::sign_for_program(view, id, payload, seated_account(props));
         }
         (Capability::Host, "methods") => {
+            let kinds = hosted(hosted::Standing::of(view));
+            #[cfg(test)]
+            let kinds = {
+                let omitted = view.connection.on.omitted();
+                let mut kinds = kinds;
+                kinds.retain(|kind| !omitted.contains(&kind.as_str()));
+                kinds
+            };
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
-                kinds: hosted(hosted::Standing::of(view)),
+                kinds,
             };
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }

@@ -9,28 +9,34 @@ struct Framed(Entity<ViewTree>);
 
 impl Render for Framed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut frame = div();
-        frame.text_style().font_fallbacks = Some(crate::fonts::fallback_chain());
-        frame.text_style().font_family = Some(crate::fonts::FAMILY_UI.into());
-        frame
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(self.0.clone())
+        framed(self.0.clone(), cx)
     }
+}
+
+pub(super) fn framed(child: impl IntoElement, cx: &App) -> Div {
+    let mut frame = div();
+    frame.text_style().font_fallbacks = Some(crate::fonts::fallback_chain());
+    frame.text_style().font_family = Some(crate::fonts::FAMILY_UI.into());
+    frame
+        .size_full()
+        .bg(cx.theme().background)
+        .text_color(cx.theme().foreground)
+        .child(child)
+}
+
+pub(super) fn theme(dark: bool, cx: &mut App) {
+    crate::theme::configure_native_theme(cx);
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Theme::change(mode, None, cx);
 }
 
 fn drawn(tree: Tree, width: f32, height: f32, dark: bool) -> image::RgbaImage {
     let mut cx = rendering_app(Arc::new(gpui_kit::assets::AllAssets));
-    cx.update(|cx| {
-        crate::theme::configure_native_theme(cx);
-        let mode = if dark {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        };
-        Theme::change(mode, None, cx);
-    });
+    cx.update(|cx| theme(dark, cx));
     let window = cx
         .open_window(size(px(width), px(height)), |window, cx| {
             let tree = cx.new(|_| ViewTree::new(tree));

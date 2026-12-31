@@ -166,6 +166,13 @@ impl On {
         Self(std::sync::Weak::new())
     }
 
+    #[cfg(test)]
+    pub(super) fn omitted(&self) -> &'static [&'static str] {
+        self.get()
+            .and_then(|net| net.without.get().copied())
+            .unwrap_or_default()
+    }
+
     pub(super) fn get(&self) -> Option<Arc<Network>> {
         self.0.upgrade()
     }
@@ -242,6 +249,8 @@ pub(super) async fn reconnected(
 /// its views get, the notifiers and the answering parts running on it, and the writes it holds until
 /// a block carries them.
 pub struct Network {
+    #[cfg(test)]
+    without: OnceLock<&'static [&'static str]>,
     pub(super) id: u64,
     pub(super) connection: Mutex<Connection>,
     pub(super) roster: Roster,
@@ -304,6 +313,16 @@ impl Network {
         Self::over(Roster::default())
     }
 
+    #[cfg(test)]
+    pub(crate) fn without_feeds() -> Arc<Self> {
+        let network = Self::new();
+        network
+            .without
+            .set(&["program.watch", "program.changes"])
+            .unwrap();
+        network
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(roster: Roster) -> Arc<Self> {
         Self::over(roster)
@@ -312,6 +331,8 @@ impl Network {
     fn over(roster: Roster) -> Arc<Self> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let network = Arc::new(Self {
+            #[cfg(test)]
+            without: OnceLock::new(),
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             connection: Mutex::new(Connection::none(0, On::none())),
             roster,

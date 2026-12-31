@@ -375,6 +375,8 @@ mod links;
 mod long_page;
 mod long_press;
 #[cfg(target_os = "linux")]
+mod look;
+#[cfg(target_os = "linux")]
 mod measure;
 mod motion;
 mod moves;
