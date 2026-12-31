@@ -234,6 +234,8 @@ fn install_panic_hook() {
             backtrace = %backtrace,
             "panicked at: {info}"
         );
+        #[cfg(feature = "ui")]
+        crate::crash::panicked(info, &backtrace);
         default(info);
     }));
 }

@@ -1297,6 +1297,8 @@ pub struct Boot {
     /// What opens what a banner click names (a `duck://` link, Settings ›
     /// Updates) in the shell's windows. Called on the GPUI thread.
     pub open: fn(Opened, Option<String>),
+    /// What this build is and where it leaves word of a crash.
+    pub run: crate::crash::Run,
 }
 
 static OS: OnceLock<Arc<dyn OsServices>> = OnceLock::new();
@@ -1340,6 +1342,7 @@ pub fn runner() -> &'static Arc<dyn ViewRunner> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use view_runner::code_dir::CodeDir;
+pub use view_runner::trace;
 pub use view_runner::{
     Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Here, KeptModule, Landed,
     Landing, Prepared, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner, Watch,

@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub mod cases;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod code_dir;
+pub mod trace;
 
 pub const SLICE: u64 = 250_000_000;
 
@@ -102,6 +103,8 @@ pub trait ViewInstance: Send {
     fn fuel_used(&self) -> u64;
     fn memory_bytes(&self) -> usize;
     fn debug_dump(&self) -> String;
+    /// How the last call that failed did, for whoever makes the view.
+    fn trace(&self) -> Option<trace::Trace>;
     fn memory_resident(&self) -> Option<u64> {
         None
     }

@@ -1876,22 +1876,19 @@ fn a_frame_says_why_its_view_stopped_and_stands_still_while_it_is_asked_for_agai
 }
 
 #[gpui_kit::test]
-fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_may_be_reported_there(
+fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_its_report_is_read_there(
     cx: &mut TestAppContext,
 ) {
     use super::super::standin::Standin;
     use gpui_kit::test::TestWindowExt as _;
     const PARENT: &str = "frames-fault-parent";
     const CHILD: &str = "frames-fault-child";
-    const CHAIN: &str = "frames-fault-net";
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     crate::runtime::seat_drawing_for_test(&network, CHILD, 320, takes_presses());
     let framing = filled_by("test:frames-fault-child");
     crate::runtime::seat_drawing_for_test(&network, PARENT, 320, framing);
     let (parent, mut native) = opened(cx, &network, PARENT);
-    let _notifier = slot::errands::Notifier::listening(CHAIN, Default::default());
-    network.connection.lock().unwrap().chain = CHAIN.into();
     draw_now(&mut native);
     draw_now(&mut native);
     let child = seated(&shown(&parent, &native), &the_first_frame());
@@ -1913,8 +1910,15 @@ fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_may_be_reported_there(
         native.update(|window, _| window.try_find(button).is_some())
     };
     assert!(offers("view-retry", &mut native));
-    assert!(offers("view-report", &mut native));
-    child.update(&mut native, |seat, cx| seat.submit_ticket(cx));
+    assert!(offers("view-report-copy", &mut native));
+    assert!(
+        !offers("view-report", &mut native),
+        "its code says no commit"
+    );
+    let asking = child.read_with(&native, |seat, _| seat.asking().cloned().unwrap());
+    asking.update(&mut native, |asking, cx| asking.may_send("{}".into(), cx));
+    draw_now(&mut native);
+    native.update(|window, cx| window.click("view-report", cx));
     draw_now(&mut native);
     assert!(
         offers("view-report-cancel", &mut native),

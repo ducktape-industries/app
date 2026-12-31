@@ -18,3 +18,40 @@ pub const INTRODUCER: (&str, &str) = (
     env!("PUBLISHER_INTRODUCER_AT"),
 );
 pub const APPLE_TEAM: &str = env!("PUBLISHER_APPLE_TEAM");
+/// Where a crash report goes once a person sends it, and none where this publisher takes none. No other request goes there.
+pub const REPORTS: Option<&str> = where_one_is_named(env!("PUBLISHER_REPORTS"));
+const PROGRAMS: &str = env!("PUBLISHER_PROGRAMS");
+
+const fn where_one_is_named(said: &str) -> Option<&str> {
+    match said.is_empty() {
+        true => None,
+        false => Some(said),
+    }
+}
+
+/// Whether this publisher makes `program`, and so can mend it: one under its own name, or one every network runs, which
+/// stands under nobody's.
+pub fn makes(program: &str) -> bool {
+    is_under(PROGRAMS, program)
+}
+
+fn is_under(programs: &str, program: &str) -> bool {
+    let own = programs
+        .strip_prefix('@')
+        .and_then(|own| own.strip_suffix('*'));
+    !program.contains('/') || own.is_some_and(|own| program.starts_with(own))
+}
+
+#[test]
+fn a_program_is_the_publishers_by_its_name() {
+    for (programs, program, makes) in [
+        ("@mina/*", "valset", true),
+        ("@mina/*", "mina/orders", true),
+        ("@mina/*", "minas/orders", false),
+        ("@mina/*", "ada/orders", false),
+        ("", "mina/orders", false),
+        ("", "valset", true),
+    ] {
+        assert_eq!(is_under(programs, program), makes, "{programs} {program}");
+    }
+}

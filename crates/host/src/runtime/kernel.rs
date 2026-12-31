@@ -51,6 +51,8 @@ mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
 mod worn;
+#[cfg(feature = "ui")]
+pub(super) use node::built_from;
 pub use node::{Sent, artifact, send_landed};
 pub use node::{StandingAnswer, Writes, standing_answer, writes};
 pub(super) use node::{WriteQueue, clear_kept};
@@ -661,9 +663,6 @@ pub(super) fn answer(
         }
         (Capability::Slot, "questions") if slot::finds(view) => {
             slot::errands::follow_questions(view, id)
-        }
-        (Capability::Slot, "reports") if slot::finds(view) => {
-            slot::errands::follow_reports(view, id)
         }
         (Capability::Slot, "send") if slot::finds(view) => {
             slot::errands::send(view, id, payload, seated_account(props))

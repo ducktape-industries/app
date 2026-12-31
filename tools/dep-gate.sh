@@ -131,8 +131,8 @@ fi
 
 # Row 5: who publishes is said in publisher.env alone. A copy of an address, the key or the team elsewhere
 # would keep naming us in a build another publisher made. What Apple's testers and reviewers are told is
-# one publisher's from its first word to its last, and no build reads it.
-if ! said=$(hits sed -n 's/^[A-Z_]*=//p' publisher.env) || [ -z "$said" ]; then
+# one publisher's from its first word to its last, and no build reads it. A name left empty has nothing to copy.
+if ! said=$(hits sed -n 's/^[A-Z_]*=\(.\)/\1/p' publisher.env) || [ -z "$said" ]; then
     fail "publisher.env could not be read for who publishes"
 elif ! copies=$(printf '%s\n' "$said" | hits git grep -lF -f - -- ':!publisher.env' ':!*.md' ':!phone/ios/testflight/external.json' ':!vendor/'); then
     fail "the sources could not be read for copies of publisher.env (git grep failed)"

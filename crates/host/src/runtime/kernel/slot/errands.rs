@@ -1,13 +1,11 @@
-//! What the person presses in the app for a network and the notifier of the program in its `sidebar`
-//! role does: a question to someone that notifier says can be asked (`slot.askable`), and a report of a
-//! view that stopped. Each stands open under its key until `slot.done` answers it, whoever waits for it
-//! lets go, or the notifier that heard it ends. While it stands, that notifier sends the ops it takes
-//! (`slot.send`), each as if the person pressed for it then: they still wait for what they pressed.
+//! What the person asks in the app of a network, which the notifier of the program in its `sidebar` role
+//! carries: a question to someone that notifier says can be asked (`slot.askable`). It stands open under
+//! its key until `slot.done` answers it, whoever waits for it lets go, or the notifier that heard it ends.
+//! While it stands, that notifier sends the ops it takes (`slot.send`), each as if the person pressed for it
+//! then: they still wait for what they pressed.
 use super::super::super::view::Press;
 use super::super::*;
-use methods::{
-    SlotAskable, SlotAskee, SlotEnd, SlotQuestion, SlotQuestions, SlotReport, SlotReports,
-};
+use methods::{SlotAskable, SlotAskee, SlotEnd, SlotQuestion, SlotQuestions};
 use std::collections::BTreeMap;
 
 const NOTHING_OPEN: &str = "nothing the person sent is open under this key";
@@ -16,76 +14,45 @@ const NOTHING_OPEN: &str = "nothing the person sent is open under this key";
 #[derive(Default)]
 pub(super) struct Board {
     questions: super::Watch<SlotQuestions>,
-    reports: super::Watch<SlotReports>,
     waits: BTreeMap<String, Waits>,
     answers_questions: Option<u64>,
-    takes_reports: Option<u64>,
     askable: SlotAskable,
     is_askable_told: bool,
 }
 
-struct Waits {
-    of: Kind,
-    end: tokio::sync::oneshot::Sender<SlotEnd>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Question,
-    Report,
-}
+/// Who waits for how a question ended.
+type Waits = tokio::sync::oneshot::Sender<SlotEnd>;
 
 impl Board {
-    fn listener(&mut self, of: Kind) -> &mut Option<u64> {
-        match of {
-            Kind::Question => &mut self.answers_questions,
-            Kind::Report => &mut self.takes_reports,
-        }
-    }
-
     fn let_go(&mut self, key: &str) -> Option<Waits> {
         let waits = self.waits.remove(key)?;
-        match waits.of {
-            Kind::Question => {
-                (self.questions).send_modify(|now| now.open.retain(|question| question.key != key))
-            }
-            Kind::Report => {
-                (self.reports).send_modify(|now| now.open.retain(|report| report.key != key))
-            }
-        }
+        (self.questions).send_modify(|now| now.open.retain(|question| question.key != key));
         Some(waits)
     }
 
-    fn nobody_listens(&mut self, of: Kind) {
-        *self.listener(of) = None;
-        let left = self.waits.iter().filter(|(_, waits)| waits.of == of);
-        let left: Vec<String> = left.map(|(key, _)| key.clone()).collect();
-        for key in left {
-            self.let_go(&key);
-        }
-        if of == Kind::Question {
-            self.is_askable_told = false;
-        }
+    fn nobody_listens(&mut self) {
+        self.answers_questions = None;
+        self.is_askable_told = false;
+        self.waits.clear();
+        self.questions.send_modify(|now| now.open.clear());
     }
 }
 
-/// Held while a notifier listens for one kind of errand on `chain`.
+/// Held while a notifier listens for questions on `chain`.
 struct Listens {
     chain: String,
-    of: Kind,
     listening: u64,
 }
 
 impl Listens {
-    fn new(slot: &mut super::Slot, chain: &str, of: Kind) -> Self {
+    fn new(slot: &mut super::Slot, chain: &str) -> Self {
         slot.listened += 1;
         let listening = slot.listened;
         let board = slot.boards.entry(chain.to_owned()).or_default();
-        *board.listener(of) = Some(listening);
+        board.answers_questions = Some(listening);
         super::watch(&mut slot.offers, chain).send_replace(());
         Self {
             chain: chain.to_owned(),
-            of,
             listening,
         }
     }
@@ -95,14 +62,14 @@ impl Drop for Listens {
     fn drop(&mut self) {
         let mut slot = super::slot();
         let board = slot.boards.entry(self.chain.clone()).or_default();
-        if *board.listener(self.of) == Some(self.listening) {
-            board.nobody_listens(self.of);
+        if board.answers_questions == Some(self.listening) {
+            board.nobody_listens();
             super::watch(&mut slot.offers, &self.chain).send_replace(());
         }
     }
 }
 
-/// An errand the person sent, opened as they press; dropped, nobody waits for it and it is taken back.
+/// A question the person sent, opened as they press; dropped, nobody waits for it and it is taken back.
 #[must_use]
 pub struct Errand {
     chain: String,
@@ -111,21 +78,6 @@ pub struct Errand {
 }
 
 impl Errand {
-    fn open(chain: &str, key: String, of: Kind, tell: impl FnOnce(&Board)) -> Self {
-        let (end, ended) = tokio::sync::oneshot::channel();
-        let mut slot = super::slot();
-        let board = slot.boards.entry(chain.to_owned()).or_default();
-        if board.listener(of).is_some() {
-            board.waits.insert(key.clone(), Waits { of, end });
-            tell(board);
-        }
-        Self {
-            chain: chain.to_owned(),
-            key,
-            ended,
-        }
-    }
-
     /// How it ended: in doubt where the notifier went before it said.
     pub async fn ended(mut self) -> SlotEnd {
         (&mut self.ended).await.unwrap_or(SlotEnd::InDoubt)
@@ -136,7 +88,7 @@ impl Drop for Errand {
     fn drop(&mut self) {
         let mut slot = super::slot();
         if let Some(board) = slot.boards.get_mut(&self.chain) {
-            let is_ours = |waits: &Waits| waits.end.is_closed();
+            let is_ours = |waits: &Waits| waits.is_closed();
             self.ended.close();
             if board.waits.get(&self.key).is_some_and(is_ours) {
                 board.let_go(&self.key);
@@ -146,17 +98,19 @@ impl Drop for Errand {
 }
 
 pub fn ask(chain: &str, question: SlotQuestion) -> Errand {
+    let (end, ended) = tokio::sync::oneshot::channel();
     let key = question.key.clone();
-    Errand::open(chain, key, Kind::Question, |board| {
+    let mut slot = super::slot();
+    let board = slot.boards.entry(chain.to_owned()).or_default();
+    if board.answers_questions.is_some() {
+        board.waits.insert(key.clone(), end);
         (board.questions).send_modify(|now| now.open.push(question));
-    })
-}
-
-pub fn report(chain: &str, report: SlotReport) -> Errand {
-    let key = report.key.clone();
-    Errand::open(chain, key, Kind::Report, |board| {
-        (board.reports).send_modify(|now| now.open.push(report));
-    })
+    }
+    Errand {
+        chain: chain.to_owned(),
+        key,
+        ended,
+    }
 }
 
 /// Whether the network of `chain` takes questions, as its notifier said last.
@@ -181,28 +135,12 @@ pub(crate) fn askees(chain: &str) -> Option<Result<Vec<SlotAskee>, String>> {
     }
 }
 
-pub(crate) fn takes_reports(chain: &str) -> bool {
-    let slot = super::slot();
-    let board = slot.boards.get(chain);
-    board.is_some_and(|board| board.takes_reports.is_some())
-}
-
 pub(in crate::runtime::kernel) fn follow_questions(view: &mut View, id: u64) {
     let (listens, told) = {
         let mut slot = super::slot();
         let chain = &view.connection.chain;
-        let listens = Listens::new(&mut slot, chain, Kind::Question);
+        let listens = Listens::new(&mut slot, chain);
         (listens, slot.boards[chain].questions.subscribe())
-    };
-    super::follow_while(view, id, told, listens);
-}
-
-pub(in crate::runtime::kernel) fn follow_reports(view: &mut View, id: u64) {
-    let (listens, told) = {
-        let mut slot = super::slot();
-        let chain = &view.connection.chain;
-        let listens = Listens::new(&mut slot, chain, Kind::Report);
-        (listens, slot.boards[chain].reports.subscribe())
     };
     super::follow_while(view, id, told, listens);
 }
@@ -267,28 +205,22 @@ fn end(chain: &str, done: methods::SlotDone) {
     let mut slot = super::slot();
     let board = slot.boards.get_mut(chain);
     if let Some(waits) = board.and_then(|board| board.let_go(&done.key)) {
-        let _ = waits.end.send(done.end);
+        let _ = waits.send(done.end);
     }
 }
 
-/// `chain`'s notifier, for a test of what draws beside it: it listens for both kinds and says whom to
+/// `chain`'s notifier, for a test of what draws beside it: it listens for questions and says whom to
 /// ask, until dropped.
 #[cfg(any(test, feature = "test-support"))]
 pub struct Notifier {
     chain: String,
-    _listens: [Box<dyn std::any::Any + Send>; 2],
+    _listens: Listens,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Notifier {
     pub fn listening(chain: &str, askable: SlotAskable) -> Self {
-        let listens = {
-            let mut slot = super::slot();
-            [Kind::Question, Kind::Report].map(|of| {
-                let listens = Listens::new(&mut slot, chain, of);
-                Box::new(listens) as Box<dyn std::any::Any + Send>
-            })
-        };
+        let listens = Listens::new(&mut super::slot(), chain);
         say_askable(chain, askable);
         Self {
             chain: chain.to_owned(),
@@ -303,11 +235,6 @@ impl Notifier {
     pub fn questions(&self) -> Vec<SlotQuestion> {
         let slot = super::slot();
         slot.boards[&self.chain].questions.borrow().open.clone()
-    }
-
-    pub fn reports(&self) -> Vec<SlotReport> {
-        let slot = super::slot();
-        slot.boards[&self.chain].reports.borrow().open.clone()
     }
 
     pub fn ends(&self, key: &str, how: SlotEnd) {

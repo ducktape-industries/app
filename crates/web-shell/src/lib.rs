@@ -5,6 +5,8 @@
 #[cfg_attr(not(target_family = "wasm"), macro_use(say))]
 extern crate ducktape_locale as _;
 
+#[cfg(target_family = "wasm")]
+mod crash;
 pub mod document;
 #[cfg(target_family = "wasm")]
 mod icons;

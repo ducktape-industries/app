@@ -40,6 +40,7 @@ use super::notice::Notice;
 use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
 use super::*;
+use crate::crash::{Asking, Ran, Road};
 use crate::motion::Wait;
 use crate::render::{KeysHome, OnNow};
 use crate::shortcuts::Chosen;
@@ -289,8 +290,8 @@ pub struct Seat {
     why_it_stopped: Option<Standin>,
     waits: Wait,
     notice: Notice,
-    ticket: Option<super::report::Ticket>,
-    _reports: Option<gpui_kit::Task<()>>,
+    /// What the person may do about the stop: copy it, or send its report.
+    asking: Option<Entity<Asking>>,
     _replies: Option<gpui_kit::Task<()>>,
     /// The seat's load wake (`Mounted.wake`): install, a stage shown, a retry.
     _wake: gpui_kit::Task<()>,
@@ -462,8 +463,7 @@ impl Seat {
             why_it_stopped: None,
             waits: Default::default(),
             notice,
-            ticket: None,
-            _reports: None,
+            asking: None,
             _replies: None,
             _wake: wake,
             clock: None,
@@ -573,8 +573,6 @@ impl Seat {
         Some(Stop {
             why: self.why_it_stopped.clone()?,
             asks_again: self.asks_again(),
-            report: self.ticket().map(|ticket| ticket.progress.clone()),
-            offers_the_ticket: self.offers_the_ticket(),
         })
     }
 
@@ -745,72 +743,8 @@ impl Seat {
         }
     }
 
-    pub(super) fn ticket(&self) -> Option<&super::report::Ticket> {
-        self.ticket.as_ref()
-    }
-
-    pub(super) fn submit_ticket(&mut self, cx: &mut Context<Self>) {
-        use super::report::{Press, Progress};
-        let Some(ticket) = &mut self.ticket else {
-            return;
-        };
-        match ticket.press() {
-            Press::Ignored => return,
-            Press::Previewed => {
-                cx.notify();
-                return;
-            }
-            Press::Send => {}
-        }
-        let connection = lock(&self.network.connection).clone();
-        if connection.network != ticket.network {
-            ticket.progress = Progress::Failed(phrase!(return_to_network_where_this));
-            cx.notify();
-            return;
-        }
-        ticket.progress = Progress::Sending;
-        cx.notify();
-        let report = ticket.report();
-        let key = report.key.clone();
-        let errand = slot::errands::report(&connection.chain, report);
-        cx.spawn(async move |this, cx| {
-            let end = errand.ended().await;
-            let _ = this.update(cx, |this, cx| {
-                let ticket = this.ticket.as_mut();
-                if let Some(ticket) = ticket.filter(|ticket| ticket.report().key == key) {
-                    ticket.progress = end.into();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Whether a report of its view can be sent from here, or is on its way.
-    pub(super) fn offers_the_ticket(&self) -> bool {
-        let is_sent = (self.ticket.as_ref()).is_some_and(|ticket| !ticket.progress.can_press());
-        is_sent || slot::errands::takes_reports(&lock(&self.network.connection).chain)
-    }
-
-    fn hear_whether_reports_are_taken(&mut self, cx: &mut Context<Self>) {
-        let chain = lock(&self.network.connection).chain.clone();
-        let mut moved = slot::follow_offers(&chain);
-        self._reports = Some(cx.spawn(async move |this, cx| {
-            while moved.changed().await.is_ok() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        }));
-    }
-
-    pub(super) fn cancel_ticket(&mut self, cx: &mut Context<Self>) {
-        let Some(ticket) = &mut self.ticket else {
-            return;
-        };
-        if ticket.cancel() {
-            cx.notify();
-        }
+    pub(super) fn asking(&self) -> Option<&Entity<Asking>> {
+        self.asking.as_ref()
     }
 
     pub fn window(&self) -> Option<AnyWindowHandle> {
@@ -2517,7 +2451,7 @@ impl Seat {
         self.holding = fresh.is_some() && is_drawn;
         if self.on_its_way.is_none() && self.standin.take().is_some() {
             self.why_it_stopped = None;
-            (self.ticket, self._reports) = (None, None);
+            self.asking = None;
             cx.notify();
         }
         if self.listed_min != listed_min {
@@ -2708,26 +2642,51 @@ impl Seat {
     }
 
     fn view_stopped(&mut self, why: Standin, cx: &mut Context<Self>) {
-        self.ticket = why.report.as_ref().map(|diagnostics| {
-            let connection = lock(&self.network.connection);
-            let app = noded_client::wire::client().unwrap_or_else(|| "unknown build".into());
-            super::report::Ticket::new(
-                connection.network.clone(),
-                format!(
-                    "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
-                    self.program(),
-                    connection.chain,
-                    why.words.english(),
-                ),
-                diagnostics.clone(),
-            )
-        });
-        if self.ticket.is_some() {
-            self.hear_whether_reports_are_taken(cx);
-        }
+        let stopped = why.stopped.as_deref();
+        self.asking = stopped.map(|stopped| self.asks_about(stopped, &why.words, cx));
         let words = why.words.said(Tongue::of(cx)).to_string();
         self.why_it_stopped = Some(why);
         cx.emit(crate::runtime::Turn(vec![Intent::Stopped(words)]));
+    }
+
+    /// The stop to copy, and to send where the code says a commit of whoever makes the app.
+    fn asks_about(
+        &self,
+        stopped: &super::Stopped,
+        said: &Phrase,
+        cx: &mut Context<Self>,
+    ) -> Entity<Asking> {
+        let program = self.program();
+        let connection = lock(&self.network.connection).clone();
+        let copied = format!(
+            "View crash: {program}\nApp: {}\nNetwork: {}\nError: {}\n\n{}",
+            crate::crash::app_named(),
+            connection.chain,
+            said.english(),
+            stopped.vm_dump,
+        );
+        let asking = cx.new(|_| Asking::of_a_screen(program, copied));
+        let code = stopped.code.filter(|_| publisher::makes(program));
+        let Some((code, road)) = code.zip(cx.try_global::<Road>().cloned()) else {
+            return asking;
+        };
+        let (asked, trace) = (asking.downgrade(), stopped.trace.clone());
+        cx.spawn(async move |_, cx| {
+            let built_from = crate::runtime::kernel::built_from(&connection, &code);
+            let commit = built_from.await;
+            let Some(commit) = commit.filter(|commit| crate::crash::is_commit(commit)) else {
+                return;
+            };
+            let ran = Ran {
+                program,
+                commit: &commit,
+                code,
+            };
+            let report = crate::crash::of_a_screen(road.app, ran, trace.as_ref());
+            let _ = asked.update(cx, |asked, cx| asked.may_send(report, cx));
+        })
+        .detach();
+        asking
     }
 
     /// A first tree, or a new deployment's: a fresh `ViewTree` carrying the

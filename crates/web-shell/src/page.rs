@@ -60,6 +60,7 @@ fn draw_panics_on_the_page() {
     let logged = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |said| {
         logged(said);
+        ducktape_host::crash::panicked(said, &"");
         show_stopped(&said.to_string());
     }));
 }
@@ -282,6 +283,10 @@ fn launch(
         os,
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
+        run: ducktape_host::crash::Run {
+            commit: ducktape_phone::os::COMMIT,
+            keeps: Some(Box::new(crate::crash::PageStorage)),
+        },
     };
     let device: Arc<dyn push::Device> = match reads_only {
         true => Arc::new(crate::push::Unreached),
@@ -289,7 +294,10 @@ fn launch(
     };
     let (shared, inbound) = match shell {
         Shell::Phone => {
-            let started = ducktape_phone::shell::started(boot.os, boot.runner, device, node, cx);
+            let Boot {
+                os, runner, run, ..
+            } = boot;
+            let started = ducktape_phone::shell::started(os, runner, device, node, run, cx);
             ducktape_phone::shell::open_window(cx);
             links.into_iter().for_each(ducktape_phone::os::link);
             started

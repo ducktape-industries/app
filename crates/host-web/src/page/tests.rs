@@ -194,6 +194,14 @@ async fn a_panic_hook_hands_its_first_line_over() {
         "{landed:?}"
     );
     assert!(instance.debug_dump().contains("Stack:\nboom\n"));
+    let trace = instance.trace().expect("it stopped");
+    let init_after_the_import_and_alloc = Some(2);
+    assert_eq!((trace.trap, trace.place), ("panic", None));
+    assert_eq!(
+        trace.stack[0].function, init_after_the_import_and_alloc,
+        "{:?}",
+        trace.stack
+    );
     instance.begin_tick(Vec::new());
     let landed = next(&landing).await;
     assert!(

@@ -287,6 +287,10 @@ impl ViewInstance for DeferredInstance {
         self.inner.debug_dump()
     }
 
+    fn trace(&self) -> Option<crate::contract::trace::Trace> {
+        self.inner.trace()
+    }
+
     fn code_hash(&self) -> [u8; 32] {
         self.inner.code_hash()
     }

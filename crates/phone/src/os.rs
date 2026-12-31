@@ -732,6 +732,20 @@ pub(crate) fn spent_log() -> Option<Launches> {
     Some(Launches::of(folder, "spent"))
 }
 
+/// The commit this build was made from, as a crash report calls it.
+pub const COMMIT: Option<&str> = option_env!("DUCKTAPE_APP_COMMIT");
+
+/// A crash of this run is kept beside the app's log.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn this_run() -> ducktape_host::crash::Run {
+    use ducktape_host::crash::{Folder, Keeps, Run};
+    let folder = app_log().and_then(|log| log.path().parent());
+    Run {
+        commit: COMMIT,
+        keeps: folder.map(|folder| Box::new(Folder(folder.to_owned())) as Box<dyn Keeps>),
+    }
+}
+
 /// The battery and whether the phone saves power, as the OS last told them.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

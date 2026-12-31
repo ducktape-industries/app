@@ -604,6 +604,11 @@ impl Render for WindowRoot {
             false => Window::titlebar_double_click,
         };
         let title_bar = title_bar.map(|tall| self.title_bar.moves_the_window(tall, pressed_twice));
+        let last_time = (self.kind == WindowKind::Console).then(|| {
+            let card = self.app.common.last_time.clone();
+            let card = ducktape_host::crash::at_the_foot(card, Default::default());
+            deferred(card).with_priority(HOST_BAND + 2)
+        });
         self.held
             .on(self.on_keys(root, cx))
             .size_full()
@@ -612,6 +617,7 @@ impl Render for WindowRoot {
             .track_focus(&self.focus)
             .children(title_bar)
             .child(content)
+            .children(last_time)
             .child(self.voice.clone())
     }
 }

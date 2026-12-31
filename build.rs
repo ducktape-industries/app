@@ -1,7 +1,7 @@
 //! Stamp this checkout's identity into the binary for `ducktape-app --version`, and its commit's
 //! committer time for the self-update (`src/update.rs`): the sequence a release is published at, so
 //! an installed build pins its own. The stamp is `<short sha>`, plus a digest of the working tree
-//! when it is dirty.
+//! when it is dirty; of a clean one the whole commit is stamped beside it.
 //!
 //! It only reads git. Cargo runs it again when the index moves, so a git call that refreshed the
 //! index would have the next cargo call build the app again (`tests/build_stamp.rs`).
@@ -23,6 +23,9 @@ fn main() {
 
     if let Some(build) = commit_with_worktree_digest(checkout) {
         println!("cargo:rustc-env=DUCKTAPE_APP_BUILD={build}");
+        if let Some(commit) = whole_commit(checkout, &build) {
+            println!("cargo:rustc-env=DUCKTAPE_APP_COMMIT={commit}");
+        }
     }
     if let Some(time) = git_stdout(checkout, &["log", "-1", "--format=%ct", "HEAD"]) {
         println!("cargo:rustc-env=DUCKTAPE_APP_COMMIT_TIME={time}");
@@ -68,6 +71,12 @@ pub(crate) fn commit_with_worktree_digest(checkout: &Path) -> Option<String> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     tracked_worktree_diff.hash(&mut hasher);
     Some(format!("{commit}-{:x}", hasher.finish()))
+}
+
+/// The commit in full, by which a crash report names its build: none for a tree that differs from it.
+pub(crate) fn whole_commit(checkout: &Path, build: &str) -> Option<String> {
+    let is_changed = build.contains('-');
+    git_stdout(checkout, &["rev-parse", "HEAD"]).filter(|_| !is_changed)
 }
 
 fn git_stdout(checkout: &Path, args: &[&str]) -> Option<String> {

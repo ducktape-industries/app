@@ -339,9 +339,9 @@
     "Copied",
     "복사됨"
   ],
-  "copy_diagnostics": [
-    "Copy diagnostics",
-    "진단 내용 복사"
+  "copy": [
+    "Copy",
+    "복사"
   ],
   "could_not_reach_at": [
     "Could not reach {at}.",
@@ -406,6 +406,10 @@
   "dont_allow": [
     "Don't allow",
     "허용 안 함"
+  ],
+  "dont_send": [
+    "Don't send",
+    "보내지 않기"
   ],
   "downloading_ducktape": [
     "Downloading ducktape",
@@ -891,10 +895,6 @@
     "No account on {network} has those recovery words.",
     "{network}에 이 복구 단어를 쓰는 계정이 없습니다."
   ],
-  "no_answer_came_back_send": [
-    "No answer came back. Send it again: it is never posted twice.",
-    "응답이 없습니다. 다시 보내세요. 중복으로 등록되지 않습니다."
-  ],
   "no_file_is_at_path": [
     "No file is at {path}.",
     "{path}에 파일이 없습니다."
@@ -1195,9 +1195,13 @@
     "Remove",
     "제거"
   ],
-  "reported_to_place": [
-    "Reported to {place}",
-    "신고했습니다: {place}"
+  "report_couldnt_be_taken": [
+    "The report couldn't be taken. Copy it instead.",
+    "보고서를 받지 못했습니다. 대신 복사해서 전해 주세요."
+  ],
+  "report_didnt_get_through": [
+    "The report didn't get through. Send it again, or copy it.",
+    "보고서가 닿지 않았습니다. 다시 보내거나 복사해 주세요."
   ],
   "resident_agents": [
     "Resident agents",
@@ -1206,14 +1210,6 @@
   "result_of_step_step": [
     "the result of step {step}",
     "{step}단계의 결과"
-  ],
-  "retry_ticket": [
-    "Retry ticket",
-    "다시 신고"
-  ],
-  "return_to_network_where_this": [
-    "Return to the network where this view stopped.",
-    "이 화면이 멈춘 네트워크로 돌아가 주세요."
   ],
   "screen_changed_while_its_new": [
     "The screen changed while its new version was being prepared",
@@ -1255,6 +1251,10 @@
     "Send",
     "보내기"
   ],
+  "send_report": [
+    "Send report",
+    "보고서 보내기"
+  ],
   "sending": [
     "Sending…",
     "보내는 중…"
@@ -1263,13 +1263,13 @@
     "sending less picture",
     "화질을 낮춰 보내는 중"
   ],
-  "sends_app_version_view_error": [
-    "Sends the app version, view error and VM diagnostics to where this network reads reports.",
-    "앱 버전, 화면 오류, VM 진단 정보를 이 네트워크의 신고 접수처로 보냅니다."
-  ],
   "sent_to": [
     "Sent to",
     "요청 대상"
+  ],
+  "sent_to_people_who_make": [
+    "Sent to the people who make Ducktape.",
+    "Ducktape를 만드는 사람들에게 보냈습니다."
   ],
   "sep": [
     "Sep",
@@ -1331,6 +1331,10 @@
     "Someone on the network can tell you its link. A web address works too.",
     "네트워크 구성원에게 링크나 웹 주소를 요청하세요."
   ],
+  "something_went_wrong_in_ducktape": [
+    "Something went wrong in Ducktape last time",
+    "지난번에 Ducktape에 문제가 생겼습니다"
+  ],
   "sound": [
     "sound",
     "소리를"
@@ -1362,10 +1366,6 @@
   "step_at": [
     "Step {at}",
     "{at}단계"
-  ],
-  "submit_ticket": [
-    "Submit ticket",
-    "오류 신고"
   ],
   "superworkspace": [
     "Superworkspace",
@@ -1410,6 +1410,10 @@
   "tell_me": [
     "I don't know, tell me",
     "모르겠습니다, 알려 주세요"
+  ],
+  "tells_people_who_make_ducktape": [
+    "Tells the people who make Ducktape where it stopped, and nothing you wrote.",
+    "Ducktape를 만드는 사람들에게 어디서 멈췄는지만 알립니다. 쓰신 글은 가지 않습니다."
   ],
   "thank_you": [
     "thank you",
@@ -1639,6 +1643,10 @@
     "This founding could not be kept on this device: {error}",
     "네트워크 만들기 기록을 이 기기에 남기지 못했습니다: {error}"
   ],
+  "this_is_all_that_is": [
+    "This is all that is sent.",
+    "보내는 내용은 이것이 전부입니다."
+  ],
   "this_is_no_network_link": [
     "This is neither a network link nor an address. A link looks like duck://home-net-5f3a9c21, an address like node.example.com.",
     "올바른 네트워크 링크나 주소를 입력하세요. 링크 예시: duck://home-net-5f3a9c21, 주소 예시: node.example.com"
@@ -1670,6 +1678,10 @@
   "this_network_cant_be_reached": [
     "This network can't be reached right now.",
     "지금 이 네트워크에 연결할 수 없습니다."
+  ],
+  "this_network_changed_this_screen": [
+    "This network changed this screen, so the people who make Ducktape can't mend it. Copy it for whoever runs this network.",
+    "이 네트워크가 고쳐서 쓰는 화면이라 Ducktape를 만드는 사람들은 손볼 수 없습니다. 복사해서 이 네트워크를 운영하는 사람에게 전해 주세요."
   ],
   "this_network_didnt_answer_properly": [
     "This network didn't answer properly.",

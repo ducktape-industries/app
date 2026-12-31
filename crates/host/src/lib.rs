@@ -65,6 +65,8 @@ pub mod code;
 pub mod contract;
 #[cfg(feature = "ui")]
 pub mod copies;
+#[cfg(feature = "ui")]
+pub mod crash;
 pub mod disk;
 #[cfg(feature = "ui")]
 pub mod files;

@@ -1429,6 +1429,15 @@ pub enum SetUp {
     AnotherRun(Vec<u8>),
 }
 
+/// `body` posted to an address that is no node's, with nothing beside it that says who sends it: the answer's
+/// status.
+pub async fn post_elsewhere(url: &str, body: Vec<u8>) -> Result<u16> {
+    let answer = net::Net::new(Some((READ_CONNECT, READ_IDLE)))
+        .post(url, body)
+        .await?;
+    Ok(answer.status())
+}
+
 fn set_up(status: u16, body: Vec<u8>) -> Result<SetUp> {
     match status {
         200 => Ok(SetUp::Answered(body)),

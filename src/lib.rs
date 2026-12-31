@@ -253,6 +253,18 @@ fn install_log() {
     ducktape_host::backend::app_log::install(log, false, shell);
 }
 
+/// What a crash report calls this build, and where one of this run is kept: beside the app's log.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn this_run() -> ducktape_host::crash::Run {
+    use ducktape_host::crash::{Folder, Keeps, Run};
+    let log = backend::app_log_files().ok();
+    let folder = log.and_then(|log| Some(log.path().parent()?.to_owned()));
+    Run {
+        commit: option_env!("DUCKTAPE_APP_COMMIT"),
+        keeps: folder.map(|folder| Box::new(Folder(folder)) as Box<dyn Keeps>),
+    }
+}
+
 pub(crate) fn version() -> String {
     match option_env!("DUCKTAPE_APP_BUILD") {
         Some(build) => format!("{} ({build})", env!("CARGO_PKG_VERSION")),

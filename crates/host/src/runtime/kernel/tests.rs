@@ -350,7 +350,6 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "slot.found"
                 | "slot.askable"
                 | "slot.questions"
-                | "slot.reports"
                 | "slot.send"
                 | "slot.done"
         ) {

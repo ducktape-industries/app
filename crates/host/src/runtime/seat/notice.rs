@@ -82,7 +82,7 @@ impl Notice {
             )
             .child(crate::a11y::inspected(
                 div().id(RETRY).child(button),
-                move || super::standin::pressed(verb.clone()),
+                move || crate::a11y::pressed(verb.clone()),
             ))
         });
         let overridden = self.from_file.as_ref().map(|path| {

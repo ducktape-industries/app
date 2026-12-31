@@ -156,8 +156,7 @@ programs and then moves the pin here.
   That program's notifier, which runs on every connected network whichever is in
   front, does there what the app cannot without knowing the network's programs:
   it files its notices, finds what the person looks for, says whom they can ask,
-  and sends their questions and their reports of a view that stopped
-  (`runtime/kernel/slot/errands.rs`). The app draws each and offers only what that
+  and sends their questions (`runtime/kernel/slot/errands.rs`). The app draws each and offers only what that
   notifier answers. What a new window opens beside the app's help is that view's to
   say, in its manifest (`Rail::starting`), and so is which program lists the notices
   this device holds (`Rail::notices`): the app seats that program's view under the
@@ -1707,6 +1706,33 @@ what the view is at is under way, which is so of that view alone: two would send
 post. It finds what was written in the view's own store, and not where the page was
 scrolled to. Only a view from before level 95, whose state is the one copy of what was
 written, leaves it as its pane closes as well (`Mounted::leaves_meanwhile`).
+
+### When a screen or the app itself stops
+
+A screen that stopped says so in its place (`crates/host/src/runtime/seat/standin.rs`), and a
+run of the app that ended badly is asked about once, as the next one starts
+(`crates/host/src/crash/last_time.rs`). What a person does about either is one card
+(`crates/host/src/crash/asking.rs`). It copies all the app knows of the stop, for whomever they
+choose to show it to. Where the fault lies in what this app's publisher builds, the app itself
+or a program under `PROGRAMS` whose code names its commit, the card also shows the report
+that would go to them, and sends that very text to `REPORTS` once the person presses Send
+under it. A network's own program is only copied, since the publisher could not mend it.
+
+That press is the one way out: nothing else in the app asks anything of that address, no setting
+sends by itself, and a report that is closed is gone (`crates/host/src/crash/tests.rs` holds
+it). A report is numbers and words out of short lists: the build, the kind of device, the
+program with the commit and digest of its code, the kind of stop and its place in the source.
+A panic's message stays in what is copied, because it can quote what the person was writing,
+and so does the network's id. The network hears nothing of it, since whoever runs it cannot
+mend the app.
+
+How a run ended lies on the device alone. The panic hook writes the first panic down
+(`crash::panicked`), and an orderly quit takes it away again (`crash::quit`), as the desktop
+can outlive a panic of a task in the background. A Mac app that ended without one, inside
+Chromium for instance, left no word of its own, so each run writes down its process and build,
+and the next one looks for macOS's report of just that (`crates/own-trace`). macOS may still be
+writing it as the app is opened again, so every start looks until the report is there or
+another run ended that way.
 
 ## Updates
 

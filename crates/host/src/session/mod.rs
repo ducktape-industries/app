@@ -112,6 +112,7 @@ pub struct Common {
     pub endings: Entity<Endings>,
     pub keys: crate::backend::KeySeats,
     pub allowed: Entity<Slice<Vec<Allowed>>>,
+    pub last_time: Entity<crate::crash::LastTime>,
 }
 
 fn allowed(cx: &mut App) -> Entity<Slice<Vec<Allowed>>> {
@@ -178,6 +179,7 @@ impl Common {
             endings: cx.new(|_| Endings::default()),
             keys: crate::backend::KeySeats::default(),
             allowed: allowed(cx),
+            last_time: cx.new(|_| Default::default()),
         }
     }
 }

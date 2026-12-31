@@ -1,6 +1,7 @@
 use super::*;
 use crate::backend::blobs::Arrived;
 use crate::contract::Entries;
+use crate::contract::trace::Trace;
 use ducktape_locale::Phrase;
 use noded_client::words;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -815,18 +816,36 @@ impl View {
     /// only grows, so this app reads every earlier view.
     pub fn failure(&self, reason: Phrase) -> Failure {
         let vm_dump = self.debug_dump();
-        let stopped = |reason| Box::new(super::super::seat::Stopped { reason, vm_dump });
+        let trace = self.running.trace();
+        let trace = trace.map(|trace| Trace {
+            trap: match self.past_memory {
+                true => "memory",
+                false => trace.trap,
+            },
+            ..trace
+        });
+        let stopped = |reason, code: Option<&ViewCode>| {
+            Box::new(super::super::seat::Stopped {
+                reason,
+                vm_dump,
+                trace,
+                code: code.and_then(|code| code.blob),
+            })
+        };
         if self.past_memory {
             tracing::error!(target: "ducktape::host", program = self.program, reason = %reason.english(), "a view passed its memory");
-            return Failure::Trapped(stopped(phrase!(view_passed_its_memory)));
+            return Failure::Trapped(stopped(
+                phrase!(view_passed_its_memory),
+                self.code.as_deref(),
+            ));
         }
         let reason = match foreign_wire(&self.listing.wire) {
             Some(wire) => phrase!(reason_and_its_wire, reason, wire),
             None => reason,
         };
         match level(&self.listing.wire) > wire::WIRE_LEVEL {
-            true => Failure::Wire(stopped(reason)),
-            false => Failure::Trapped(stopped(reason)),
+            true => Failure::Wire(stopped(reason, None)),
+            false => Failure::Trapped(stopped(reason, self.code.as_deref())),
         }
     }
 

@@ -2093,6 +2093,19 @@ pub(super) async fn section_of(
     Ok(code.part(|code| backend::views::section(code, name)))
 }
 
+/// The commit `code` says it was built from, as the network's own node holds it.
+#[cfg(feature = "ui")]
+pub(in crate::runtime) async fn built_from(
+    connection: &super::super::Connection,
+    code: &abi::BlobId,
+) -> Option<String> {
+    use abi::section::source::{SECTION, Source};
+    let node = node_on(connection)?;
+    let section = rt::task::entered(section_of(&node, code, SECTION)).await;
+    let source: Source = abi::decode(&section.ok()??).ok()?;
+    Some(source.commit)
+}
+
 /// What reads `code` a part at a time, so a few bytes of a program do not bring its megabytes; none where this device
 /// holds it whole already, or the section index cannot be read.
 async fn in_parts(node: &Node, code: &abi::BlobId) -> Option<std::sync::Arc<Components>> {

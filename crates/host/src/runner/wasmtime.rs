@@ -29,6 +29,7 @@
 //! the panic hook it imports (`ducktape_view.panicked`) and the exports
 //! the bytes cross through (`wire::abi`), entered by the seat's [`Entries`].
 
+use crate::contract::trace::{self, Step, Trace};
 use crate::contract::{
     Code, CodeDir, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Landed, Landing,
     Prepared, RunnerConfig, SeatId, Unanswered, ViewInstance, ViewRunner,
@@ -391,8 +392,7 @@ impl Running {
                             Some(String::from_utf8_lossy(bytes).into_owned())
                         })
                         .unwrap_or_default();
-                    let line = message.lines().next().unwrap_or_default();
-                    caller.data_mut().panic = Some(line.to_owned());
+                    caller.data_mut().panic = Some(trace::on_one_line(&message));
                 },
             )
             .map_err(|error| Fault::Runner(error.to_string()))?;
@@ -631,6 +631,7 @@ struct Meter {
     memory_bytes: usize,
     memory_at: usize,
     stack: String,
+    trace: Option<Trace>,
 }
 
 impl Meter {
@@ -792,8 +793,10 @@ impl Running {
         let landed = match answered {
             Ok(landed) => landed,
             Err(error) => {
+                let fault = self.fault(&error);
                 measured.stack = stack(&error);
-                Landed::Fault(self.fault(&error))
+                measured.trace = Some(Trace::of(&fault, steps(&error)));
+                Landed::Fault(fault)
             }
         };
         measured.took(self);
@@ -835,7 +838,21 @@ fn stack(error: &wasmtime::Error) -> String {
         .unwrap_or_default()
 }
 
+fn steps(error: &wasmtime::Error) -> Vec<Step> {
+    let backtrace = error.downcast_ref::<wasmtime::WasmBacktrace>();
+    let frames = backtrace.map_or(&[][..], |backtrace| backtrace.frames());
+    let step = |frame: &wasmtime::FrameInfo| Step {
+        function: Some(frame.func_index()),
+        offset: frame.module_offset().map(|offset| offset as u64),
+    };
+    frames.iter().map(step).collect()
+}
+
 impl ViewInstance for WasmtimeInstance {
+    fn trace(&self) -> Option<Trace> {
+        lock(&self.meter).trace.clone()
+    }
+
     fn debug_dump(&self) -> String {
         let meter = lock(&self.meter);
         format!(

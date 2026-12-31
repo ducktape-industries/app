@@ -19,6 +19,7 @@ use crate::code::{Code, Codes};
 use crate::ffi::Web;
 use crate::lock;
 use base64::Engine as _;
+use ducktape_host::contract::trace::Trace;
 use ducktape_host::contract::{
     CodeDir, Describer, Entries, Failure, Fault, Here, KeptModule, Landed, Landing, Prepared,
     RunnerConfig, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner,
@@ -538,7 +539,8 @@ impl ViewRunner for JscRunner {
                                 stats: Arc::new(Stats {
                                     fuel: AtomicU64::new(0),
                                     memory: AtomicUsize::new(answer.memory.unwrap_or(0)),
-                                    stack: Mutex::new(String::new()),
+                                    stack: Mutex::default(),
+                                    trace: Mutex::default(),
                                 }),
                                 _code: code,
                             })),
@@ -704,6 +706,7 @@ struct Stats {
     fuel: AtomicU64,
     memory: AtomicUsize,
     stack: Mutex<String>,
+    trace: Mutex<Option<Trace>>,
 }
 
 struct JscInstance {
@@ -740,6 +743,9 @@ impl JscInstance {
                             {
                                 *lock(&stats.stack) = words.clone();
                             }
+                            if let Err(fault) = &answer.outcome {
+                                *lock(&stats.trace) = Some(Trace::of_metered(fault));
+                            }
                             export.landed(answer.outcome)
                         }
                         Err(why) => {
@@ -755,6 +761,10 @@ impl JscInstance {
 }
 
 impl ViewInstance for JscInstance {
+    fn trace(&self) -> Option<Trace> {
+        lock(&self.stats.trace).clone()
+    }
+
     fn debug_dump(&self) -> String {
         format!(
             "Runner: JavaScriptCore\nMemory bytes: {}\nFuel used: {}\nStack:\n{}",

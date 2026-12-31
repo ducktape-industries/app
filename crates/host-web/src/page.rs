@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use view_runner::trace::Trace;
 use view_runner::{
     Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing,
     Prepared, SeatId, Unanswered, ViewInstance, ViewRunner,
@@ -447,6 +448,7 @@ struct Stats {
     fuel: u64,
     memory: usize,
     stack: String,
+    trace: Option<Trace>,
 }
 
 struct Seat {
@@ -536,6 +538,7 @@ async fn ran(answered: Promise, stats: &Mutex<Stats>) -> Result<Vec<u8>, Fault> 
     if let Fault::Trap(words) | Fault::Panicked(words) = &fault {
         stats.stack = words.clone();
     }
+    stats.trace = Some(Trace::of_metered(&fault));
     Err(fault)
 }
 
@@ -582,6 +585,10 @@ fn fault_or(outcome: Result<Vec<u8>, Fault>, landed: impl FnOnce(Vec<u8>) -> Lan
 }
 
 impl ViewInstance for WebInstance {
+    fn trace(&self) -> Option<Trace> {
+        lock(&self.stats).trace.clone()
+    }
+
     fn debug_dump(&self) -> String {
         let stats = lock(&self.stats);
         format!(

@@ -69,7 +69,10 @@ function serve(paused) {
         const start = ptr >>> 0;
         const end = start + (len >>> 0);
         const text = end <= buffer.byteLength ? new TextDecoder().decode(new Uint8Array(buffer, start, end - start)) : '';
-        panic = text.split('\n')[0].replace(/\r$/, '');
+        const [first, ...more] = text.split(/\r?\n/);
+        const place = / at \S+\.rs:\d+$/;
+        const at = place.test(first) ? '' : (more.at(-1)?.match(place)?.[0] ?? '');
+        panic = first + at;
     };
     const given = {
         ducktape_meter: { pause },

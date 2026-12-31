@@ -137,7 +137,7 @@ pub struct Standin {
     pub words: Phrase,
     pub loading: Option<Step>,
     pub retry: bool,
-    pub report: Option<String>,
+    pub stopped: Option<Box<super::Stopped>>,
 }
 
 /// Why a view stopped, as its frame draws it until one is there again; drawn anew as any of it moves.
@@ -145,8 +145,6 @@ pub struct Standin {
 pub(crate) struct Stop {
     pub(super) why: Standin,
     pub(super) asks_again: bool,
-    pub(super) report: Option<super::report::Progress>,
-    pub(super) offers_the_ticket: bool,
 }
 
 impl Stop {
@@ -162,7 +160,7 @@ impl From<Phrase> for Standin {
             words,
             loading: None,
             retry: false,
-            report: None,
+            stopped: None,
         }
     }
 }
@@ -172,8 +170,8 @@ impl From<&Failure> for Standin {
         Standin {
             title: Some(failure.title()),
             retry: !failure.asks_again_by_itself(),
-            report: match failure {
-                Failure::Trapped(stopped) | Failure::Wire(stopped) => Some(stopped.vm_dump.clone()),
+            stopped: match failure {
+                Failure::Trapped(stopped) | Failure::Wire(stopped) => Some(stopped.clone()),
                 _ => None,
             },
             ..Standin::from(failure.said())
@@ -328,7 +326,7 @@ impl Standin {
             words,
             loading: _,
             retry: offers_retry,
-            report: _,
+            stopped: _,
         } = self.clone();
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
@@ -341,14 +339,6 @@ impl Standin {
         let network = seat.network();
         let program = seat.program();
         let instance = seat.instance();
-        let ticket = seat.ticket().map(|ticket| {
-            (
-                ticket.progress.clone(),
-                ticket.header().to_owned(),
-                ticket.diagnostics().to_owned(),
-            )
-        });
-        let offers_the_ticket = seat.offers_the_ticket();
         let alert_label = match &title {
             Some(title) => Words::joined([title.clone(), words.clone()], ": "),
             None => words.clone(),
@@ -408,108 +398,10 @@ impl Standin {
                         retry(&network, program, instance);
                     }));
                 crate::a11y::inspected(div().id(RETRY).child(button), move || {
-                    pressed(says_retry.clone())
+                    crate::a11y::pressed(says_retry.clone())
                 })
             }))
-            .children(ticket.map(|(progress, header, diagnostics)| {
-                let error = match &progress {
-                    super::report::Progress::Failed(error) => Some(error.said(t)),
-                    _ => None,
-                };
-                let confirming = progress == super::report::Progress::Confirming;
-                let copied = format!("{header}\n\n{diagnostics}");
-                let preview = confirming.then(|| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_h(px(0.))
-                        .gap_2()
-                        .child(
-                            crate::a11y::words("view-report-header", Words::as_is(header))
-                                .in_view(program),
-                        )
-                        .child(
-                            div()
-                                .id("view-report-diagnostics")
-                                .min_h(px(0.))
-                                .overflow_y_scroll()
-                                .p_2()
-                                .bg(cx.theme().muted)
-                                .font_family(crate::fonts::FAMILY_MONO)
-                                .child(
-                                    crate::a11y::words(
-                                        "view-report-diagnostics-text",
-                                        Words::as_is(diagnostics),
-                                    )
-                                    .in_view(program),
-                                ),
-                        )
-                });
-                let cancel = confirming.then(|| {
-                    let entity = entity.clone();
-                    let says = say!(t, cancel);
-                    let button = Button::new("view-report-cancel")
-                        .accessibility_id(crate::render::in_view(
-                            program,
-                            "view-report-cancel".into(),
-                        ))
-                        .label(says.clone())
-                        .outline()
-                        .on_click(crate::haptics::answered(move |_, _, cx| {
-                            cx.stop_propagation();
-                            entity.update(cx, |seat, cx| seat.cancel_ticket(cx));
-                        }));
-                    crate::a11y::inspected(
-                        div().id("view-report-cancel").child(button),
-                        move || pressed(says.clone()),
-                    )
-                });
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_h(px(0.))
-                    .gap_2()
-                    .children(offers_the_ticket.then(|| {
-                        crate::a11y::words(
-                            "view-report-disclosure",
-                            say!(t, sends_app_version_view_error),
-                        )
-                        .in_view(program)
-                    }))
-                    .children(preview)
-                    .child({
-                        let said = progress.said(t);
-                        let button = Button::new("view-report")
-                            .accessibility_id(crate::render::in_view(program, "view-report".into()))
-                            .label(said.clone())
-                            .disabled(!progress.can_press())
-                            .map(|button| Patch::default().live(Live::Polite).on(button))
-                            .on_click(crate::haptics::answered(move |_, _, cx| {
-                                cx.stop_propagation();
-                                entity.update(cx, |seat, cx| seat.submit_ticket(cx));
-                            }));
-                        let submit = crate::a11y::inspected(
-                            div().id("view-report").child(button),
-                            move || pressed(said.clone()),
-                        );
-                        let copy = CopyDiagnostics {
-                            program,
-                            text: copied,
-                        };
-                        div()
-                            .flex()
-                            .gap_2()
-                            .children(offers_the_ticket.then_some(submit))
-                            .children(cancel)
-                            .child(copy)
-                    })
-                    .children(error.map(|error| {
-                        let id = "view-report-error";
-                        crate::a11y::live(div().id(id), Role::Alert, Live::Assertive, error.clone())
-                            .accessibility_id(crate::render::in_view(program, id.to_owned()))
-                            .child(error)
-                    }))
-            }));
+            .children(seat.asking().cloned());
         #[cfg(test)]
         let reason = {
             use gpui_kit::test::TestSupportExt as _;
@@ -525,64 +417,5 @@ impl Standin {
             .justify_center()
             .child(reason)
             .into_any_element()
-    }
-}
-
-#[derive(gpui_kit::IntoElement)]
-struct CopyDiagnostics {
-    program: &'static str,
-    text: String,
-}
-
-impl gpui_kit::RenderOnce for CopyDiagnostics {
-    fn render(
-        self,
-        window: &mut gpui_kit::Window,
-        cx: &mut gpui_kit::App,
-    ) -> impl gpui_kit::IntoElement {
-        use gpui_kit::accesskit::Live;
-        use gpui_kit::component::{ActiveTheme as _, button::Button};
-        use gpui_kit::{
-            InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
-            Styled as _, div, px,
-        };
-        const COPY: &str = "view-report-copy";
-        const COPIED: &str = "view-report-copied";
-        let Self { program, text } = self;
-        let t = Tongue::of(cx);
-        let says = say!(t, copy_diagnostics);
-        let copies = crate::copies::Copies::of(&COPIED.into(), window, cx);
-        let (times, said) = (copies.times(cx), copies.said(cx));
-        let shown = copies.word_over(says.clone(), cx.theme().danger, cx);
-        let button = Button::new(COPY)
-            .accessibility_id(crate::render::in_view(program, COPY.into()))
-            .accessibility_label(says.clone())
-            .child(shown)
-            .outline()
-            .on_click(crate::haptics::answered(move |_, _, cx| {
-                cx.stop_propagation();
-                copies.copy(text.clone(), cx, |_, _| {});
-            }));
-        let told = (times > 0).then(|| {
-            let told = div()
-                .id((COPIED, times))
-                .absolute()
-                .size(px(1.))
-                .overflow_hidden();
-            crate::a11y::live(told, Role::Status, Live::Polite, said)
-                .accessibility_id(crate::render::in_view(program, COPIED.into()))
-        });
-        crate::a11y::inspected(div().id(COPY).relative().child(button), move || {
-            pressed(says.clone())
-        })
-        .children(told)
-    }
-}
-
-pub(super) fn pressed(label: Words) -> crate::a11y::Native {
-    crate::a11y::Native {
-        role: Some(gpui_kit::Role::Button),
-        label: Some(label.into()),
-        ..Default::default()
     }
 }

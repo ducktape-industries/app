@@ -42,10 +42,13 @@ fn a_checkout_whose_files_are_newer_than_its_index_is_stamped_and_its_index_left
         !clean.contains('-'),
         "the same bytes are no change: {clean}"
     );
+    let whole = build::whole_commit(checkout, &clean).unwrap();
+    assert!(whole.starts_with(&clean) && whole.len() == 40, "{whole}");
     assert!(index() == before, "a clean checkout's index was rewritten");
 
     write_later(&notes, "two", 120);
     let dirty = build::commit_with_worktree_digest(checkout).unwrap();
     assert!(dirty.starts_with(&format!("{clean}-")), "{dirty}");
+    assert_eq!(build::whole_commit(checkout, &dirty), None);
     assert!(index() == before, "a dirty checkout's index was rewritten");
 }

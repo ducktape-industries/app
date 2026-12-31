@@ -604,10 +604,13 @@ pub enum Failure {
     Wire(Box<Stopped>),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stopped {
     pub reason: Phrase,
     pub vm_dump: String,
+    pub trace: Option<crate::contract::trace::Trace>,
+    /// The code it ran, where whoever makes it can mend it: a view made for a later app has nothing to mend.
+    pub code: Option<abi::BlobId>,
 }
 
 impl Failure {
@@ -2090,8 +2093,6 @@ mod keys_wait;
 mod notice;
 #[cfg(feature = "ui")]
 pub(super) mod past_a_slice;
-#[cfg(feature = "ui")]
-mod report;
 #[cfg(feature = "ui")]
 mod standin;
 #[cfg(feature = "ui")]

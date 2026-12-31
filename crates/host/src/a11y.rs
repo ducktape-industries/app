@@ -285,6 +285,15 @@ pub struct Native {
     pub private: bool,
 }
 
+/// A button that says `label`.
+pub fn pressed(label: crate::locale::Words) -> Native {
+    Native {
+        role: Some(Role::Button),
+        label: Some(label.into()),
+        ..Default::default()
+    }
+}
+
 /// `element` as the inspector reads it: each draw while the door serves
 /// records what `native` says of it (`ax::natives`), under its own id.
 #[cfg(feature = "door")]

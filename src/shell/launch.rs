@@ -124,6 +124,7 @@ fn booted(
                 },
             )),
             open: entities::open_banner,
+            run: crate::this_run(),
         },
         cx,
     );
@@ -297,6 +298,7 @@ fn booted(
     let mut kept_until_quit = Some((tray, entities));
     cx.on_app_quit(move |cx| {
         // the one hook every quit path reaches
+        ducktape_host::crash::quit();
         let nets = (kept_until_quit.as_ref()).map(|(_, entities)| entities.nets.read(cx).held());
         let left = (nets.into_iter().flatten())
             .flat_map(|net| {

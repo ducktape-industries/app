@@ -72,6 +72,9 @@ fn started(boot: Boot, process: Process, cx: &mut App) -> (Host, Inbound) {
     crate::perf::mark("boot");
     crate::perf::draws::keep(cx);
     let shared = Shared::new(crate::runtime::Network::new(), center.clone(), roster, cx);
+    if let Some(left) = crate::crash::begins(boot.run, cx) {
+        (shared.common.last_time).update(cx, |last_time, cx| last_time.asks_about(left, cx));
+    }
     crate::session::telling::follow_unkept(unkept, center, shared.toast.clone(), cx);
     if shared.prefs.read(cx).get().debug {
         crate::perf::switch(true);
@@ -170,6 +173,7 @@ mod tests {
             os: contract::os().clone(),
             runner: contract::runner().clone(),
             open: opened,
+            run: Default::default(),
         };
         let wakes = || futures::channel::mpsc::unbounded().1;
         let process = Process {

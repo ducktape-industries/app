@@ -158,7 +158,14 @@ pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     ducktape_host::theme::configure_native_theme(cx);
     let runner = crate::os::runner(os.dirs());
     let device = Arc::new(crate::device::Handset);
-    started(os, runner, device, Session::boot_target(), cx);
+    started(
+        os,
+        runner,
+        device,
+        Session::boot_target(),
+        crate::os::this_run(),
+        cx,
+    );
     spent::keep(cx);
 }
 
@@ -171,6 +178,7 @@ pub fn started(
     runner: Arc<dyn ducktape_host::contract::ViewRunner>,
     device: Arc<dyn push::Device>,
     connect: Option<String>,
+    run: ducktape_host::crash::Run,
     cx: &mut App,
 ) -> (
     ducktape_host::session::Shared,
@@ -181,6 +189,7 @@ pub fn started(
         os,
         runner,
         open: banner_opened,
+        run,
     };
     let (host, inbound) = ducktape_host::start::start(boot, cx);
     crate::os::install_inbound(inbound.clone());
@@ -3811,6 +3820,8 @@ impl Render for Root {
             .text_color(palette.foreground());
         let root = root.child(hears_every_press());
         let mut root = self.held.on(self.hears_escape(root, cx));
+        let last_time = self.shared.common.last_time.clone();
+        let last_time = ducktape_host::crash::at_the_foot(last_time, edges);
         self.opening.take_if(|_| joining);
         if let Some((scan, _)) = &self.scan {
             let over = div().id("scan/over").size_full();
@@ -3843,6 +3854,7 @@ impl Render for Root {
             return root
                 .child(join)
                 .children(intro)
+                .child(last_time)
                 .children(sheet)
                 .children(strips)
                 .children(passing);
@@ -3924,6 +3936,7 @@ impl Render for Root {
             window,
             cx,
         ));
+        root = root.child(last_time);
         root = root.children(self.sheet_over(&edges, window, palette, cx));
         let alerts = (motion::ALERT_IN, motion::ALERT_OUT);
         let alert = self.alert.clone();

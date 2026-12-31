@@ -111,6 +111,7 @@ test-support = ["ui", "door", "catch", "page-reader", "gpui-kit/test-support", "
 [dependencies]
 ducktape-locale.workspace = true
 publisher = { package = "ducktape-publisher", path = "../publisher" }
+own-trace = { package = "ducktape-own-trace", path = "../own-trace" }
 ducktape-page-reader = { workspace = true, optional = true }
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
