@@ -88,6 +88,8 @@ fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &m
     });
 }
 
+/// The access info of a made-up node. Whoever connects by it goes through this device's own reach, which says how far
+/// it has come from a thread of its own, at any moment: such a test allows parking.
 #[cfg(feature = "reach")]
 pub(super) fn access_to(seed: u64) -> node_seal::reach::Pass {
     use commonware_cryptography::{Signer as _, ed25519::PrivateKey};
@@ -118,6 +120,7 @@ fn pasted(pass: &node_seal::reach::Pass) -> String {
 fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_answers(
     cx: &mut TestAppContext,
 ) {
+    cx.executor().allow_parking();
     let pass = access_to(1);
     let shared =
         cx.update(|cx| super::Shared::for_test(Default::default(), Default::default(), cx));
@@ -147,6 +150,7 @@ fn unanswered() -> super::StatusSource {
 #[gpui_kit::test]
 fn each_attempt_reaches_the_node_from_the_start(cx: &mut TestAppContext) {
     use crate::backend::reach::reaching;
+    cx.executor().allow_parking();
     let session = cx.update(session);
     let origin = crate::backend::open_access(access_to(2));
     let attempt = |cx: &mut TestAppContext| {
