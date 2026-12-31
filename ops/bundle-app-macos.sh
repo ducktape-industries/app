@@ -48,13 +48,19 @@ esac
 cd "$repo"
 # every account of a Mac opens the app, not only the one that installed it: a compute run's own umask keeps what it writes to itself
 umask 022
-"${CARGO:-cargo}" build --locked --release -p ducktape-app --features web
-"${CARGO:-cargo}" build --locked --release -p ducktape-web --features cef --bin ducktape-web-helper
 version=$(awk '/^\[workspace.package\]/{ package=1; next } /^\[/{ package=0 } package && /^version *=/{ gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
 [[ -n "$version" ]] || { echo "workspace package version missing" >&2; exit 1; }
-release_bin="${CARGO_TARGET_DIR:-$repo/target}/release"
 mkdir -p "$repo/target/app-bundle"
 stage=$(mktemp -d "$repo/target/app-bundle/stage.XXXXXX")
+# The widgets build in a target folder of their own, so beside the app; the script ends only once both have.
+trap wait EXIT
+"$repo/ops/widgets-macos.sh" "$stage/widgets" "$version" &
+widgets=$!
+# One call for both executables: cargo resolves features for the packages a call names, so a call of the helper's own would compile gpui and the program crates a second time.
+"${CARGO:-cargo}" build --locked --release -p ducktape-app -p ducktape-web --features ducktape-app/web,ducktape-web/cef \
+  --bin ducktape-app --bin ducktape-web-helper
+wait "$widgets"
+release_bin="${CARGO_TARGET_DIR:-$repo/target}/release"
 app="$stage/Ducktape.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
@@ -73,7 +79,6 @@ source "$repo/publisher.env"
 /usr/libexec/PlistBuddy -c "Add :WakeAccessGroup string $APPLE_TEAM.industries.ducktape.mobile.wake" "$contents/Info.plist"
 framework="Chromium Embedded Framework.framework"
 mkdir -p "$contents/Frameworks" "$contents/PlugIns"
-"$repo/ops/widgets-macos.sh" "$stage/widgets" "$version"
 mv "$stage/widgets/Widgets.appex" "$contents/PlugIns/Widgets.appex"
 mv "$stage/widgets/libducktape_shelf.dylib" "$contents/Frameworks/libducktape_shelf.dylib"
 ditto "$(cd "$release_bin/$framework" && pwd -P)" "$contents/Frameworks/$framework"
