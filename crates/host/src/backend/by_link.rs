@@ -318,6 +318,17 @@ pub fn told(url: &str) -> Option<Told> {
     )
 }
 
+/// Whether nothing is known of the network of the node at `url` beyond the words that opened it.
+pub fn is_only_named(url: &str) -> bool {
+    let record = (networks().into_iter()).find(|record| record.holds(url));
+    record.is_some_and(|record| {
+        let is_unmet = record.genesis.is_none() && record.account.is_none();
+        let brought_nothing = record.by_link.link.is_none();
+        let is_opened_by_link = (record.nodes.iter()).all(|node| opened_at(&node.url).is_some());
+        is_unmet && brought_nothing && is_opened_by_link
+    })
+}
+
 /// Whether the link that a person opened the network of the node at `url` with says that it adds a device of theirs.
 pub fn adds_a_device(url: &str) -> bool {
     let record = (networks().into_iter()).find(|record| record.holds(url));

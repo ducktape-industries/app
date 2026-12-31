@@ -866,7 +866,9 @@ before it was asked at `https://`. The web page finds no network by name or link
 The link names the network by its label and eight digits of its first block, and after a `#` it may carry an
 invite's secret or say that it adds a device of one's own. A link to a page or a room of a network this
 device keeps no node of opens that network's own link first, and the page once the person is in
-(`KnownState::opens_first`).
+(`KnownState::opens_first`). Where the introducer says that no network goes by what was
+opened, and nothing else is known of it, what opening it noted is forgotten, so a mistyped name stands in no list; an
+invite keeps its record.
 
 No address is in it where somebody introduces devices to the network. The device asks the introducer, the one of
 `publisher.env` or those the link names, which computer runs the network now, and gets a card: the network's first

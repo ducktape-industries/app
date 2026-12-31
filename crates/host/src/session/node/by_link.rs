@@ -66,6 +66,10 @@ impl Session {
                 if !why.is_empty() {
                     self.leads_nowhere(origin, why, cx);
                 }
+                let is_nobodys = *now == Reaching::Nowhere(Nowhere::Unknown);
+                if is_nobodys && by_link::is_only_named(origin) {
+                    self.forget(origin, cx);
+                }
                 return;
             }
             None => return,

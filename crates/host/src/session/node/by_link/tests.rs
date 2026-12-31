@@ -215,6 +215,24 @@ fn a_link_is_looked_up_first_and_says_what_became_of_that(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_name_that_no_network_goes_by_leaves_no_record(cx: &mut TestAppContext) {
+    let url = open_link(&typed()).unwrap();
+    let device = Device::opens(&url, cx);
+    let nobody = device.comes_to(Reaching::Nowhere(Nowhere::Unknown), cx);
+    assert!(!nobody.connected && !nobody.connecting);
+    assert_eq!(nobody.error, phrase!(no_network_was_found_for));
+    assert!(networks().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_network_whose_computer_is_asleep_is_kept_to_come_back_to(cx: &mut TestAppContext) {
+    let url = open_link(&typed()).unwrap();
+    let device = Device::opens(&url, cx);
+    device.comes_to(Reaching::Nowhere(Nowhere::Away), cx);
+    assert_eq!(networks().len(), 1);
+}
+
+#[gpui_kit::test]
 fn a_link_that_adds_a_device_shows_its_code_and_back_from_there_stays_back(
     cx: &mut TestAppContext,
 ) {
