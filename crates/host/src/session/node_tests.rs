@@ -2390,7 +2390,7 @@ fn on_no_account_where_people_come_by_invite(asked: &[u8]) -> Vec<u8> {
     }
 }
 
-async fn a_key_opened_at(
+pub(super) async fn a_key_opened_at(
     origin: &str,
     holds: Option<(u64, String)>,
     account: &Entity<super::Account>,

@@ -1,6 +1,6 @@
 //! Passkeys onto an account, the auth page's host their RP ID: each flow chains touches the shell runs
 //! (`contract::Passkeys`), asked and answered in the auth page's own fields (ducktape-industries/auth README).
-//! A passkey creates an account or admits a device's key into it; this device's key still signs every write.
+//! A passkey is put on a new account, or admits a device's key into one; this device's key still signs every write.
 
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
 use super::NetworkSeat;
 use super::RpcClient;
 #[cfg(feature = "passkey")]
-use super::identity::{create_seated, named, submit_seated};
+use super::identity::{named, submit_seated};
 
 const NO_PASSKEYS: Phrase = crate::sentences::this_device_cant_use_passkeys;
 
@@ -321,11 +321,12 @@ impl noded_client::Signer for Checked {
 }
 
 #[cfg(not(feature = "passkey"))]
-pub async fn create_account(
-    _: &RpcClient,
-    _: &super::NetworkSeat,
-    _: &str,
-) -> Result<Option<(u64, String)>, Phrase> {
+pub async fn here() -> Result<(), Phrase> {
+    Err(NO_PASSKEYS)
+}
+
+#[cfg(not(feature = "passkey"))]
+pub async fn add_to(_: &RpcClient, _: &super::NetworkSeat, _: u64, _: &str) -> Result<(), Phrase> {
     Err(NO_PASSKEYS)
 }
 
@@ -337,21 +338,24 @@ pub async fn sign_in(
     Err(NO_PASSKEYS)
 }
 
+/// Whether a passkey can be made here.
 #[cfg(feature = "passkey")]
-pub async fn create_account(
+pub async fn here() -> Result<(), Phrase> {
+    passkeys()?.here().await
+}
+
+/// A new passkey, kept under `name`, put on account `number`, which the seated key is on.
+#[cfg(feature = "passkey")]
+pub async fn add_to(
     client: &RpcClient,
     seat: &NetworkSeat,
+    number: u64,
     name: &str,
-) -> Result<Option<(u64, String)>, Phrase> {
-    passkeys()?.here().await?;
+) -> Result<(), Phrase> {
     let network = seat.network();
     let genesis = genesis_of(client, seat).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
     let reader = seat.query_signer();
-    let number = match number_of_key(client, network, device.clone(), &*reader).await? {
-        Some(number) => number,
-        None => create_seated(client, seat, name).await?,
-    };
     let passkey = created(Touch::Create {
         user: user_handle(&genesis, number),
         name: format!("{name} · {network}"),
@@ -402,7 +406,7 @@ pub async fn create_account(
     .await?;
     let frame = passkey_frame(body, &assertion).ok_or(phrase!(that_was_different_passkey_than))?;
     submit(client, frame.encode()).await?;
-    Ok(Some((number, name.to_owned())))
+    Ok(())
 }
 
 #[cfg(feature = "passkey")]
@@ -704,14 +708,12 @@ mod tests {
     }
 
     #[test]
-    fn where_passkeys_do_not_work_a_flow_ends_before_it_asks_or_makes_anything() {
+    fn where_passkeys_do_not_work_signing_in_asks_nothing() {
         use crate::contract::testing::passkeys_for_test;
         let not_here = Phrase::as_is("Not at this address.");
         passkeys_for_test(Some(Err(not_here.clone())));
         let client = RpcClient::new("http://127.0.0.1:9");
         let seat = crate::backend::test_seat("testkit");
-        let made = futures::executor::block_on(create_account(&client, &seat, "ada"));
-        assert_eq!(made, Err(not_here.clone()));
         let signed_in = futures::executor::block_on(sign_in(&client, &seat));
         assert_eq!(signed_in, Err(not_here));
         passkeys_for_test(None);

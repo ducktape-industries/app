@@ -928,13 +928,7 @@ fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext)
         account.update(cx, |account, cx| account.recover_show(cx));
         (account, screen)
     }
-    let table: [(&str, Build, Call, &str); 3] = [
-        (
-            "Create account, then Not now",
-            account_step,
-            |a, cx| a.create_later(cx),
-            "Desk",
-        ),
+    let table: [(&str, Build, Call, &str); 2] = [
         (
             "a recovery key typed, then Back",
             recover,

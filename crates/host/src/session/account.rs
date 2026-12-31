@@ -6,7 +6,8 @@
 //! device", a recovery key typed); approving another device; and, once
 //! per device, the layout step standing in for the desk until Continue.
 //! `Account` holds what the screens draw of it (`AccountState`, compared),
-//! owns the tasks each flow runs, and writes `Screen` as a step is passed.
+//! owns the tasks each flow runs (but the one that makes an account, which
+//! outlives the step that asked), and writes `Screen` as a step is passed.
 //!
 //! Secrets never enter the compared value: a typed password, phrase or
 //! word stays in the field that shows it and comes in the submit call. The
@@ -1402,9 +1403,19 @@ impl Account {
             return;
         }
         let key = self.state.signer_key().to_owned();
-        let named = account.map(|(number, name)| (number, backend::Holder { key, name }));
         let node = self.node().to_owned();
-        (self.known.clone()).update(cx, |known, cx| known.note_account(&node, named, cx));
+        self.notes_account_at(&node, key, account, cx);
+    }
+
+    fn notes_account_at(
+        &mut self,
+        node: &str,
+        key: String,
+        account: Option<(u64, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let named = account.map(|(number, name)| (number, backend::Holder { key, name }));
+        (self.known.clone()).update(cx, |known, cx| known.note_account(node, named, cx));
     }
 
     fn move_key(&mut self, account: u64, cx: &mut Context<Self>) {
@@ -1968,18 +1979,64 @@ impl Account {
         let Some(name) = self.passkey_begin(create, cx) else {
             return;
         };
+        match name {
+            // Whether passkeys work here is asked first: where they don't, no account is made for one.
+            Some(name) => {
+                let here = backend::passkey::here();
+                self.passkey = Some(spawn_on_runtime(
+                    cx,
+                    here,
+                    move |this, here, cx| match here {
+                        Ok(()) => {
+                            this.passkey = None;
+                            this.make_account(name, true, cx);
+                        }
+                        Err(error) => this.passkey_failed(error, cx),
+                    },
+                ));
+            }
+            None => {
+                let (client, network, pubkey) = (
+                    self.client(),
+                    self.seat.clone(),
+                    self.state.signer_key().to_owned(),
+                );
+                let work = async move {
+                    let account = backend::passkey::sign_in(&client, &network).await?;
+                    Ok::<_, Phrase>((pubkey, account))
+                };
+                self.await_passkey(work, cx);
+            }
+        }
+    }
+
+    /// The account is this device's from here on, whatever comes of the passkey put on it next, which the person may
+    /// still cancel.
+    fn put_passkey_on(&mut self, account: (u64, String), cx: &mut Context<Self>) {
+        self.notes_account(Some(account.clone()), cx);
+        let made = account.clone();
+        self.edit(|state| state.account = Some(Some(made)), cx);
+        if self.passkey.is_some() {
+            return;
+        }
         let (client, network, pubkey) = (
             self.client(),
             self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
         let work = async move {
-            match &name {
-                Some(name) => backend::passkey::create_account(&client, &network, name).await,
-                None => backend::passkey::sign_in(&client, &network).await,
-            }
-            .map(|account| (pubkey, account))
+            let (number, name) = &account;
+            backend::passkey::add_to(&client, &network, *number, name).await?;
+            Ok::<_, Phrase>((pubkey, Some(account)))
         };
+        self.await_passkey(work, cx);
+    }
+
+    fn await_passkey(
+        &mut self,
+        work: impl Future<Output = Result<(String, Option<(u64, String)>), Phrase>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.passkey = Some(spawn_on_runtime(
             cx,
             work,
@@ -2104,7 +2161,6 @@ impl Account {
                 let node = self.node().to_owned();
                 (self.known.clone()).update(cx, |known, cx| known.note_without_account(&node, cx));
             }
-            self.drop_call(cx);
             self.show(Screen::Desk, cx);
         }
         self.clear_error(cx);
@@ -2171,7 +2227,6 @@ impl Account {
             return self.fail(phrase!(type_name_others_will_see), cx);
         }
         self.asks_its_computers(cx);
-        let (client, network) = (self.client(), self.seat.clone());
         self.edit(
             |state| {
                 state.busy = true;
@@ -2179,11 +2234,49 @@ impl Account {
             },
             cx,
         );
+        self.make_account(name, false, cx);
+    }
+
+    /// Asks the network for an account named `name` for the seated key, onto which a passkey goes next where `passkey`.
+    /// The network may make it before any answer comes, so this call is no step's and no way off a step drops it: what
+    /// comes of it is noted for that network, whatever is on screen or in hand by then.
+    fn make_account(&mut self, name: String, passkey: bool, cx: &mut Context<Self>) {
+        let (client, network) = (self.client(), self.seat.clone());
+        let (node, chain, key) = (
+            self.node().to_owned(),
+            network.chain().to_owned(),
+            self.state.signer_key().to_owned(),
+        );
+        let visits = self.guest.is_some();
         let work =
             async move { backend::identity::create_plain_account(&client, &network, &name).await };
-        self.call = Some(spawn_on_runtime(cx, work, |this, created, cx| {
-            this.account_created(created, cx)
-        }));
+        spawn_on_runtime(cx, work, move |this, made, cx| {
+            let network_in_hand = chain == this.seat.chain();
+            if !network_in_hand || key != this.state.signer_key() {
+                // Leaving the network reset its steps. A lock did not, so what waits for this answer is let go.
+                if network_in_hand {
+                    if passkey && this.state.passkey_waiting {
+                        this.end_passkey(cx);
+                    } else {
+                        this.edit(|state| state.busy = false, cx);
+                    }
+                }
+                if let Ok(account) = made
+                    && !visits
+                {
+                    this.notes_account_at(&node, key, Some(account), cx);
+                }
+                return;
+            }
+            if passkey && this.state.passkey_waiting {
+                match made {
+                    Ok(account) => return this.put_passkey_on(account, cx),
+                    Err(_) => this.end_passkey(cx),
+                }
+            }
+            this.account_created(made, cx)
+        })
+        .detach();
     }
 
     pub fn account_created(
@@ -2192,13 +2285,17 @@ impl Account {
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
-        self.call = None;
         self.edit(|state| state.busy = false, cx);
         match created {
             Ok(account) => {
                 self.notes_account(Some(account.clone()), cx);
                 self.edit(|state| state.account = Some(Some(account)), cx);
-                if matches!(self.screen(cx), Screen::Account { .. }) {
+                let to_join_another = Screen::Recover {
+                    typed: backend::Typed::ToJoin,
+                };
+                if matches!(self.screen(cx), Screen::Account { .. })
+                    || self.screen(cx) == to_join_another
+                {
                     self.arrived(cx);
                     self.make_another_way_in(cx);
                 }
@@ -2686,5 +2783,182 @@ mod tests {
             let state = visiting(home_signs, account.clone());
             assert_eq!(state.standing(), standing, "{home_signs} {account:?}");
         }
+    }
+
+    /// A network's account step with this device's key open, on a node that the test plays at `node`.
+    async fn at_the_account_step(
+        node: &tokio::net::TcpListener,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (Entity<Account>, Entity<Slice<Screen>>, String) {
+        let origin = format!("http://{}", node.local_addr().unwrap());
+        let endpoint = backend::RecentEndpoint {
+            url: origin.clone(),
+            network: "testkit".into(),
+            genesis: Some([0; 32]),
+            ..Default::default()
+        };
+        backend::note_endpoint(endpoint, None);
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        super::super::node_tests::a_key_opened_at(&origin, None, &account, cx).await;
+        let step = AccountStep::Name;
+        screen.update(cx, |screen, cx| screen.set(Screen::Account { step }, cx));
+        (account, screen, origin)
+    }
+
+    /// The node's two answers that the asking key is on account 7, named ada: asking it for that name comes to that
+    /// account. The node is gone after them.
+    async fn answers_account_seven(node: tokio::net::TcpListener) {
+        let card = identity::Card {
+            name: "ada".into(),
+            avatar: None,
+            bio: None,
+            updated_at: 0,
+        };
+        let account = identity::Account {
+            number: 7,
+            card,
+            control: identity::Control::User { keys: Vec::new() },
+        };
+        let number = identity::Reply::Number(Some(7));
+        super::super::tests::a_query_answered(&node, &number).await;
+        let account = identity::Reply::Account(Some(account));
+        super::super::tests::a_query_answered(&node, &account).await;
+    }
+
+    fn ada() -> Option<Option<(u64, String)>> {
+        Some(Some((7, "ada".to_owned())))
+    }
+
+    #[gpui_kit::test]
+    async fn not_now_pressed_while_an_account_is_made_leaves_it_to_arrive(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use futures::StreamExt as _;
+        cx.executor().allow_parking();
+        let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+        let node = node.await.unwrap();
+        let (account, screen, origin) = at_the_account_step(&node, cx).await;
+        account.update(cx, |account, cx| {
+            account.create_submit("ada".into(), cx);
+            account.create_later(cx);
+        });
+        let still_out = account.read_with(cx, |account, _| account.get().busy);
+        assert!(still_out, "Not now dropped the call that makes the account");
+        let (told, mut arrived) = futures::channel::mpsc::unbounded();
+        let _observing = cx.update(|cx| {
+            cx.observe(&account, move |account, cx| {
+                if !account.read(cx).get().busy {
+                    let _ = told.unbounded_send(account.read(cx).get().account.clone());
+                }
+            })
+        });
+        on_runtime(answers_account_seven(node)).await;
+        assert_eq!(arrived.next().await, Some(ada()));
+        let shown = screen.read_with(cx, |screen, _| *screen.get());
+        assert!(matches!(shown, Screen::Desk | Screen::Layout), "{shown:?}");
+        account.read_with(cx, |account, cx| {
+            let known = account.known.read(cx).get();
+            assert_eq!(known.account_at(&origin), Some(7));
+            assert!(!known.without_account(&origin), "it opens as one with none");
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn an_account_is_noted_for_its_network_though_that_is_no_longer_in_hand(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use futures::StreamExt as _;
+        cx.executor().allow_parking();
+        let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+        let node = node.await.unwrap();
+        let (account, _, origin) = at_the_account_step(&node, cx).await;
+        let known = account.read_with(cx, |account, _| account.known.clone());
+        let (told, mut noted) = futures::channel::mpsc::unbounded();
+        let _observing = cx.update(|cx| {
+            cx.observe(&known, move |known, cx| {
+                if let Some(number) = known.read(cx).get().account_at(&origin) {
+                    let _ = told.unbounded_send(number);
+                }
+            })
+        });
+        account.update(cx, |account, cx| {
+            account.create_submit("ada".into(), cx);
+            account.leave_network(cx);
+        });
+        on_runtime(answers_account_seven(node)).await;
+        assert_eq!(noted.next().await, Some(7));
+        let shown = account.read_with(cx, |account, _| account.get().account.clone());
+        assert_eq!(shown, None, "shown on a network it is not of");
+    }
+
+    /// A locked key signs nothing, so the call ends; the key step must not draw it still out.
+    #[gpui_kit::test]
+    async fn a_key_locked_while_its_account_is_made_leaves_nothing_waiting(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+        let node = node.await.unwrap();
+        let (account, _, _) = at_the_account_step(&node, cx).await;
+        account.update(cx, |account, cx| {
+            // With nobody at it, a locked key asks the node nothing of its own.
+            account.leave_unattended();
+            account.create_submit("ada".into(), cx);
+            account.lock(cx);
+        });
+        cx.run_until_parked();
+        let state = account.read_with(cx, |account, _| account.get().clone());
+        assert_eq!((state.signer_key(), state.busy), ("", false));
+    }
+
+    /// The account a passkey was asked for is made before the passkey is: it stays where the passkey comes to nothing.
+    #[gpui_kit::test]
+    async fn an_account_stays_though_the_passkey_asked_with_it_failed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use futures::StreamExt as _;
+        cx.executor().allow_parking();
+        crate::contract::testing::passkeys_for_test(Some(Ok(())));
+        let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"));
+        let node = node.await.unwrap();
+        let (account, _, origin) = at_the_account_step(&node, cx).await;
+        account.update(cx, |account, cx| account.passkey_create("ada".into(), cx));
+        let (told, mut ended) = futures::channel::mpsc::unbounded();
+        let _observing = cx.update(|cx| {
+            cx.observe(&account, move |account, cx| {
+                if !account.read(cx).get().passkey_waiting {
+                    let _ = told.unbounded_send(account.read(cx).get().account.clone());
+                }
+            })
+        });
+        on_runtime(answers_account_seven(node)).await;
+        assert_eq!(ended.next().await, Some(ada()));
+        account.update(cx, |account, cx| account.create_later(cx));
+        account.read_with(cx, |account, cx| {
+            assert_eq!(account.get().account, ada());
+            assert_eq!(account.known.read(cx).get().account_at(&origin), Some(7));
+        });
+        crate::contract::testing::passkeys_for_test(None);
+    }
+
+    #[gpui_kit::test]
+    fn where_passkeys_do_not_work_no_account_is_made_for_one(cx: &mut gpui_kit::TestAppContext) {
+        let not_here = Phrase::as_is("Not at this address.");
+        crate::contract::testing::passkeys_for_test(Some(Err(not_here.clone())));
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        account.update(cx, |account, cx| {
+            account.seed_network("http://127.0.0.1:9", "pond", "");
+            let key = backend::KeySeat::Open("05".repeat(32));
+            account.edit(|state| state.key = key, cx);
+        });
+        let step = AccountStep::Name;
+        screen.update(cx, |screen, cx| screen.set(Screen::Account { step }, cx));
+        account.update(cx, |account, cx| account.passkey_create("ada".into(), cx));
+        cx.run_until_parked();
+        let state = account.read_with(cx, |account, _| account.get().clone());
+        assert_eq!((state.error, state.busy), (not_here, false));
+        crate::contract::testing::passkeys_for_test(None);
     }
 }

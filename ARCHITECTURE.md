@@ -395,7 +395,11 @@ programs and then moves the pin here.
   adding this device to one, signing in with a passkey) asks that and nothing
   else. An account is made there by invite alone, and the step that would ask
   for its name says so in place of it (`Account::uninvited`,
-  `crates/host/src/session/account.rs`). The app tells its views of an account
+  `crates/host/src/session/account.rs`). The network may make an account before
+  any answer reaches the device, and an invite is used up by it, so the call
+  that makes one belongs to no step: no way off the step drops it, and its
+  answer is noted for that network whatever is in hand by then
+  (`Account::make_account`, the same file). The app tells its views of an account
   once a block has carried the op that made it or put this device's key on it:
   identity's client (`crates/noded-client/src/identity.rs`) asks the confirmed
   layer alone. Before that block only the node's forecast shows the account,

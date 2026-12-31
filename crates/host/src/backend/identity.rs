@@ -35,19 +35,6 @@ pub async fn create_plain_account(
     Ok(made)
 }
 
-pub async fn create_seated(
-    client: &RpcClient,
-    seat: &NetworkSeat,
-    name: &str,
-) -> Result<u64, Phrase> {
-    let create = Op::Create {
-        name: name.to_owned(),
-        scheme: seat.seated_scheme().map_err(|refusal| refusal.0)?,
-    };
-    let output = submit_seated(client, seat, &create).await?;
-    abi::decode::<u64>(&output).map_err(|refusal| noded_client::words::unread(&refusal.sentence))
-}
-
 /// [`noded_client::identity::holds`], asked in a frame the seated key (or, locked, the reader key)
 /// signs. The rail's foot reads it.
 pub async fn holds(
