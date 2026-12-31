@@ -224,6 +224,14 @@ fn is_control(role: gpui_kit::Role) -> bool {
     )
 }
 
+/// Whether a node of `role` is there to be opened by a press: a link, a row of a list or of a tree. A
+/// second tap on it is a second press and selects no word of it. A message (an article) hears clicks as
+/// well, but its words are there to be read, and a finger has no other way to select one.
+fn opens_by_a_press(role: gpui_kit::Role) -> bool {
+    use gpui_kit::Role::*;
+    matches!(role, Link | ListBoxOption | TreeItem)
+}
+
 /// Whether the words inside a node of `role` stay out of the window's text
 /// selection: a control's label (`is_control`), and a list marker: the
 /// bullet or number before an item, a code line's number, a diff line's

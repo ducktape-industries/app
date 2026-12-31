@@ -34,6 +34,14 @@ pub(super) fn dragged_over_words(
         && !gpui_kit::base::TextSelection::selected_text(window, cx).is_empty()
 }
 
+/// On a phone each tap on what a press opens is a press of it, however fast it follows the last one:
+/// no double tap on the words in it, which a finger held on them selects.
+pub(super) fn pressed_again(press: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    if press.click_count > 1 {
+        gpui_kit::base::GlobalState::suppress_text_selection(cx);
+    }
+}
+
 pub(super) fn joins_drag(drag: Option<Bounds<Pixels>>, clip: Bounds<Pixels>) -> bool {
     drag.is_none_or(|drag| drag == clip)
 }

@@ -274,6 +274,7 @@ impl Linked {
                     let _ = view.update(cx, |tree, _| {
                         tree.motions.presses.take(event.position, None);
                     });
+                    pressed_again(event, window, cx);
                 }
             }
         });

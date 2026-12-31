@@ -547,6 +547,9 @@ impl ViewTree {
         if let Some(handler) = interactivity.on_click {
             let consumes = interactivity.consumes_click;
             element = self.takes_its_presses(element, ripples, cx);
+            if interactivity.role.is_some_and(opens_by_a_press) {
+                element = element.on_mouse_down(MouseButton::Left, super::text::pressed_again);
+            }
             let (path, layer) = (self.authored_path.clone(), self.layer_from);
             let stands_for =
                 (interactivity.resource.clone()).filter(|link| crate::runtime::openable(link));

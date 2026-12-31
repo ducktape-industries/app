@@ -409,6 +409,7 @@ mod side_buttons;
 mod snap;
 mod stays;
 mod stood;
+mod taps;
 mod title_row;
 mod told_by_focus;
 mod told_walk;

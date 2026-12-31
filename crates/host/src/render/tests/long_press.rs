@@ -361,7 +361,7 @@ fn tipped(mut node: wire::Node, request: u32) -> wire::Node {
     node
 }
 
-fn on_phone(
+pub(super) fn on_phone(
     root: wire::Node,
     request: u32,
     cx: &mut gpui_kit::TestAppContext,
@@ -499,7 +499,7 @@ fn a_long_press_on_text_inside_a_tooltip_source_selects_the_text(
     finger(&mut native, gpui_kit::TouchPhase::Ended, under_text);
 }
 
-fn mentioned(tooltip: u32) -> wire::Node {
+pub(super) fn mentioned(tooltip: u32) -> wire::Node {
     let mut style = div().size(px(100.)).text_size(px(10.)).line_height(px(20.));
     wire::Node::RichText {
         id: Some(named_id("mentioned")),
