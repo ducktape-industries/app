@@ -971,6 +971,10 @@
     "End again",
     "다시 끝내기"
   ],
+  "end_it_anyway_nobody_in": [
+    "End it anyway; nobody in it is told, and the other networks keep showing their link to it",
+    "그래도 끝냅니다. 참여한 사람들에게 알리지 못하고, 다른 네트워크에는 기존 연결이 계속 표시됩니다"
+  ],
   "end_it_anyway_other_networks": [
     "End it anyway; the other networks keep showing their link to it",
     "그래도 끝냅니다. 다른 네트워크에는 기존 연결이 계속 표시됩니다"
@@ -982,6 +986,10 @@
   "end_network": [
     "End network",
     "네트워크 끝내기"
+  ],
+  "ended": [
+    "Ended",
+    "끝남"
   ],
   "ended_name": [
     "Ended {name}",
@@ -1035,17 +1043,25 @@
     "Every shortcut is reset",
     "모두 처음대로 돌렸습니다"
   ],
+  "everyone_in_it_is_being": [
+    "Everyone in it is being told. The node stays on until they have heard it.",
+    "참여한 사람들에게 알리고 있습니다. 모두에게 전해질 때까지 노드를 켜 둡니다."
+  ],
+  "everyone_in_it_sees_that": [
+    "Everyone in it sees that you ended it, and when.",
+    "참여한 사람 모두가 누가 언제 끝냈는지 보게 됩니다."
+  ],
   "everything_below_goes_from_this": [
     "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes.",
     "아래 항목을 순서대로 이 컴퓨터에서 삭제합니다. 네트워크에는 변경 사항이 없으며 기존 노드에서 계속 실행됩니다."
   ],
-  "everything_below_goes_in_this": [
-    "Everything below goes, in this order. Nothing changes until you press End network.",
-    "‘네트워크 끝내기’를 누르면 아래 항목을 순서대로 삭제합니다. 그전에는 아무것도 바뀌지 않습니다."
-  ],
   "everything_below_goes_in_this_order": [
     "Everything below goes, in this order. The node you ticked goes without telling its network first.",
     "아래 항목을 순서대로 삭제합니다. 선택한 노드는 네트워크에 미리 알리지 않고 삭제합니다."
+  ],
+  "everything_below_happens_in_this": [
+    "Everything below happens in this order. Nothing changes until you press End network.",
+    "‘네트워크 끝내기’를 누르면 아래 항목이 순서대로 진행됩니다. 그전에는 아무것도 바뀌지 않습니다."
   ],
   "everything_below_is_gone": [
     "Everything below is gone.",
@@ -1391,6 +1407,10 @@
     "It can’t show whom you can ask.",
     "질문할 수 있는 에이전트 목록을 표시할 수 없습니다."
   ],
+  "it_could_not_be_kept_going": [
+    "It could not be kept going.",
+    "계속 쓸 수 있게 되돌리지 못했습니다."
+  ],
   "it_did_not_take_this": [
     "it did not take this launch",
     "이번 실행을 받지 않았습니다"
@@ -1454,6 +1474,10 @@
   "just_now": [
     "now",
     "방금"
+  ],
+  "keep_it_going": [
+    "Keep it going",
+    "끝내지 않고 계속 쓰기"
   ],
   "keep_on_top": [
     "Keep on top",
@@ -2159,6 +2183,10 @@
     "No windows open",
     "열린 창 없음"
   ],
+  "nobody_in_it_is_told": [
+    "Nobody in it is told that it ended.",
+    "참여한 사람들에게는 끝났다고 알리지 못합니다."
+  ],
   "node": [
     "Node",
     "노드"
@@ -2651,6 +2679,14 @@
     "Peak",
     "최대"
   ],
+  "people_in_it_could_not": [
+    "The people in it could not be told.",
+    "참여한 사람들에게 알리지 못했습니다."
+  ],
+  "phones_hear_it_a_little": [
+    "Phones hear it a little later. If you go on sooner, some of them may never say that it ended.",
+    "휴대폰에는 조금 늦게 전해집니다. 먼저 넘어가면 끝났다는 알림이 가지 않는 휴대폰이 있을 수 있습니다."
+  ],
   "pick": [
     "↑↓ pick",
     "↑↓ 고르기"
@@ -3103,6 +3139,10 @@
     "{count}s",
     "{count}초"
   ],
+  "see_what_was_open": [
+    "See what was open",
+    "열려 있던 화면 보기"
+  ],
   "select_all": [
     "Select all",
     "모두 선택"
@@ -3299,6 +3339,10 @@
     "Start a network",
     "네트워크 만들기"
   ],
+  "start_or_join_another": [
+    "Start or join another",
+    "다른 네트워크 시작하거나 참가하기"
+  ],
   "start_over": [
     "Start over",
     "처음부터 다시"
@@ -3443,9 +3487,17 @@
     "Takes it off this computer. The network, your account and this computer's key stay.",
     "이 컴퓨터의 목록에서 지웁니다. 네트워크와 내 계정, 이 컴퓨터의 키는 그대로입니다."
   ],
+  "takes_it_off_this_computer_it": [
+    "Takes it off this computer. It has ended, so you may not be able to open it again.",
+    "이 컴퓨터에서 지웁니다. 끝난 네트워크라 다시 열지 못할 수 있습니다."
+  ],
   "tell_agent": [
     "Tell the agent",
     "에이전트에게 알려 주기"
+  ],
+  "tell_everyone_in_it": [
+    "Tell everyone in it",
+    "참여한 사람들에게 알리기"
   ],
   "terracotta": [
     "Terracotta",
@@ -4071,6 +4123,10 @@
     "While you write, this is {name}.",
     "글을 쓰는 동안에는 {name} 키입니다."
   ],
+  "who_and_more_others_see": [
+    "{who} and {more} others see that you ended it, and when.",
+    "{who} 님 외 {more}명이 누가 언제 끝냈는지 보게 됩니다."
+  ],
   "who_answers": [
     "Who answers",
     "답하는 에이전트"
@@ -4082,6 +4138,18 @@
   "who_have_not_heard_yet": [
     "{who} have not heard yet. If you go on, they keep showing the link until someone there closes it.",
     "{who}에 아직 연결 종료 사실이 전달되지 않았습니다. 그대로 진행하면 상대 네트워크에서 직접 종료할 때까지 연결이 표시됩니다."
+  ],
+  "who_see_that_you_ended": [
+    "{who} see that you ended it, and when.",
+    "{who} 님이 누가 언제 끝냈는지 보게 됩니다."
+  ],
+  "who_sees_that_you_ended": [
+    "{who} sees that you ended it, and when.",
+    "{who} 님이 누가 언제 끝냈는지 보게 됩니다."
+  ],
+  "whoever_was_not_told_keeps": [
+    "Whoever was not told keeps waiting for this network to come back.",
+    "알림을 받지 못한 사람은 이 네트워크가 다시 켜지기를 계속 기다리게 됩니다."
   ],
   "whose_is_left_with_none": [
     "{whose} is left with none",
@@ -4167,6 +4235,10 @@
     "Your account on {network}",
     "{network}의 내 계정"
   ],
+  "your_approval_is_in_others": [
+    "Your approval is in. The others who run this network have to approve it too.",
+    "회원님의 승인은 전달됐습니다. 이 네트워크를 함께 운영하는 다른 분들도 승인해야 합니다."
+  ],
   "your_browser_asks_for_your": [
     "Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window.",
     "브라우저에서 패스키를 두 번 요청합니다. 휴대폰에 패스키를 보관했다면 요청 창에서 휴대폰을 선택하세요."
@@ -4202,6 +4274,10 @@
   "your_node_runs_apart_from": [
     "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.",
     "노드는 Ducktape와 별도로 실행됩니다. 로그인하면 창을 띄우지 않고 Ducktape가 열립니다. 노드가 중지된 상태라면 다시 시작됩니다. 설정 › 네트워크에서 변경할 수 있습니다."
+  ],
+  "your_other_devices_say_that": [
+    "Your other devices say that you ended it, and when.",
+    "회원님의 다른 기기에도 언제 끝냈는지 표시됩니다."
   ],
   "your_own_key_binder": [
     "Your own key binder",

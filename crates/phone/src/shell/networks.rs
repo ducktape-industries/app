@@ -1,4 +1,5 @@
-//! Home's network button and drawer. The current network opens its page; another asks the session to switch to it.
+//! Home's network button and drawer. The current network opens its page, or shows how it ended once it is over; another
+//! asks the session to switch to it.
 
 use super::drawn::Heading;
 use super::home;
@@ -60,6 +61,9 @@ pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
 /// What stands under the network's name over a view: who reads, or why the network does not answer once this phone knows
 /// it, since a view that was read stays on screen and says nothing of it.
 pub(super) fn under_the_name(heading: &Heading, t: Tongue) -> Words {
+    if let Some(end) = &heading.ended {
+        return end.says(t);
+    }
     let silence = heading.link.silence().filter(|_| heading.connected);
     let why = silence.and_then(|silence| silence.caption_in_full(&heading.network, t));
     let me = heading.me.as_ref().map(|(_, name)| name.clone());
@@ -147,11 +151,13 @@ pub(super) fn header(
     let reached_for = heading.reached_for() && !awaits_the_mark;
     let place = shown.landing.clone();
     let (its_name, wears) = (name.clone(), heading.mark.clone());
+    let is_over = heading.ended.is_some();
     let its_mark = move || {
         let its_mark = match awaits_the_mark {
             true => ducktape_host::render::mark_place(px(look::SMALL_BUTTON), palette.border()),
             false => {
-                mark(&its_name, &wears, look::SMALL_BUTTON, palette).child(place.in_its_place())
+                let its_mark = mark(&its_name, &wears, look::SMALL_BUTTON, palette);
+                faint_once(is_over, its_mark).child(place.in_its_place())
             }
         };
         its_mark.into_any_element()
@@ -332,8 +338,7 @@ impl Root {
     }
 
     pub(super) fn pulls_networks(&self, cx: &App) -> bool {
-        let stack = self.stack.read(cx);
-        let at_the_bars_left_end = stack.tab() == stack.first();
+        let at_the_bars_left_end = self.at_first(self.page(cx), cx);
         let rightward = self.along(self.width).is_some_and(|along| along > 0.);
         at_the_bars_left_end && rightward
     }
@@ -525,9 +530,10 @@ impl Root {
             .enumerate()
             .map(|(at, network)| {
                 let opens = network.current() && !switching;
-                let pick = match opens {
-                    true => here.clone(),
-                    false => Pick::Switch(network.node_in_use().url.clone()),
+                let pick = match (opens, &network.ended) {
+                    (true, Some(_)) => Pick::End,
+                    (true, None) => here.clone(),
+                    (false, _) => Pick::Switch(network.node_in_use().url.clone()),
                 };
                 network_row(
                     at,
@@ -654,6 +660,8 @@ enum Pick {
         name: Words,
     },
     Manage,
+    /// How it ended.
+    End,
     Switch(String),
 }
 
@@ -676,15 +684,21 @@ fn network_row(
             say!(t, manage_networks).to_string(),
             "icons/chevron-right.svg",
         ),
+        Pick::End => (
+            network.label(),
+            network.beside(t).to_string(),
+            "icons/chevron-right.svg",
+        ),
         Pick::Switch(url) => {
             let name = match network.name.is_empty() {
                 true => node.host(),
                 false => network.name.clone(),
             };
+            let says_where = network.ended.is_some() || has_address(url);
             let caption = network
                 .chain_told_apart()
                 .into_iter()
-                .chain(has_address(url).then(|| node.host()))
+                .chain(says_where.then(|| network.beside(t).to_string()))
                 .collect::<Vec<_>>()
                 .join(" · ");
             (name, caption, "icons/check.svg")
@@ -709,6 +723,8 @@ fn network_row(
         true => FontWeight::SEMIBOLD,
         false => FontWeight::MEDIUM,
     };
+    let tile_mark = mark(&name, &network.mark, look::HIT, palette);
+    let tile_mark = faint_once(network.ended.is_some(), tile_mark);
     let current_said = current.then(|| say!(Tongue::of(cx), current_in_text));
     let spoken = [name.clone(), caption.clone()].map(Words::as_is);
     let spoken = (spoken.into_iter().chain(current_said)).filter(|said| !said.is_empty());
@@ -735,17 +751,16 @@ fn network_row(
             )
         })
         .child(
-            rail_cell(mark(&name, &network.mark, look::HIT, palette).debug_selector(move || tile))
-                .when(current, |cell| {
-                    cell.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(look::gap::XXS))
-                            .h(px(look::HIT))
-                            .bg(palette.accent()),
-                    )
-                }),
+            rail_cell(tile_mark.debug_selector(move || tile)).when(current, |cell| {
+                cell.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(px(look::gap::XXS))
+                        .h(px(look::HIT))
+                        .bg(palette.accent()),
+                )
+            }),
         )
         .child(
             div()
@@ -792,6 +807,10 @@ fn network_row(
                 root.open_row(program, route.as_deref(), cx);
             }
             Pick::Manage => root.pick_from_drawer(NetworkAction::Manage, window, cx),
+            Pick::End => {
+                root.shut_networks(cx);
+                root.shows_the_end(cx);
+            }
             Pick::Switch(url) => {
                 root.pick_from_drawer(NetworkAction::Switch(url.clone()), window, cx)
             }
@@ -864,6 +883,12 @@ fn rail_cell(tile: Div) -> Div {
         .items_center()
         .justify_center()
         .child(tile)
+}
+
+const FAINT: f32 = 0.45;
+
+pub(super) fn faint_once(is_over: bool, mark: Div) -> Div {
+    mark.when(is_over, |mark| mark.opacity(FAINT))
 }
 
 pub(super) fn mark(

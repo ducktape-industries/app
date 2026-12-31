@@ -519,6 +519,55 @@ pub async fn computer_name(
     }))
 }
 
+/// That a network is over, as it says itself while a computer of it still answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub by: Option<u64>,
+    pub name: Option<String>,
+    pub at: u64,
+}
+
+pub async fn ended(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+) -> Result<Option<Ended>, Phrase> {
+    let asked = ::validators::Query::Settings { at_height: None };
+    let reply = ask_if_known(client, (network, abi::role::VALIDATORS), asked, signer).await?;
+    let settings = match reply {
+        Some(::validators::Reply::Settings(settings)) => settings.read(),
+        _ => None,
+    };
+    let Some(ended) = settings.and_then(|settings| settings.ended.0?.read()) else {
+        return Ok(None);
+    };
+    let name = match ended.by {
+        Some(by) => name_of(client, network, signer, by).await,
+        None => None,
+    };
+    Ok(Some(Ended {
+        by: ended.by,
+        name,
+        at: ended.at,
+    }))
+}
+
+async fn name_of(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+    account: u64,
+) -> Option<String> {
+    let are = vec![own::Reference::Account(account)];
+    let asked = own::Query::Who { are };
+    let reply = ask_if_known(client, (network, abi::role::IDENTITY), asked, signer).await;
+    let Ok(Some(own::Reply::Known(known))) = reply else {
+        return None;
+    };
+    let named = known.into_iter().flatten().find_map(|known| known.read())?;
+    Some(named.name).filter(|name| !name.trim().is_empty())
+}
+
 /// The introducers that the network chose to be found through, of those it lists. None where its halo does not say.
 async fn found_through(
     client: &Client,

@@ -11,7 +11,7 @@ use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use noded_client::Signer;
 
-use super::{Account, Halo, Session, on_runtime, spawn_on_runtime};
+use super::{Account, Halo, KnownNetwork, Session, on_runtime, spawn_on_runtime};
 use crate::backend::NetworkPlace;
 use crate::backend::founding::held_founder_key;
 use crate::backend::programs::Seat;
@@ -53,6 +53,15 @@ pub struct TeardownState {
     /// No answer while the plan is read.
     pub walk: Option<Result<Walk, Why>>,
     pub here: Option<Here>,
+    pub taking_back: Option<TakingBack>,
+}
+
+/// The end of a network taken back by whoever still runs it here. The network says itself that it goes on, so nothing
+/// stands once that came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakingBack {
+    pub of: teardown::Chain,
+    pub still_over: Option<Why>,
 }
 
 /// How a teardown that was opened came to its end.
@@ -144,6 +153,16 @@ impl From<&teardown::Chain> for NetworkPlace {
     }
 }
 
+impl From<&KnownNetwork> for teardown::Chain {
+    fn from(network: &KnownNetwork) -> Self {
+        teardown::Chain {
+            name: network.name.clone(),
+            founded: network.founded,
+            genesis: network.genesis,
+        }
+    }
+}
+
 /// A founding given up, with what it keeps of its node and its founder's key.
 #[derive(Clone)]
 pub struct GivenUp {
@@ -161,6 +180,7 @@ pub struct Teardown {
     account: Entity<Account>,
     call: Option<Task<()>>,
     offering: Option<Task<()>>,
+    takes_back: Option<Task<()>>,
     /// The key of the halo that runs here, as `here` was last told.
     halo_key: Option<String>,
     _session: Subscription,
@@ -185,6 +205,7 @@ impl Teardown {
             account,
             call: None,
             offering: None,
+            takes_back: None,
             halo_key: None,
             _session: in_hand,
             _halo: None,
@@ -272,6 +293,33 @@ impl Teardown {
     pub fn open(&mut self, chain: teardown::Chain, cx: &mut Context<Self>) {
         self.founding = None;
         self.read(chain, cx);
+    }
+
+    pub fn take_back(&mut self, chain: teardown::Chain, cx: &mut Context<Self>) {
+        let account = self.account.read(cx);
+        let (client, network) = (account.client(), account.seat().clone());
+        let asked = TakingBack {
+            of: chain.clone(),
+            still_over: None,
+        };
+        self.edit(|state| state.taking_back = Some(asked), cx);
+        let job = async move {
+            let seat = Seat::new(client, &network)?;
+            teardown::taken_back(&seat.reach(), &chain).await
+        };
+        self.takes_back = Some(spawn_on_runtime(cx, job, |this, taken, cx| {
+            this.takes_back = None;
+            this.edit(
+                |state| {
+                    let asked = state.taking_back.take();
+                    state.taking_back = asked.zip(taken.err()).map(|(asked, why)| TakingBack {
+                        still_over: Some(why),
+                        ..asked
+                    });
+                },
+                cx,
+            );
+        }));
     }
 
     pub fn give_up(&mut self, chain: teardown::Chain, founding: GivenUp, cx: &mut Context<Self>) {

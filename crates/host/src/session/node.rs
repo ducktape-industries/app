@@ -21,7 +21,7 @@ use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
 use noded_client::endpoint::{address_now, host_of};
-use noded_client::identity::WaysThere;
+use noded_client::identity::{Ended, WaysThere};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -410,6 +410,8 @@ pub type CardAnswer = LocalBoxFuture<'static, Option<backend::Card>>;
 
 /// How any device gets to the network, as its computers say: none where they did not answer.
 pub type WaysAnswer = LocalBoxFuture<'static, Option<WaysThere>>;
+pub type EndedAnswer = LocalBoxFuture<'static, Option<Option<Ended>>>;
+pub type EndedSource = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat) -> EndedAnswer>;
 pub type WaysSource = Rc<dyn Fn(&backend::RpcClient, &backend::NetworkSeat) -> WaysAnswer>;
 
 /// Where the computer of a node says it is: none where it did not.
@@ -445,6 +447,7 @@ pub struct Reach {
     pub client: ClientSource,
     pub links_may_have_ended: Rc<dyn Fn()>,
     pub ways: WaysSource,
+    pub ended: EndedSource,
     #[cfg(feature = "reach")]
     pub whereabouts: Rc<dyn Fn(&backend::RpcClient) -> WhereaboutsAnswer>,
     #[cfg(feature = "reach")]
@@ -477,6 +480,7 @@ impl Reach {
                 backend::reach::links_may_have_ended();
             }),
             ways: Rc::new(Session::ways_answer),
+            ended: Rc::new(Session::ended_answer),
             #[cfg(feature = "reach")]
             whereabouts: Rc::new(Session::whereabouts_answer),
             #[cfg(feature = "reach")]
@@ -589,6 +593,7 @@ pub struct Session {
     letting_in: Option<by_link::LettingIn>,
     /// How any device gets to the network in hand, as it is asked.
     asks_ways: Option<Task<()>>,
+    asks_its_end: Option<Task<()>>,
     only_member: Option<OnlyMember>,
     /// Where the node in hand is was asked over the link that stands.
     #[cfg(feature = "reach")]
@@ -687,6 +692,7 @@ impl Session {
             #[cfg(feature = "reach")]
             letting_in: None,
             asks_ways: None,
+            asks_its_end: None,
             only_member: None,
             #[cfg(feature = "reach")]
             asks_where: None,
@@ -913,6 +919,7 @@ impl Session {
             let says_anew = |this: &mut Self, cx: &mut Context<Self>| {
                 this.hear_card(cx);
                 this.asks_the_ways_there(cx);
+                this.asks_whether_it_ended(cx);
             };
             Self::hear(heard, cx, says_anew, |_, _| {})
         });
@@ -922,6 +929,26 @@ impl Session {
         let heard = heard.chain(found_through);
         self.heard = heard.collect();
         self.asks_the_ways_there(cx);
+        self.asks_whether_it_ended(cx);
+    }
+
+    fn asks_whether_it_ended(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = &self.client else {
+            return;
+        };
+        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        let asked = (self.reach.ended)(client, &seat);
+        let chain = seat.chain().to_owned();
+        self.asks_its_end = Some(spawn_on_runtime(cx, asked, move |this, ended, cx| {
+            let Some(ended) = ended else {
+                return;
+            };
+            let is_news = (this.known).update(cx, |known, cx| known.note_ended(&chain, ended, cx));
+            if is_news {
+                this.says_how_it_is_away(cx);
+                cx.notify();
+            }
+        }));
     }
 
     /// Asks the computers of the network in hand how any device gets there. From when an introducer finds it by its link,
@@ -1072,9 +1099,22 @@ impl Session {
         let link = self.state.link.clone();
         let is_edited = super::slice::edit_compared(&mut self.state, edit, cx);
         if self.state.link != link {
-            self.network.says_it_is_away(self.state.says_it_is_away());
+            self.says_how_it_is_away(cx);
         }
         is_edited
+    }
+
+    fn says_how_it_is_away(&self, cx: &gpui_kit::App) {
+        let network = self.state.network.clone();
+        let ended = self.known.read(cx).get().end_in(&self.state);
+        let says = match ended {
+            Some(end) => {
+                let says: SaysAway = Arc::new(move |t| end.away(&network, t));
+                Some(says)
+            }
+            None => self.state.says_it_is_away(),
+        };
+        self.network.says_it_is_away(says);
     }
 
     /// The node's `/v1/status`, as the poll asks for it.
@@ -1119,6 +1159,16 @@ impl Session {
             let (network, signer) = (seat.network(), seat.query_signer());
             let ways = noded_client::identity::ways_there(&client, network, &*signer);
             ways.await.ok()
+        }
+        .boxed_local()
+    }
+
+    fn ended_answer(client: &backend::RpcClient, seat: &backend::NetworkSeat) -> EndedAnswer {
+        let (client, seat) = (client.clone(), seat.clone());
+        async move {
+            let (network, signer) = (seat.network(), seat.query_signer());
+            let ended = noded_client::identity::ended(&client, network, &*signer);
+            ended.await.ok()
         }
         .boxed_local()
     }
@@ -1386,10 +1436,13 @@ impl Session {
         if self.goes_by_its_link(&origin, cx) {
             return;
         }
-        let saved = self.known.read(cx).get().node(&origin);
-        if !self.state.connected
-            && let Some(saved) = saved
-        {
+        let known = self.known.read(cx).get();
+        let saved = known.node(&origin);
+        let goes_to_one_that_is_over = (saved.as_ref())
+            .and_then(|saved| saved.genesis)
+            .is_some_and(|genesis| Some(genesis) != self.state.genesis && known.is_over(&genesis));
+        let opens_as_known = !self.state.connected || goes_to_one_that_is_over;
+        if let Some(saved) = saved.filter(|_| opens_as_known) {
             self.presume(&origin, saved, cx);
         }
         if !self.state.connecting {
@@ -2742,6 +2795,7 @@ impl Session {
         self.access = None;
         self.card = None;
         self.asks_ways = None;
+        self.asks_its_end = None;
         self.only_member = None;
         #[cfg(feature = "reach")]
         {

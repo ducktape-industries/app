@@ -963,6 +963,10 @@
     "Remove",
     "제거"
   ],
+  "remove_from_this_device": [
+    "Remove from this {device}",
+    "이 {device}에서 제거"
+  ],
   "remove_screen": [
     "Remove {screen}",
     "{screen} 사용 권한 해제"
@@ -1031,6 +1035,10 @@
     "Sealed by the Secure Enclave, hardware-backed",
     "Secure Enclave로 봉인, 하드웨어로 보호"
   ],
+  "see_what_was_open": [
+    "See what was open",
+    "열려 있던 화면 보기"
+  ],
   "selected_preview_file_is_absent": [
     "The selected preview file is absent.",
     "미리 볼 파일이 없습니다."
@@ -1086,6 +1094,10 @@
   "start_on_computer": [
     "Start a network on a computer",
     "컴퓨터에서 네트워크 만들기"
+  ],
+  "start_or_join_another": [
+    "Start or join another",
+    "다른 네트워크 시작하거나 참가하기"
   ],
   "still_where_one_doesnt_forward": [
     "{still} Where one doesn't, forward UDP {port} to the node's computer in that router's settings.",

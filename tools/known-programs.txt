@@ -60,6 +60,7 @@ identity crates/host/src/teardown/chain.rs The same: whether this key is its acc
 validators crates/host/src/session/node.rs Whether the network is found by its link is read again as it writes: what each link and this computer's halo go by.
 halo crates/host/src/session/node.rs The introducers it is found through are read again as it writes: the link is shown only where the one every app asks is among them.
 halo crates/noded-client/src/identity.rs Which introducers those are.
+validators crates/noded-client/src/identity.rs Whether the network ended, by whom and when: no view of it can say so once its computers are off.
 validators crates/host/src/teardown/chain.rs The same: whether the network ends with this computer.
 sessions crates/host/src/runtime/kernel/session.rs A live room is joined at the node that leads it, over a stream no op carries.
 halo crates/host/src/session/halo.rs A halo asks its owner on chain, and only the app knows that this one is the halo it started for them.

@@ -3,16 +3,18 @@
 //! window's kind and screen say (docs/perf/shell.md).
 use super::tests::{
     DESK_AT, Seed, draw_as, edges, frame, its_view_comes, line, open_console, pane, polled,
-    pop_out, popped, reconnecting, run_spot, set_motion, set_screen, toast, tree_renders,
+    pop_out, popped, press, reconnecting, run_spot, set_motion, set_screen, toast, tree_renders,
 };
 use super::{BAR, NETWORK_RAIL as RAIL, TITLE};
 use crate::runtime::WindowKey;
-use crate::shell::PaneMessage;
 use crate::shell::entities::tests::{source, status};
 use crate::shell::entities::{Entities, Overlay, Popover, Screen, Spot, SpotlightMode};
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::{console, draw, ids, key, settle, window_count};
+use crate::shell::{PaneMessage, WindowKind};
+use ducktape_host::backend::{NetworkEnded, RecentEndpoint};
 use ducktape_host::locale::{InEach, Phrase, Words};
+use ducktape_host::session::{KnownState, Link, NodeRun, SessionState, Silence};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 use view_wire::methods::SlotAskable;
 
@@ -2021,4 +2023,129 @@ fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut Test
         "copy me",
         "a drag made while nothing held the keys"
     );
+}
+
+const HARBOR: &str = "http://127.0.0.1:41";
+
+fn on_harbor(link: Link) -> SessionState {
+    SessionState {
+        connected: true,
+        connected_rpc: HARBOR.into(),
+        network: "harbor".into(),
+        genesis: Some([1; 32]),
+        link,
+        ..SessionState::default()
+    }
+}
+
+fn harbor(ended: Option<NetworkEnded>) -> KnownState {
+    let mut known = KnownState::reached(vec![RecentEndpoint {
+        network: "harbor".into(),
+        url: HARBOR.into(),
+        genesis: Some([1; 32]),
+        ..Default::default()
+    }]);
+    known.networks[0].ended = ended;
+    known
+}
+
+fn ended_by_nari() -> Option<NetworkEnded> {
+    Some(NetworkEnded {
+        by: Some(9),
+        name: Some("Nari".into()),
+        at: 1_798_731_840_000,
+    })
+}
+
+#[gpui_kit::test]
+fn a_network_that_ended_and_still_answers_is_removed_only_after_the_question(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    let known = harbor(ended_by_nari());
+    (app.known).update(&mut native, |it, cx| it.seed(known, cx));
+    let answers = on_harbor(Link::Connected);
+    (app.session).update(&mut native, |it, cx| it.seed(answers, cx));
+    native.run_until_parked();
+    press("Remove from this computer", &mut native);
+    native.run_until_parked();
+    let settings = app.windows.read_with(&native, |windows, _| {
+        let kind = WindowKind::View(crate::ui::layout::Content::Settings);
+        let mut own = windows.by_window().iter();
+        let settings = own.find(|(_, own)| own.kind == kind);
+        let (key, _) = settings.expect("Settings opens with the question");
+        windows.settings_over(*key).unwrap().clone()
+    });
+    let asks = settings.read_with(&native, |overlays, _| {
+        (overlays.network()).is_some_and(|network| network.forgets.is_some())
+    });
+    assert!(asks);
+    let is_on_it = |native: &VisualTestContext| {
+        (app.session).read_with(native, |session, _| session.get().connected)
+    };
+    assert!(is_on_it(&native), "gone before the answer");
+
+    let silent = on_harbor(Link::Away(Silence::Unexplained));
+    (app.session).update(&mut native, |it, cx| it.seed(silent, cx));
+    native.run_until_parked();
+    press("Remove from this computer", &mut native);
+    native.run_until_parked();
+    assert!(!is_on_it(&native), "asked though nothing is left to lose");
+}
+
+#[gpui_kit::test]
+fn who_ended_the_network_stands_for_the_desk_until_the_person_goes_past_it(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    let has_a_sidebar = |native: &mut VisualTestContext| {
+        let nodes = native.update(draw);
+        ids(&nodes).iter().any(|id| id == "console:sidebar")
+    };
+    let says = |words: &str, native: &mut VisualTestContext| {
+        frame(native);
+        native.update(|window, _| {
+            let mut painted = window.painted_words();
+            painted.any(|(painted, _)| **painted == *words)
+        })
+    };
+    let roster = crate::runtime::Roster::listing(&["root-ended-view"]);
+    (app.rail).update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    let away = on_harbor(Link::Away(Silence::Unexplained));
+    (app.known).update(&mut native, |it, cx| it.seed(harbor(None), cx));
+    (app.session).update(&mut native, |it, cx| it.seed(away, cx));
+    native.run_until_parked();
+    assert!(has_a_sidebar(&mut native));
+    assert!(!says("harbor has ended", &mut native), "it is only away");
+
+    let known = harbor(ended_by_nari());
+    (app.known).update(&mut native, |it, cx| it.seed(known, cx));
+    native.run_until_parked();
+    assert!(says("harbor has ended", &mut native));
+    assert!(
+        !has_a_sidebar(&mut native),
+        "what was open of it is there still"
+    );
+
+    assert!(!says("Keep it going", &mut native), "no node of it is here");
+
+    let network = ("harbor".to_owned(), 0);
+    app.common.local_nodes.update(&mut native, |nodes, cx| {
+        nodes.seed("/nodes/harbor".into(), network, NodeRun::Stopped, cx)
+    });
+    let answers = on_harbor(Link::Connected);
+    (app.session).update(&mut native, |it, cx| it.seed(answers, cx));
+    native.run_until_parked();
+    let stays = "The copy on this computer stays until you remove it.";
+    assert!(says(stays, &mut native));
+    press("Keep it going", &mut native);
+    native.run_until_parked();
+    let refused =
+        "It could not be kept going. The app's log says why. Settings, About shows where it is.";
+    assert!(says(refused, &mut native), "nobody answers there");
+
+    press("See what was open", &mut native);
+    native.run_until_parked();
+    assert!(!says("harbor has ended", &mut native));
+    assert!(has_a_sidebar(&mut native));
 }

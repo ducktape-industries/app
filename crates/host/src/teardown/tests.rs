@@ -6,7 +6,7 @@ use futures::channel::mpsc;
 use futures::executor::block_on;
 use serde_json::json;
 
-use super::chain::{Reached, account_keys, closed, links_of};
+use super::chain::{Reached, account_keys, closed, goes_on, hears_of, links_of};
 use super::fake::{
     Desk, Fake, Heard, NODE, ending, link, reach, standing, unreached, workspace_at,
 };
@@ -57,17 +57,28 @@ fn unheard(links: &[u64]) -> serde_json::Value {
 fn closes(host: &Fake, blocks: usize) -> (Result<Ended, Why>, Vec<Vec<String>>) {
     let (client, heard) = (unreached(), Heard(blocks));
     let reach = reach(&client, host, &heard);
-    let (tells, mut heard) = mpsc::unbounded();
+    let (tells, heard) = mpsc::unbounded();
     let ended = block_on(closed(&reach, &founded(), &tells));
-    drop(tells);
+    (ended, waited(heard))
+}
+
+fn says_its_end(host: &Fake, blocks: usize) -> (Result<Ended, Why>, usize) {
+    let (client, heard) = (unreached(), Heard(blocks));
+    let reach = reach(&client, host, &heard);
+    let (tells, heard) = mpsc::unbounded();
+    let ended = block_on(super::chain::told(&reach, &founded(), &tells));
+    (ended, waited(heard).len())
+}
+
+fn waited(mut heard: mpsc::UnboundedReceiver<Told>) -> Vec<Vec<String>> {
     let mut named = Vec::new();
     while let Ok(told) = heard.try_recv() {
         match told {
             Told::Waits(names) => named.push(names),
-            Told::LetGo => panic!("links let no node go"),
+            Told::LetGo => panic!("what the network hears lets no node go"),
         }
     }
-    (ended, named)
+    named
 }
 
 #[test]
@@ -148,10 +159,11 @@ fn a_node_that_cannot_ask_its_network_is_unreadable_and_a_last_one_ends_what_it_
     let last = planned(&desk(Ok(Counted::Last)), None);
     let links_unread = Standing {
         links: Err(Why::Logged),
+        hears: Err(Why::Logged),
         ..standing(Counted::Last)
     };
     assert_eq!(last.chain, OnChain::Read(links_unread));
-    assert!(last.unread());
+    assert!(last.unread() && last.leaves_all_untold());
     let beside_others = planned(&desk(Ok(Counted::In)), None);
     assert!(
         !beside_others.unread(),
@@ -324,4 +336,84 @@ fn a_refused_close_says_so_and_one_that_may_have_run_is_told_apart() {
     assert_eq!(closes(&refused, 0).0, Err(Why::Logged));
     let untold = open().doubting("crosspond close_all");
     assert_eq!(closes(&untold, 0).0, Err(Why::InDoubt));
+}
+
+fn its_end(ended: serde_json::Value) -> serde_json::Value {
+    json!({"settings": {"ended": ended}})
+}
+
+#[test]
+fn a_network_is_said_to_be_over_by_one_vote_and_waits_until_everybody_was_told() {
+    let ended = |told: bool| its_end(json!({"by": ME, "at": 7, "height": 3, "told": told}));
+    let host = Fake::answering(&[("valset settings", its_end(json!(null)))]);
+    let host = host.once_sent(1, "valset settings", ended(false));
+    let (untold, waited) = says_its_end(&host, 2);
+    assert!(untold.is_err(), "ended before they were told: {untold:?}");
+    assert_eq!(waited, 3);
+    let vote = json!({"vote": {"end": {"ended": true}}});
+    assert_eq!(host.sent(), vec![("valset".to_owned(), vote)]);
+
+    let said_before = Fake::answering(&[("valset settings", ended(true))]);
+    assert_eq!(says_its_end(&said_before, 0), (Ok(Ended::Done), 0));
+    assert!(said_before.sent().is_empty(), "it is over already");
+
+    let waits_for_other_votes = Fake::answering(&[("valset settings", its_end(json!(null)))]);
+    let (unsaid, waited) = says_its_end(&waits_for_other_votes, 9);
+    assert_eq!((unsaid, waited), (Err(Why::OthersApprove), 0));
+}
+
+#[test]
+fn a_network_that_ended_goes_on_by_one_vote_and_says_why_it_would_not() {
+    let goes_on = |host: &Fake| {
+        let (client, heard) = (unreached(), Heard::default());
+        let reach = reach(&client, host, &heard);
+        block_on(goes_on(&reach.node, &founded()))
+    };
+    let settings = |ended| Fake::answering(&[("valset settings", its_end(ended))]);
+    let host = settings(json!(null));
+    assert_eq!(goes_on(&host), Ok(()));
+    let vote = json!({"vote": {"end": {"ended": false}}});
+    assert_eq!(host.sent(), vec![("valset".to_owned(), vote)]);
+    let refused = Fake::default().refusing("valset vote", "wrong_state");
+    assert_eq!(goes_on(&refused), Err(Why::Logged));
+    let waits_for_other_votes = settings(json!({"by": ME, "at": 7, "told": true}));
+    assert_eq!(goes_on(&waits_for_other_votes), Err(Why::OthersApprove));
+}
+
+#[test]
+fn who_hears_of_the_end_is_everybody_else_or_the_other_devices_of_who_ends_it() {
+    let people = |all: u64, names: &[(u64, &str)]| {
+        let row = |(number, name): &(u64, &str)| json!({"number": number, "name": name});
+        let items: Vec<_> = names.iter().map(row).collect();
+        json!({"listed": {"accounts": {"items": items, "next": null}, "all": all}})
+    };
+    let keys = json!([{"key": "0a"}, {"key": "0b"}]);
+    let account = json!({"account": {"number": ME, "control": {"user": {"keys": keys}}}});
+    let hears = |host: Fake, kept: &[&str]| {
+        let (client, heard) = (unreached(), Heard::default());
+        let reach = reach(&client, &host, &heard);
+        let kept: Vec<String> = kept.iter().map(|key| (*key).to_owned()).collect();
+        block_on(hears_of(&reach.node, &founded(), &kept))
+    };
+    let of =
+        |people| Fake::answering(&[("identity find", people), ("identity get", account.clone())]);
+    let named = |names: &[&str], more: u64| {
+        let named = names.iter().map(|name| (*name).to_owned()).collect();
+        Some(Hears::People { named, more })
+    };
+    let five = [(ME, "Me"), (6, "Jun"), (7, "Bora"), (8, "Sol"), (9, "Nari")];
+    assert_eq!(
+        hears(of(people(5, &five)), &[]),
+        named(&["Jun", "Bora", "Sol", "Nari"], 0)
+    );
+    assert_eq!(
+        hears(of(people(8, &five)), &[]),
+        named(&["Jun", "Bora", "Sol"], 4)
+    );
+    let alone = || people(1, &five[..1]);
+    assert_eq!(hears(of(alone()), &["0a"]), Some(Hears::OwnDevices));
+    assert_eq!(hears(of(alone()), &["0a", "0b"]), None);
+    assert_eq!(hears(Fake::default(), &[]), named(&[], 0));
+    let older = of(people(5, &five)).before("valset vote");
+    assert_eq!(hears(older, &[]), None, "it knows of no end");
 }

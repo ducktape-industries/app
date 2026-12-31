@@ -39,6 +39,7 @@ mod covers;
 mod debug;
 mod direct;
 mod drawn;
+mod ended;
 mod field;
 mod foot;
 mod going_on;
@@ -744,9 +745,10 @@ fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<(
     })
 }
 
-/// What the stack shows full screen: a tab root, the program on top, or
+/// What the stack shows full screen: a tab root, the program on top,
 /// the shell's own page pushed over them (a program's, a group's, a
-/// network's by its `network::key`).
+/// network's by its `network::key`), or how the network in use ended,
+/// in place of what is its own (`ended.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Root(Tab),
@@ -754,6 +756,7 @@ enum Page {
     About(&'static str),
     Group(&'static str),
     Network(&'static str),
+    Ended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,13 +805,20 @@ impl Page {
             Page::Network(network) => {
                 format!("screen::network/{}", ducktape_host::runtime::slug(network)).into()
             }
+            Page::Ended => "screen::ended".into(),
         }
+    }
+
+    fn is_a_root(self) -> bool {
+        matches!(self, Page::Root(_) | Page::Ended)
     }
 
     fn instance(self) -> Option<u64> {
         match self {
             Page::Program(_, instance) => Some(instance),
-            Page::Root(_) | Page::About(_) | Page::Group(_) | Page::Network(_) => None,
+            Page::Root(_) | Page::About(_) | Page::Group(_) | Page::Network(_) | Page::Ended => {
+                None
+            }
         }
     }
 
@@ -939,6 +949,7 @@ pub struct Root {
     told: Option<Steps>,
     /// The node a network's page switched to that was not reached, and why.
     unreached: Option<(String, Phrase)>,
+    past_the_end_of: Option<String>,
     /// The network last forgotten, for its page to draw as it slides off.
     network_left: Option<KnownNetwork>,
     /// Where this phone's key is kept, as the store said for the keyring
@@ -1178,6 +1189,7 @@ impl Root {
             pages_ahead: Vec::new(),
             told: None,
             unreached: None,
+            past_the_end_of: None,
             network_left: None,
             storage: None,
             panes: slot::Panes::default(),
@@ -1464,7 +1476,7 @@ impl Root {
                 .iter()
                 .any(|row| row.group_name().as_deref() == Some(*group)),
             Page::Network(network) => self.known_network(network, cx).is_some(),
-            Page::Root(_) | Page::Program(..) => true,
+            Page::Root(_) | Page::Program(..) | Page::Ended => true,
         };
         let ahead = self.pages_ahead.iter().copied().filter(listed).collect();
         let beneath = self.pages.iter().take(self.beneath);
@@ -1542,7 +1554,7 @@ impl Root {
         self.shared
             .prefs
             .update(cx, |prefs, cx| prefs.pass_intro(cx));
-        if join::step(*self.shared.screen.read(cx).get()).is_none() {
+        if self.join_step(cx).is_none() {
             self.show(Sheet::Switch, cx);
         }
         self.join
@@ -1627,7 +1639,7 @@ impl Root {
     }
 
     fn switch_failed(&mut self, origin: &str, said: Phrase, cx: &mut Context<Self>) {
-        let is_at_the_address = join::step(*self.shared.screen.read(cx).get()).is_some();
+        let is_at_the_address = self.join_step(cx).is_some();
         let is_tried_again_there = is_at_the_address | (self.sheet == Some(Sheet::Switch));
         if !is_tried_again_there {
             self.switching = None;
@@ -1648,29 +1660,32 @@ impl Root {
     }
 
     /// What the stack shows now: the shell's page on top, else the program on top, else the tab's
-    /// root.
+    /// root; the network's end in place of one of its own, once it is over.
     fn page(&self, cx: &App) -> Page {
         if let Some(&page) = self.pages_over(cx).last() {
-            return page;
+            return self.or_the_end(page, cx);
         }
         let stack = self.stack.read(cx);
         let root = Page::Root(stack.tab());
-        stack
-            .top_seat()
-            .map_or(root, |(program, instance)| Page::Program(program, instance))
+        let page =
+            (stack.top_seat()).map_or(root, |(program, instance)| Page::Program(program, instance));
+        self.or_the_end(page, cx)
     }
 
     /// The screen a pop would show: the page under the shell's page on
     /// top, else the one under the program on top, a page of the shell's
     /// where its link was followed on one; `None` on a root.
     fn under(&self, cx: &App) -> Option<Page> {
+        if self.page(cx) == Page::Ended {
+            return None;
+        }
         let stack = self.stack.read(cx);
         let root = Page::Root(stack.tab());
         let seat = |(program, instance)| Page::Program(program, instance);
         if let Some((_, below)) = self.pages_over(cx).split_last() {
             let below = below.last().copied();
             let top = stack.top_seat().map(seat);
-            return Some(below.or(top).unwrap_or(root));
+            return Some(self.or_the_end(below.or(top).unwrap_or(root), cx));
         }
         stack.top()?;
         if stack.uncovers_within_its_seat().is_some() {
@@ -1691,7 +1706,8 @@ impl Root {
     fn moved(&mut self, from: Page, pop: bool, cx: &mut Context<Self>) {
         let dragged = self.dragged.take();
         let to = self.page(cx);
-        if from == to || matches!((from, to), (Page::Root(_), Page::Root(_))) {
+        let stays = from == to || (from.is_a_root() && to.is_a_root());
+        if stays {
             return;
         }
         let shuts_a_sheet =
@@ -1841,7 +1857,8 @@ impl Root {
     fn held_at(&self, along: f32, width: f32, cx: &App) -> (f32, Option<Tab>) {
         let width = width.max(1.);
         let stack = self.stack.read(cx);
-        match stack.beside(stack.tab(), along < 0.) {
+        let beside = stack.beside(stack.tab(), along < 0.);
+        match beside.filter(|_| self.page(cx) != Page::Ended) {
             Some(beside) => (along.clamp(-1., 1.), Some(beside)),
             None => (swipe::resisted(along * width, width) / width, None),
         }
@@ -1890,9 +1907,15 @@ impl Root {
 
     /// Whether a swipe now pages the tabs: a tab root on screen, nothing
     /// over it, the stack still (tabs settling are caught). Under Reduce
-    /// Motion nothing follows a finger, so none does.
+    /// Motion nothing follows a finger, so none does. The end of a network
+    /// has no tab beside it, only the drawer, and none is beside Settings
+    /// then.
     fn can_page(&self, cx: &App) -> bool {
-        matches!(self.page(cx), Page::Root(_))
+        let pages = match self.page(cx) {
+            Page::Root(_) => self.the_end(cx).is_none(),
+            page => page == Page::Ended,
+        };
+        pages
             && !self.covered(cx)
             && !self.view_hears_back(cx)
             && !motion::reduced(cx)
@@ -1901,7 +1924,7 @@ impl Root {
 
     fn back_moves(&self, cx: &App) -> Option<BackMoves> {
         match self.page(cx) {
-            Page::Root(_) => {
+            Page::Root(_) | Page::Ended => {
                 let tree = self.back_goes_to(cx)?.read(cx).tree()?;
                 return Some(BackMoves::PageInView(tree, Uncovers::Parent));
             }
@@ -1931,7 +1954,7 @@ impl Root {
     }
 
     fn swipe_shown(&self, window: &Window, cx: &App) -> swipe::Shown {
-        let is_covered = self.drawn.joining(cx) || self.scan.is_some();
+        let is_covered = self.joins(cx) || self.scan.is_some();
         if is_covered {
             return swipe::Shown::default();
         }
@@ -1952,7 +1975,7 @@ impl Root {
 
     /// Whether the join, or anything of the shell's, is over the stack.
     fn covered(&self, cx: &App) -> bool {
-        self.stands_over() || join::step(*self.shared.screen.read(cx).get()).is_some()
+        self.stands_over() || self.join_step(cx).is_some()
     }
 
     fn stands_over(&self) -> bool {
@@ -2021,7 +2044,7 @@ impl Root {
     fn link_of(&self, program: &str, cx: &App) -> Option<String> {
         let chain = &self.shared.session.read(cx).get().chain;
         let on_top = self.stack.read(cx).top_seat();
-        let on_top = on_top.filter(|(top, _)| *top == program && self.pages_over(cx).is_empty());
+        let on_top = on_top.filter(|(top, _)| *top == program && !self.is_paged_over(cx));
         let showing = on_top.and_then(|(_, instance)| self.panes.route(instance));
         runtime::link_to(chain, program, showing)
     }
@@ -2349,7 +2372,7 @@ impl Root {
             self.shut_scan(cx);
             return true;
         }
-        let step = join::step(*self.shared.screen.read(cx).get());
+        let step = self.join_step(cx);
         let sheet_over_the_join = step.is_some() & self.sheet.is_some();
         if sheet_over_the_join {
             self.close_sheet(cx);
@@ -2375,6 +2398,8 @@ impl Root {
             self.close_sheet(cx);
         } else if self.drawer.is_some() {
             self.shut_networks(cx);
+        } else if self.page(cx) == Page::Ended {
+            return false;
         } else if !self.pages_over(cx).is_empty() {
             self.pop_page(cx);
         } else {
@@ -2394,7 +2419,8 @@ impl Root {
     /// Forward, which only a browser's tab has: the shell's page Back popped last, else the visit it came from last,
     /// whose link was followed on that page where both are ahead. What stands over the screen leads nowhere on.
     fn goes_forward(&mut self, cx: &mut Context<Self>) {
-        if self.covered(cx) {
+        let leads_nowhere_on = self.covered(cx) || self.page(cx) == Page::Ended;
+        if leads_nowhere_on {
             return;
         }
         self.paging = None;
@@ -2477,8 +2503,8 @@ impl Root {
     /// back itself where its seat has one before, and else shuts something of its own, which is a screen more. `None`
     /// while the app finds out which it opens on, and while a finger holds the drawer, neither open nor shut.
     fn steps(&self, cx: &App) -> Option<Steps> {
-        let screen = *self.shared.screen.read(cx).get();
-        if let Some(step) = join::step(screen) {
+        if let Some(step) = self.join_step(cx) {
+            let screen = *self.shared.screen.read(cx).get();
             let connecting = self.shared.session.read(cx).get().connecting;
             let back = [
                 self.scan.is_some(),
@@ -2506,6 +2532,13 @@ impl Root {
             is_drawer_open,
         ];
         let over = over.into_iter().filter(|is_up| *is_up).count();
+        if self.page(cx) == Page::Ended {
+            let steps = Steps {
+                back: over,
+                forward: 0,
+            };
+            return (!is_launching).then_some(steps);
+        }
         let stack = self.stack.read(cx);
         let goes_a_visit_back = stack.uncovers_within_its_seat().is_some();
         let inside_the_view = usize::from(self.view_hears_back(cx) && !goes_a_visit_back);
@@ -2580,8 +2613,11 @@ impl Root {
     }
 
     /// The seat drawn on the stack: the program on top, or the view a tab's
-    /// root shows.
+    /// root shows; none where the network's end stands for them.
     fn seat_on_screen(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
+        if self.page(cx) == Page::Ended {
+            return None;
+        }
         let stack = self.stack.read(cx);
         let of_the_tab = stack.at_the_root_of(stack.tab());
         let of_the_tab = of_the_tab.map(|(_, instance)| instance);
@@ -2604,7 +2640,7 @@ impl Root {
     }
 
     fn at_first(&self, page: Page, cx: &App) -> bool {
-        page == Page::Root(self.stack.read(cx).first())
+        page == Page::Ended || page == Page::Root(self.stack.read(cx).first())
     }
 
     /// The network in hand was left: nothing stays open (each seat let go
@@ -3026,7 +3062,7 @@ impl Root {
         let left = left.and_then(Page::instance);
         let stack = self.stack.read(cx);
         // the shell's pages cover the program on top
-        let top = (stack.top_instance()).filter(|_| self.pages_over(cx).is_empty());
+        let top = (stack.top_instance()).filter(|_| !self.is_paged_over(cx));
         let seats = self.shared.seats.read(cx);
         let stands = |instance: u64| {
             let seat = seats.seat(instance);
@@ -3071,7 +3107,7 @@ impl Root {
                 (opened.instance, (opened.program, Some(place), placed))
             })
             .collect();
-        let on_a_root = top.is_none() && self.pages.is_empty();
+        let on_a_root = top.is_none() && self.pages.is_empty() && !self.is_paged_over(cx);
         let on_tab = |tab: Tab, seat: Option<(&'static str, u64)>| {
             seat.filter(|_| on_a_root && stack.tab() == tab)
                 .map(|(_, instance)| instance)
@@ -3244,7 +3280,7 @@ impl Root {
 
     fn tell_the_bars(&mut self, cx: &App) {
         let top = self.stack.read(cx).top_instance();
-        let bled = (top.filter(|_| self.pages_over(cx).is_empty()))
+        let bled = (top.filter(|_| !self.is_paged_over(cx)))
             .and_then(|top| self.shared.seats.read(cx).seat(top))
             .and_then(|seat| seat.read(cx).full_bleed(cx));
         let dark = match bled {
@@ -3259,7 +3295,7 @@ impl Root {
 
     fn screen_moved(&mut self, cx: &mut Context<Self>) {
         self.scan = None;
-        let joining = join::step(*self.shared.screen.read(cx).get()).is_some();
+        let joining = self.join_step(cx).is_some();
         if joining {
             self.drawn_sheet = None;
             self.set_sheet(None, cx);
@@ -3763,6 +3799,11 @@ impl Root {
                     .child(div().flex_1().min_h_0().child(body));
                 layer.child(body)
             }
+            Page::Ended => {
+                let screen = self.end_screen(drawn, window, palette, cx);
+                let body = safe().flex().flex_col().pb(edges.bottom).children(screen);
+                layer.child(body)
+            }
             Page::Root(tab) => {
                 let mut screen = self.tab_screen((tab, drawn), window, palette, cx);
                 // the tabs' swipe: the tab on screen `at` its share of the
@@ -3807,6 +3848,18 @@ impl Root {
         }
     }
 
+    fn root_shown(&self, drawn: Layer, cx: &App) -> home::Shown {
+        home::Shown {
+            network_title: drawn.stop(&self.network_keys.title, cx),
+            landing: self.landing.clone(),
+            heading: self.drawn.heading(cx).clone(),
+            rows: self.drawn.rows(cx).to_vec(),
+            badges: self.drawn.badges(cx).clone(),
+            list: self.drawn.list(cx),
+            scroll: self.home_scroll.clone(),
+        }
+    }
+
     /// `tab`'s root screen, over the tab bar.
     fn tab_screen(
         &mut self,
@@ -3815,15 +3868,7 @@ impl Root {
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let shown = home::Shown {
-            network_title: drawn.stop(&self.network_keys.title, cx),
-            landing: self.landing.clone(),
-            heading: self.drawn.heading(cx).clone(),
-            rows: self.drawn.rows(cx).to_vec(),
-            badges: self.drawn.badges(cx).clone(),
-            list: self.drawn.list(cx),
-            scroll: self.home_scroll.clone(),
-        };
+        let shown = self.root_shown(drawn, cx);
         let painted = (tab == Tab::Home).then(|| home::painted(&shown, cx));
         let gives_way = tab == Tab::Home && self.home_gives_way(cx);
         let screen = match if gives_way { Tab::Main } else { tab } {
@@ -3948,9 +3993,10 @@ impl Render for Root {
         };
         let palette = look::palette(cx);
         let viewport = window.viewport_size();
-        let joining = self.drawn.joining(cx);
+        let joining = self.joins(cx);
         let page = self.page(cx);
         let over_all = self.drawn_over_all(keyboard_is_up, window, cx);
+        let over_all = over_all.filter(|_| page != Page::Ended);
         let in_sight = going_on::InSight {
             page: (!joining).then_some(page),
             over_all: over_all.is_some() && !joining,
@@ -4097,6 +4143,7 @@ impl Render for Root {
         }
         let rail = self.shared.rail.read(cx);
         let mark = match page {
+            Page::Ended => MarkStands::InItsPlace,
             _ if rail.recalls() => MarkStands::OverTheWindow,
             Page::Root(Tab::Home)
                 if home::waits_for_its_first_tile(rail.rows()) && !self.home_gives_way(cx) =>
@@ -4163,6 +4210,7 @@ mod tests {
     mod account_rows;
     mod app_icon;
     mod back_swipe;
+    mod ended;
     mod face;
     mod first_visit;
     mod followed;

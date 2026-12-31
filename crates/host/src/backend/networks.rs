@@ -70,7 +70,16 @@ pub struct NetworkRecord {
     pub by_link: ByLink,
     /// The web address that one of its computers registered, as they last said.
     pub on_the_web: Option<String>,
+    pub ended: Option<NetworkEnded>,
     pub nodes: Vec<NodeRecord>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkEnded {
+    pub by: Option<u64>,
+    pub name: Option<String>,
+    pub at: u64,
 }
 
 /// What this device opens a network by from anywhere (`backend/by_link.rs`).
@@ -469,6 +478,26 @@ pub(crate) fn note_answered(genesis: &[u8; 32], at: Option<i64>) {
             record.answered = at;
         }
     });
+}
+
+impl NetworkEnded {
+    fn named_as(self, known: Option<&NetworkEnded>) -> NetworkEnded {
+        let of_it = known.filter(|known| (known.by, known.at) == (self.by, self.at));
+        let name = self.name.or_else(|| of_it?.name.clone());
+        NetworkEnded { name, ..self }
+    }
+}
+
+pub(crate) fn note_ended(chain: &str, ended: Option<NetworkEnded>) -> bool {
+    let records = networks();
+    let record = records.iter().find(|record| record.is_chain(chain));
+    let known = record.and_then(|record| record.ended.as_ref());
+    let ended = ended.map(|ended| ended.named_as(known));
+    let is_news = record.is_some_and(|record| record.ended != ended);
+    if is_news {
+        on_chain(chain, move |record| record.ended.clone_from(&ended));
+    }
+    is_news
 }
 
 /// The network's picture, as its nodes last named it.

@@ -38,7 +38,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
 use ducktape_host::runtime::Seat;
-use ducktape_host::session::{Link, Silence, Standing};
+use ducktape_host::session::{End, Link, Silence, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -55,6 +55,7 @@ use part::Part;
 use refused::SteppedOut;
 
 pub(in crate::shell) use network_rail::NETWORK_RAIL;
+pub(super) use network_rail::worn_at;
 
 pub(in crate::shell) const BAR: f32 = 36.;
 
@@ -325,6 +326,19 @@ impl Chrome {
                 None => windows.open_settings(Some(SettingsPage::Networks), cx),
             }
         })
+    }
+
+    fn shows_the_end(&self) -> impl Fn(&mut App) + 'static {
+        let window = self.window.clone();
+        move |cx| {
+            let _ = window.update(cx, |root, cx| root.shows_the_end(cx));
+        }
+    }
+
+    pub(super) fn rail_alone(&self) -> impl IntoElement + use<> {
+        let style = StyleRefinement::default();
+        AnyView::from(self.networks.clone())
+            .cached(style.w(px(NETWORK_RAIL)).h_full().flex_shrink_0())
     }
 
     fn on_network(
@@ -680,6 +694,10 @@ fn away_in_words(said: Option<Words>, ink: &Ink, t: Tongue) -> Div {
 
 /// [`away_in_words`] beside the dot, since when too where there is room for it.
 fn away_beside(bar: &Bar, narrow: bool, ink: &Ink, t: Tongue) -> Option<Div> {
+    if bar.ended.is_some() {
+        let ended = away_in_words(Some(End::title(&bar.network, t)), ink, t);
+        return Some(ended.flex_shrink_0().whitespace_nowrap());
+    }
     let said = match (reached_for(bar)?, narrow) {
         (Link::Down(down), _) => Some(down.state(t)),
         (link, true) => link.silence()?.caption(&bar.network, t),
@@ -693,8 +711,11 @@ fn reached_for(bar: &Bar) -> Option<&Link> {
     (bar.away == Some(Away::ReachedFor)).then_some(&bar.link)
 }
 
-/// Why the node in use is away, and what comes next, while it is reached for again.
+/// Why the node in use is away, and what comes next, while it is reached for again; or who ended its network.
 fn why_it_is_reached_for(bar: &Bar, t: Tongue) -> Option<Words> {
+    if let Some(end) = &bar.ended {
+        return Some(end.says(t));
+    }
     match reached_for(bar)? {
         Link::Down(down) => Some(down.says(&bar.network, t).1),
         link => {

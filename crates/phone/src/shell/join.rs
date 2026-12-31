@@ -817,7 +817,10 @@ impl Join {
             node.network.clone()
         };
         let title = Words::as_is(title);
-        let caption = has_address(&node.url).then(|| Words::as_is(node.url.clone()));
+        let caption = match network.ended.is_some() {
+            true => Some(network.beside(t)),
+            false => has_address(&node.url).then(|| Words::as_is(node.url.clone())),
+        };
         let current = (network.current()).then(|| say!(t, current));
         let named = network::key(network);
         let forget = div()

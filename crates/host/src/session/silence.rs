@@ -134,10 +134,11 @@ fn moment(at: i64, t: Tongue) -> Words {
     moment_seen(at, notify::wall(), t)
 }
 
+pub(super) fn here(second: i64) -> u64 {
+    u64::try_from(second.saturating_add(local_offset(second))).unwrap_or_default()
+}
+
 fn moment_seen(at: i64, now: i64, t: Tongue) -> Words {
-    let here = |second: i64| {
-        u64::try_from(second.saturating_add(local_offset(second))).unwrap_or_default()
-    };
     let (at, now) = (here(at), here(now));
     match civil(at) == civil(now) {
         true => time_of_day(at, t),

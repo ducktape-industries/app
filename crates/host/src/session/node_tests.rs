@@ -1620,6 +1620,49 @@ fn a_switch_to_a_network_signed_in_on_here_lands_on_its_desk(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_switch_to_a_network_that_is_over_lands_though_nothing_answers_there(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    const OVER: &str = "http://127.0.0.1:19";
+    let genesis = [19; 32];
+    saved(OVER, true, genesis);
+    let chain = crate::runtime::chain_named("testkit", &genesis);
+    let ended = crate::backend::NetworkEnded {
+        at: 1_798_731_840_000,
+        ..Default::default()
+    };
+    crate::backend::note_ended(&chain, Some(ended));
+    let (session, _, _heads) = following(|_| Ok(testnet(7)), cx);
+    session.update(cx, |session, cx| {
+        session.connect_through(OVER.into(), unanswered(), cx)
+    });
+    cx.run_until_parked();
+    let landed = state(&session, cx);
+    assert_eq!(landed.connected_rpc, OVER);
+    let known = session.read_with(cx, |session, _| session.known());
+    let end = known.read_with(cx, |known, _| known.get().end_in(&landed));
+    assert!(end.is_some(), "nothing says that it ended: {landed:?}");
+}
+
+#[test]
+fn who_ended_a_network_stays_known_though_a_later_read_brings_no_name() {
+    let genesis = [21; 32];
+    saved("http://127.0.0.1:21", true, genesis);
+    let chain = crate::runtime::chain_named("testkit", &genesis);
+    let ended = |at, name: Option<&str>| crate::backend::NetworkEnded {
+        by: Some(9),
+        name: name.map(str::to_owned),
+        at,
+    };
+    let named = ended(7, Some("Nari"));
+    assert!(crate::backend::note_ended(&chain, Some(named)));
+    assert!(!crate::backend::note_ended(&chain, Some(ended(7, None))));
+    assert!(
+        crate::backend::note_ended(&chain, Some(ended(8, None))),
+        "another end takes the name of the one before"
+    );
+}
+
+#[gpui_kit::test]
 fn a_second_node_of_the_network_in_hand_keeps_the_screen_it_was_on(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     const FIRST: &str = "http://127.0.0.1:18";

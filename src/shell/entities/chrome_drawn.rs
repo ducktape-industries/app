@@ -12,7 +12,7 @@ use crate::runtime::{RailRow, Seat, Shown};
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
 use ducktape_host::session::{
-    Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Silence, Standing,
+    Derived, Down, End, KnownNetwork, KnownState, Link, Reads, SessionState, Silence, Standing,
     networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity};
@@ -78,6 +78,7 @@ pub(crate) struct Bar {
     pub(crate) standing: Standing,
     pub(crate) open: Option<Overlay>,
     pub(crate) away: Option<Away>,
+    pub(crate) ended: Option<End>,
     pub(crate) tabs: Tabs,
 }
 
@@ -144,6 +145,7 @@ pub(crate) struct HeadDrawn {
     pub(crate) network: String,
     /// How its node is away, while the app reaches for it again.
     pub(crate) away: Option<Link>,
+    pub(crate) ended: Option<End>,
 }
 
 /// What lays the parts out: the view in the sidebar's slot, with its seat once the network's programs could be read, and
@@ -201,6 +203,7 @@ impl ChromeSources {
                 standing: reads.read(&self.account).get().standing(),
                 open,
                 away: self.away(reads),
+                ended: self.ended(reads),
                 tabs: match tabbed {
                     true => self.tabs(reads),
                     false => Tabs::default(),
@@ -210,9 +213,17 @@ impl ChromeSources {
         }
     }
 
+    fn ended(&self, reads: &Reads) -> Option<End> {
+        let known = reads.read(&self.known).get();
+        known.end_in(reads.read(&self.session).get())
+    }
+
     fn away(&self, reads: &Reads) -> Option<Away> {
         let (session, rail) = (reads.read(&self.session).get(), reads.read(&self.rail));
-        if session.reaches_elsewhere() || rail.says_away(&session.link) {
+        let is_said = session.reaches_elsewhere()
+            || rail.says_away(&session.link)
+            || self.ended(reads).is_some();
+        if is_said {
             return None;
         }
         match rail.link_shown(&session.link) {
@@ -339,7 +350,7 @@ impl ChromeSources {
                     same_chain || its_node
                 });
                 NetworkTile {
-                    awaits_the_mark: unlisted && network.current(),
+                    awaits_the_mark: unlisted && network.current() && network.ended.is_none(),
                     reached_for: reached_for && network.current(),
                     unread: held.map_or(0, |net| reads.read(&net.notifications).unread()),
                     connecting: held.is_some_and(|net| reads.read(&net.session).get().connecting),
@@ -354,6 +365,7 @@ impl ChromeSources {
             dark: reads.read(&self.prefs).get().dark(),
             network: reads.read(&self.session).get().network.clone(),
             away: self.reached_for(reads),
+            ended: self.ended(reads),
         }
     }
 

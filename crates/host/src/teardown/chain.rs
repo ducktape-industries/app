@@ -1,5 +1,6 @@
 //! What a teardown asks of the network itself, by the key the person acts with there: whether that key is their
-//! account's last, and, for a network that ends with this computer, that its links close and the other networks hear it.
+//! account's last, and, for a network that ends with this computer, that its links close and the other networks hear it,
+//! and that everybody in it is told.
 
 use std::collections::BTreeSet;
 
@@ -7,10 +8,11 @@ use futures::StreamExt as _;
 use noded_client::programs::{Node, Unanswered};
 use serde_json::{Value, json};
 
-use super::{AccountKeys, Chain, Ended, Link, Tells, Told, Why};
+use super::{AccountKeys, Chain, Ended, Hears, Link, Tells, Told, Why};
 
 const CROSSPOND: &str = "crosspond";
 const PAGE: u64 = 64;
+const NAMED: usize = 4;
 
 /// The network a step asks: a node of it, and each block that node hears of.
 pub struct Reach<'a> {
@@ -192,16 +194,111 @@ pub(super) async fn closed(
     while !links.left.is_empty() {
         let names = links.left.iter().map(|link| link.name.clone());
         let _ = tells.unbounded_send(Told::Waits(names.collect()));
-        let Some(block) = blocks.next().await else {
-            return Err("the node stopped telling its blocks".into());
-        };
-        block?;
+        a_block(&mut blocks).await?;
         links = self::links(node, crosspond).await?;
     }
     Ok(match links.tells_the_unheard {
         true => Ended::Done,
         false => Ended::Unknown,
     })
+}
+
+async fn a_block(blocks: &mut rt::BoxStream<'_, Result<(), String>>) -> Result<(), Why> {
+    let Some(block) = blocks.next().await else {
+        return Err("the node stopped telling its blocks".into());
+    };
+    Ok(block?)
+}
+
+fn its_end(ended: bool) -> Value {
+    json!({"vote": {"end": {"ended": ended}}})
+}
+
+pub async fn taken_back(reach: &Reach<'_>, network: &Chain) -> Result<(), Why> {
+    let node = &reach.node;
+    let reached = reached(node, network).await?;
+    goes_on(node, &reached).await
+}
+
+pub(super) async fn goes_on(node: &Node<'_>, reached: &Reached) -> Result<(), Why> {
+    node.host.send(&reached.valset, its_end(false)).await?;
+    match is_told(node, reached).await? {
+        Some(_) => Err(Why::OthersApprove),
+        None => Ok(()),
+    }
+}
+
+pub(super) async fn hears_of(node: &Node<'_>, reached: &Reached, kept: &[String]) -> Option<Hears> {
+    let says_its_end = node
+        .host
+        .encode(&reached.valset, its_end(true))
+        .await
+        .is_ok();
+    if !says_its_end {
+        return None;
+    }
+    let page = json!({"after": null, "limit": NAMED + 1});
+    let people = json!({"find": {"which": {"of": "person"}, "page": page}});
+    let Ok(people) = node.host.ask(&reached.identity, people).await else {
+        return Some(Hears::People {
+            named: Vec::new(),
+            more: 0,
+        });
+    };
+    let all = people.pointer("/listed/all").and_then(Value::as_u64);
+    let who_ends_it = u64::from(reached.me.is_some());
+    let others = all.unwrap_or_default().saturating_sub(who_ends_it);
+    if others == 0 {
+        let keys = account_keys(node, reached, kept).await;
+        return (keys == Ok(AccountKeys::Others)).then_some(Hears::OwnDevices);
+    }
+    let listed = people
+        .pointer("/listed/accounts/items")
+        .and_then(Value::as_array);
+    let is_me = |person: &&Value| person.get("number").and_then(Value::as_u64) == reached.me;
+    let named = listed
+        .into_iter()
+        .flatten()
+        .filter(|person| !is_me(person))
+        .filter_map(|person| Some(person.get("name")?.as_str()?.to_owned()));
+    let room = match usize::try_from(others) {
+        Ok(others) if others <= NAMED => others,
+        _ => NAMED - 1,
+    };
+    let named: Vec<String> = named.take(room).collect();
+    let more = others - named.len() as u64;
+    Some(Hears::People { named, more })
+}
+
+pub(super) async fn told(
+    reach: &Reach<'_>,
+    reached: &Reached,
+    tells: &Tells,
+) -> Result<Ended, Why> {
+    let node = &reach.node;
+    if is_told(node, reached).await?.is_none() {
+        node.host.send(&reached.valset, its_end(true)).await?;
+    }
+    let mut blocks = reach.blocks.blocks();
+    loop {
+        match is_told(node, reached).await? {
+            Some(true) => return Ok(Ended::Done),
+            Some(false) => {
+                let _ = tells.unbounded_send(Told::Waits(Vec::new()));
+            }
+            None => return Err(Why::OthersApprove),
+        }
+        a_block(&mut blocks).await?;
+    }
+}
+
+async fn is_told(node: &Node<'_>, reached: &Reached) -> Result<Option<bool>, Why> {
+    let settings = json!({"settings": {"at_height": null}});
+    let settings = node.host.ask(&reached.valset, settings).await?;
+    let ended = settings
+        .pointer("/settings/ended")
+        .filter(|ended| !ended.is_null());
+    Ok(ended.map(|ended| ended.get("told") != Some(&json!(false))))
 }
 
 async fn close(

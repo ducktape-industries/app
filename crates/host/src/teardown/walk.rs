@@ -1,6 +1,7 @@
 //! The walk through a plan: which step may run next, and one step run. What the network must hear goes first, then the
 //! node goes, then the app's own places. The person may go on without any answer of the network's, which passes the links
-//! alone first and then whatever the network says of the node: from there on only this computer can refuse.
+//! alone first, then the telling of its people alone, and then whatever the network says of the node: from there on only
+//! this computer can refuse.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,8 @@ use super::{Computer, Counted, Ended, OnChain, Over, Plan, Tells, Told, What, Wh
 pub enum Step {
     /// Every link of a network that ends closed, and heard closed by the others.
     Links,
+    /// Everybody in a network that ends told that it did. It comes after the links, where the person may still stop.
+    Tell,
     /// This computer taken out of the network, which goes on without it.
     Leave,
     /// The node of this workspace off this computer, once the network no longer waits for its votes.
@@ -27,7 +30,7 @@ impl Step {
     /// computer runs to its end.
     pub fn on_the_network(&self) -> bool {
         match self {
-            Step::Links | Step::Leave => true,
+            Step::Links | Step::Tell | Step::Leave => true,
             Step::Node(_) | Step::Place(_) => false,
         }
     }
@@ -71,6 +74,8 @@ pub enum Next {
 pub enum Risk {
     /// The other networks may go on showing their link to one that is no more.
     LinksStay,
+    /// Somebody in it may never hear that it ended.
+    SomebodyUntold,
     /// The network may still count on the node, and stop without it.
     NetworkStops,
     /// The network goes on listing this computer.
@@ -233,7 +238,7 @@ impl Walk {
         matches!(row.state, State::Running | State::Waits(_)).then_some(row)
     }
 
-    /// The person goes on without whom a step waits for: a network that ends without the others having heard it, or a
+    /// The person goes on without whom a step waits for: a network that ends without everybody having heard it, or a
     /// node that goes though the network still counts on it.
     pub fn go_on(&mut self) {
         let waits = |row: &Row| matches!(row.state, State::Waits(_));
@@ -253,6 +258,7 @@ impl Walk {
         let has_a_node = self.plan.node.is_some();
         match holds {
             Step::Links => Some(Risk::LinksStay),
+            Step::Tell => Some(Risk::SomebodyUntold),
             Step::Leave if has_a_node => Some(Risk::NetworkStops),
             Step::Leave => Some(Risk::StaysListed),
             Step::Node(workspace) if self.over(workspace) != Over::Anything => {
@@ -264,19 +270,20 @@ impl Walk {
     }
 
     /// The person goes on to deleting it here without the step that holds it, for what [`Walk::insistable`] says that
-    /// leaves behind and no more: past the links the node still goes only over the end of its network.
+    /// leaves behind and no more: past the links and the telling the node still goes only over the end of its network.
     pub fn insist(&mut self) {
         match self.insistable() {
             None => {}
-            Some(Risk::LinksStay) => self.pass_the_links(),
+            Some(Risk::LinksStay) => self.pass(&Step::Links),
+            Some(Risk::SomebodyUntold) => self.pass(&Step::Tell),
             Some(Risk::NetworkStops | Risk::StaysListed | Risk::NodeStays) => {
                 self.pass_the_network()
             }
         }
     }
 
-    fn pass_the_links(&mut self) {
-        for row in self.rows.iter_mut().filter(|row| row.step == Step::Links) {
+    fn pass(&mut self, step: &Step) {
+        for row in self.rows.iter_mut().filter(|row| row.step == *step) {
             row.state = State::Ended(passed(&row.state));
         }
     }
@@ -286,7 +293,7 @@ impl Walk {
         let nodes_went_over_all: Vec<PathBuf> = (self.rows.iter())
             .filter_map(|row| match &row.step {
                 Step::Node(workspace) => Some(workspace),
-                Step::Links | Step::Leave | Step::Place(_) => None,
+                Step::Links | Step::Tell | Step::Leave | Step::Place(_) => None,
             })
             .filter(|workspace| self.over(workspace) == Over::Anything)
             .cloned()
@@ -294,7 +301,7 @@ impl Walk {
         self.insisted = true;
         for row in &mut self.rows {
             let goes_again = match &row.step {
-                Step::Links | Step::Leave => false,
+                Step::Links | Step::Tell | Step::Leave => false,
                 Step::Node(workspace) => !nodes_went_over_all.contains(workspace),
                 Step::Place(_) => continue,
             };
@@ -357,6 +364,9 @@ fn steps(plan: &Plan, taken: &[PathBuf]) -> Vec<Step> {
     if !plan.links().is_empty() {
         steps.push(Step::Links);
     }
+    if plan.hears().is_some() {
+        steps.push(Step::Tell);
+    }
     if let OnChain::Read(standing) = &plan.chain
         && standing.counted == Counted::In
     {
@@ -398,6 +408,11 @@ async fn done(
             let reach = reach?;
             let reached = chain::reached(&reach.node, &plan.network).await?;
             chain::closed(reach, &reached, &tells).await
+        }
+        Step::Tell => {
+            let reach = reach?;
+            let reached = chain::reached(&reach.node, &plan.network).await?;
+            chain::told(reach, &reached, &tells).await
         }
         Step::Leave => {
             let node = plan.node.as_ref().map(|node| node.path.clone());

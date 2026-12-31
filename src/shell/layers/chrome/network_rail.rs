@@ -1,7 +1,8 @@
 //! The network rail beside the sidebar and under the bar: a tile for each network this device knows, in the person's
 //! order, then Add a network… and Manage networks…. A tile switches, its menu opens a new window on it, and one dropped
 //! on another takes its place. The tile in use opens its network’s page; its mark breathes while that is reached
-//! for, hops as it is back, and may stand elsewhere.
+//! for, hops as it is back, and may stand elsewhere. A network that is over has a faint mark, and its tile in use shows
+//! how it ended.
 
 use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
@@ -9,6 +10,7 @@ use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{BODY, Ink, SECONDARY, mono, sans};
 use crate::shell::shortcuts::{self, Does};
 use crate::shell::spoken;
+use design::type_scale::Step;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Curve};
 use ducktape_host::render::{Worn, breathing, mark_place, network_mark};
@@ -26,6 +28,7 @@ pub(super) const TILE: f32 = 36.;
 const GAP: f32 = 8.;
 const MARK: f32 = 4.;
 const HOVER_MARK: f32 = 18.;
+const FAINT: f32 = 0.45;
 const UNREAD: f32 = 16.;
 const UNREAD_SHOWN_UP_TO: usize = 99;
 const TIP_HEIGHT: f32 = 47.;
@@ -83,16 +86,32 @@ pub(super) fn tile_at(at: usize) -> [f32; 2] {
 
 /// The mark of the network in use, as its tile wears it.
 pub(super) fn worn(network: &KnownNetwork, ink: &Ink) -> Div {
+    worn_at(network, TILE, BODY, ink)
+}
+
+pub(in crate::shell::layers) fn worn_at(
+    network: &KnownNetwork,
+    side: f32,
+    step: Step,
+    ink: &Ink,
+) -> Div {
+    let is_over = network.ended.is_some();
+    let (fill, glyph) = match is_over {
+        true => (ink.surface, ink.ink),
+        false => (ink.ink, ink.bg),
+    };
     let initial = crate::a11y::said_otherwise(div())
-        .bg(ink.ink)
+        .bg(fill)
         .child(letter_of(&network.name));
-    sans(500, BODY)
-        .size(px(TILE))
+    sans(500, step)
+        .size(px(side))
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .text_color(ink.bg)
-        .child(network_mark(&network.mark, px(TILE), initial))
+        .text_color(glyph)
+        .when(is_over, |mark| mark.opacity(FAINT))
+        .child(network_mark(&network.mark, px(side), initial))
 }
 
 fn tile_group(at: usize) -> SharedString {
@@ -256,7 +275,11 @@ impl Chrome {
                 .bg(inks(tile, ink).0)
                 .group_hover(tile_group(at), move |style| style.bg(bg))
                 .child(letter_of(&network.name));
-            return network_mark(&network.mark, px(TILE), initial);
+            let mark = network_mark(&network.mark, px(TILE), initial);
+            return match &network.ended {
+                Some(_) => div().opacity(FAINT).child(mark).into_any_element(),
+                None => mark,
+            };
         }
         let (its_network, its_ink) = (network.clone(), *ink);
         let mark = move || worn(&its_network, &its_ink).into_any_element();
@@ -295,14 +318,18 @@ impl Chrome {
             (false, false) => None,
         };
         let waits = unread.map(|count| say!(t, count_unread, count));
-        let name = [Some(Words::as_is(label.clone())), stands, waits];
+        let over = network.ended.as_ref().map(|_| say!(t, ended));
+        let name = [Some(Words::as_is(label.clone())), stands, over, waits];
         let name = Words::joined(name.into_iter().flatten(), ", ");
-        let host = network.node_in_use().host();
+        let beside = network.beside(t);
         let (fill, glyph) = inks(tile, ink);
         let group = tile_group(at);
         let switch = (network.offers(Surface::Switcher, false).into_iter().next())
             .map(|action| self.on_network(action));
-        let about = self.about_network();
+        let about: Box<dyn Fn(&mut App)> = match &network.ended {
+            Some(_) => Box::new(self.shows_the_end()),
+            None => Box::new(self.about_network()),
+        };
         let (toggle, toggle_by_key, toggle_as_asked) =
             (self.toggle(menu), self.toggle(menu), self.toggle(menu));
         let moves = self.moves(network, [at, count], t);
@@ -331,7 +358,7 @@ impl Chrome {
             sans(500, BODY)
                 .id(SharedString::from(format!("network-rail/{node}")))
                 .control(Role::Button, name)
-                .aria_description(host.clone())
+                .aria_description(beside.clone())
                 .track_focus(&keys)
                 .on_a11y_action(
                     AccessibleAction::CustomAction,
@@ -472,7 +499,7 @@ impl Chrome {
                     mono(400, SECONDARY)
                         .text_color(ink.muted)
                         .whitespace_nowrap()
-                        .child(host),
+                        .child(beside),
                 ),
         )
         .with_priority(crate::render::deferred::HOST_BAND + 1);

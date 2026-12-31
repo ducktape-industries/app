@@ -7,7 +7,7 @@ use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::runtime::menus::Placed;
 use ducktape_host::runtime::{ProgramList, RailRow};
 use ducktape_host::session::{
-    Adding, CardNames, Derived, KnownState, Link, Reads, SessionState, Shared, Standing,
+    Adding, CardNames, Derived, End, KnownState, Link, Over, Reads, SessionState, Shared, Standing,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
@@ -25,17 +25,19 @@ pub(super) struct Heading {
     pub(super) link: Link,
     pub(super) reaching: Phrase,
     pub(super) error: Phrase,
+    pub(super) ended: Option<End>,
 }
 
 impl Heading {
     /// Its node went away, and the app reaches for it again by itself.
     pub(super) fn reached_for(&self) -> bool {
-        self.connected && self.link.silence().is_some()
+        self.connected && self.ended.is_none() && self.link.silence().is_some()
     }
 
     /// Its node refused the app, and only a person asks it again.
     pub(super) fn refused(&self) -> bool {
-        self.connected && !self.connecting && self.link.given_up()
+        let is_asked = self.connected && !self.connecting && self.ended.is_none();
+        is_asked && self.link.given_up()
     }
 }
 
@@ -63,6 +65,7 @@ pub(super) struct Drawn {
     list: Entity<Derived<ProgramList>>,
     unread: Entity<Derived<usize>>,
     joining: Entity<Derived<bool>>,
+    over: Entity<Derived<Option<Over>>>,
     debug: Entity<Derived<bool>>,
     account: Entity<Derived<AccountDrawn>>,
 }
@@ -88,6 +91,7 @@ impl Drawn {
                 cx,
             ),
             joining: derive(shared, joining, cx),
+            over: derive(shared, over, cx),
             debug: derive(
                 shared,
                 |shared, reads| reads.read(&shared.prefs).get().debug,
@@ -119,6 +123,10 @@ impl Drawn {
 
     pub(super) fn joining(&self, cx: &App) -> bool {
         *self.joining.read(cx).get()
+    }
+
+    pub(super) fn over<'a>(&self, cx: &'a App) -> Option<&'a Over> {
+        self.over.read(cx).get().as_ref()
     }
 
     pub(super) fn debug(&self, cx: &App) -> bool {
@@ -197,7 +205,19 @@ fn heading(shared: &Shared, reads: &Reads) -> Heading {
         link: session.link.clone(),
         reaching: known.named(&session.reaching),
         error: session.error.clone(),
+        ended: known.end_in(session),
     }
+}
+
+fn over(shared: &Shared, reads: &Reads) -> Option<Over> {
+    let known = reads.read(&shared.known).get();
+    let session = reads.read(&shared.session).get();
+    let nodes = reads.read(&shared.common.local_nodes).shown();
+    let (screen, list) = (
+        *reads.read(&shared.screen).get(),
+        reads.read(&shared.rail).list(),
+    );
+    Over::of(screen, (known, session), list, &nodes)
 }
 
 fn joining(shared: &Shared, reads: &Reads) -> bool {

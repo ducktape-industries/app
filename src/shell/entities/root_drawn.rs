@@ -1,6 +1,7 @@
 //! What one window's root lays out and keys by, derived at the top: the screen, whether a dialog
 //! holds the keys, the ink, the chrome's side and width, what stands for the desk until the key is
-//! open, where its mark stands in it and which, and whether a network the app holds takes an ask.
+//! open and what for a network that is over, where its mark stands in it and which, and whether a
+//! network the app holds takes an ask.
 use super::nets::AskedNets;
 use super::{Account, Desk, Known, Overlay, Overlays, Prefs, Rail, Screen, Session, Slice};
 use crate::backend::KeySeat;
@@ -8,7 +9,10 @@ use crate::runtime::ProgramList;
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
 use ducktape_host::render::{MarkStands, Worn};
-use ducktape_host::session::{Derived, Reads};
+use ducktape_host::session::{
+    Derived, Left, LocalNodes, Over, Reads, TakingBack, Teardown, keeps_networks,
+};
+use ducktape_host::teardown::Chain;
 use gpui_kit::{App, AppContext as _, Entity};
 
 /// What stands in the desk's place while this device's key is not open.
@@ -18,6 +22,26 @@ pub(crate) enum KeyStep {
     Opening,
     /// The key is put away, and this window is not the one that signs in.
     Locked { network: String },
+}
+
+/// How the network that is over goes off this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Removes {
+    /// Whether this computer keeps a node of it is still read.
+    Unread,
+    Forgets,
+    /// Its computers may still answer, so the person is asked.
+    AsksToForget,
+    /// The app keeps a node of it here, which goes by being ended.
+    EndsItsNode,
+}
+
+/// What stands for the network in use once it is over.
+#[derive(Clone, PartialEq)]
+pub(crate) struct EndedDrawn {
+    pub(crate) over: Over,
+    pub(crate) removes: Option<Removes>,
+    pub(crate) taking_back: Option<TakingBack>,
 }
 
 /// What one window's root draws.
@@ -33,6 +57,7 @@ pub(crate) struct RootDrawn {
     pub(crate) worn: Worn,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) key_step: Option<KeyStep>,
+    pub(crate) ended: Option<EndedDrawn>,
     pub(crate) asks: bool,
 }
 
@@ -49,6 +74,8 @@ pub(crate) struct RootSources {
     pub(crate) account: Entity<Account>,
     pub(crate) session: Entity<Session>,
     pub(crate) known: Entity<Known>,
+    pub(crate) local_nodes: Entity<LocalNodes>,
+    pub(crate) teardown: Entity<Teardown>,
     pub(crate) asked_nets: Entity<AskedNets>,
 }
 
@@ -56,7 +83,7 @@ impl RootSources {
     fn drawn(&self, reads: &Reads) -> RootDrawn {
         let prefs = reads.read(&self.prefs).get();
         let open = reads.read(&self.overlays).get();
-        let key_step = self.key_step(reads);
+        let (key_step, ended) = (self.key_step(reads), self.ended(reads));
         RootDrawn {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
             overlaid: open.is_some(),
@@ -64,12 +91,43 @@ impl RootSources {
             layout: *reads.read(&self.layout).get(),
             dark: prefs.dark(),
             motion: prefs.motion,
-            mark: self.mark(key_step.is_some(), reads),
+            mark: match ended.is_some() {
+                true => MarkStands::InItsPlace,
+                false => self.mark(key_step.is_some(), reads),
+            },
             worn: (reads.read(&self.known).get()).worn_in(reads.read(&self.session).get()),
             sidebar_width: prefs.sidebar_width,
             key_step,
+            ended,
             asks: !reads.read(&self.asked_nets).get().is_empty(),
         }
+    }
+
+    fn ended(&self, reads: &Reads) -> Option<EndedDrawn> {
+        if self.kind != WindowKind::Console {
+            return None;
+        }
+        let known = reads.read(&self.known).get();
+        let session = reads.read(&self.session).get();
+        let nodes = reads.read(&self.local_nodes).shown();
+        let (screen, list) = (
+            *reads.read(&self.screen).get(),
+            reads.read(&self.rail).list(),
+        );
+        let over = Over::of(screen, (known, session), list, &nodes)?;
+        let removes = match (nodes.read, over.is_kept_here) {
+            (false, _) => Removes::Unread,
+            (true, true) => Removes::EndsItsNode,
+            (true, false) if over.left == Left::Gone => Removes::Forgets,
+            (true, false) => Removes::AsksToForget,
+        };
+        let chain = Chain::from(&over.network);
+        let taking_back = reads.read(&self.teardown).get().taking_back.clone();
+        Some(EndedDrawn {
+            over,
+            removes: keeps_networks().then_some(removes),
+            taking_back: taking_back.filter(|taking| taking.of == chain),
+        })
     }
 
     fn key_step(&self, reads: &Reads) -> Option<KeyStep> {

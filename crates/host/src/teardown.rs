@@ -18,7 +18,7 @@ use ducktape_locale::Phrase;
 use futures::channel::mpsc::UnboundedSender;
 use noded_client::programs::Unanswered;
 
-pub use chain::{Blocks, Reach};
+pub use chain::{Blocks, Reach, taken_back};
 pub use walk::{Next, Risk, Row, State, Step, Walk, run};
 
 /// A chain told apart from another of its name by its genesis block, which a founding that stopped
@@ -61,6 +61,8 @@ pub enum Why {
     HaloAway,
     /// This computer does not let the app delete it.
     NotAllowed,
+    /// The vote was cast, and the others who run the network have yet to cast theirs.
+    OthersApprove,
     /// The op was sent, and nothing tells whether it ran: trying again reads what the network holds.
     InDoubt,
     /// None of these; the log has what was said.
@@ -240,6 +242,16 @@ pub struct Standing {
     pub counted: Counted,
     /// The links that end with the network; none are read where it goes on.
     pub links: Result<Vec<Link>, Why>,
+    pub hears: Result<Option<Hears>, Why>,
+}
+
+/// Whom a network that ends tells of it, beside who ends it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hears {
+    /// The first few of its people by name, none where they did not read, and how many more there are.
+    People { named: Vec<String>, more: u64 },
+    /// Nobody else is in it, and whoever ends it is on it from other devices too.
+    OwnDevices,
 }
 
 /// The network's part of a plan.
@@ -311,6 +323,20 @@ impl Plan {
             OnChain::Unreadable(_) => true,
             OnChain::Read(standing) => standing.links.is_err(),
             OnChain::Elsewhere | OnChain::Unstarted => false,
+        }
+    }
+
+    pub fn hears(&self) -> Option<&Hears> {
+        match &self.chain {
+            OnChain::Read(standing) => standing.hears.as_ref().ok()?.as_ref(),
+            OnChain::Elsewhere | OnChain::Unstarted | OnChain::Unreadable(_) => None,
+        }
+    }
+
+    pub fn leaves_all_untold(&self) -> bool {
+        match &self.chain {
+            OnChain::Read(standing) => standing.hears.is_err(),
+            OnChain::Elsewhere | OnChain::Unstarted | OnChain::Unreadable(_) => false,
         }
     }
 
@@ -415,17 +441,29 @@ pub async fn plan(
 }
 
 async fn standing(asked: &Asked<'_>, network: &Chain, counted: Counted) -> Standing {
-    let links = async {
-        if counted != Counted::Last {
-            return Ok(Vec::new());
-        }
-        let (reach, _) = asked.as_ref().map_err(Clone::clone)?;
+    if counted != Counted::Last {
+        return Standing {
+            counted,
+            links: Ok(Vec::new()),
+            hears: Ok(None),
+        };
+    }
+    let reached = async {
+        let (reach, kept) = asked.as_ref().map_err(Clone::clone)?;
         let reached = chain::reached(&reach.node, network).await?;
-        chain::links_of(&reach.node, &reached).await
+        Ok::<_, Why>((&reach.node, reached, kept))
+    };
+    let (links, hears) = match reached.await {
+        Ok((node, reached, kept)) => (
+            chain::links_of(node, &reached).await,
+            Ok(chain::hears_of(node, &reached, kept).await),
+        ),
+        Err(why) => (Err(why.clone()), Err(why)),
     };
     Standing {
         counted,
-        links: links.await,
+        links,
+        hears,
     }
 }
 

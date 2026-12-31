@@ -343,6 +343,10 @@
     "Copy",
     "복사"
   ],
+  "copy_on_this_computer_stays": [
+    "The copy on this computer stays until you remove it.",
+    "이 컴퓨터에 있는 사본은 지울 때까지 남습니다."
+  ],
   "could_not_reach_at": [
     "Could not reach {at}.",
     "{at}에 연결하지 못했습니다."
@@ -450,6 +454,10 @@
   "each_goes_by_itself": [
     "Each goes by itself: one that is refused leaves the others.",
     "각 작업은 따로 적용됩니다. 하나가 거절돼도 나머지 작업에는 영향이 없습니다."
+  ],
+  "ended_on": [
+    "Ended on {day}",
+    "{day}에 끝남"
   ],
   "engine_yours": [
     "Engine (yours)",
@@ -563,6 +571,14 @@
     "It could not be brought back, and stays as it was.",
     "Ducktape가 이 노드를 관리하도록 전환하지 못해 기존 상태를 유지합니다."
   ],
+  "it_ended_on": [
+    "It ended on {when}.",
+    "{when}에 끝났습니다."
+  ],
+  "it_ended_today_at": [
+    "It ended today at {when}.",
+    "오늘 {when}에 끝났습니다."
+  ],
   "it_has_no_storage_left": [
     "it has no storage left for Ducktape.",
     "Ducktape가 쓸 저장 공간이 남아 있지 않습니다."
@@ -642,6 +658,14 @@
   "its_log_log": [
     "Its log: {log}",
     "로그: {log}"
+  ],
+  "its_messages_pages_and_files": [
+    "Its messages, pages and files are gone for everyone.",
+    "메시지와 페이지, 파일은 이제 누구에게도 남아 있지 않습니다."
+  ],
+  "its_messages_pages_and_files_go": [
+    "Its messages, pages and files go once its computers are off.",
+    "메시지와 페이지, 파일은 네트워크의 컴퓨터가 꺼지면 사라집니다."
   ],
   "its_network_is_being_removed": [
     "Its network is being removed from this computer.",
@@ -807,6 +831,10 @@
     "{name} could not be opened: {error}",
     "{name, particle, 을/를} 열지 못했습니다: {error}"
   ],
+  "name_has_ended_once_this": [
+    "{name} has ended. Once this {here} forgets it, you may not be able to open it again.",
+    "{name} 네트워크는 끝났습니다. 이 {here}에서 지우면 다시 열지 못할 수 있습니다."
+  ],
   "name_has_no_page_of": [
     "{name} has no page of its own. It lays out what Spotlight finds, in Ducktape on a computer.",
     "{name, particle, 은/는} 별도 화면이 없습니다. 컴퓨터용 Ducktape에서 Spotlight 검색 결과를 표시하는 프로그램입니다."
@@ -838,6 +866,10 @@
   "network_didnt_create_account_why": [
     "{network} didn't create the account. {why}",
     "{network, particle, 이/가} 계정을 생성하지 않았습니다. {why}"
+  ],
+  "network_has_ended": [
+    "{network} has ended",
+    "{network} 네트워크가 끝났습니다"
   ],
   "network_holds_no_blob_id": [
     "The network holds no blob {id}.",
@@ -1106,6 +1138,14 @@
   "paste_networks_link_here_or": [
     "Type the network's name or address, or paste its link.",
     "네트워크 이름이나 주소를 입력하거나 링크를 붙여 넣으세요."
+  ],
+  "person_ended_it_on": [
+    "{person} ended it on {when}.",
+    "{person} 님이 {when}에 끝냈습니다."
+  ],
+  "person_ended_it_today_at": [
+    "{person} ended it today at {when}.",
+    "{person} 님이 오늘 {when}에 끝냈습니다."
   ],
   "picture": [
     "picture",
@@ -1891,13 +1931,13 @@
     "Unpacking {zip_path} stopped before it was done.",
     "{zip_path} 압축 해제가 중단됐습니다."
   ],
-  "until_its_window_closes": [
-    "Until its window closes. {meaning}",
-    "창을 닫을 때까지만 허용됩니다. {meaning}"
-  ],
   "unsent_changes_stay_here": [
     "Unsent changes stay on this device. Others won't see them until the app reconnects and sends them.",
     "보내지 못한 내용은 이 기기에만 보입니다. 다시 연결되면 앱이 자동으로 보냅니다."
+  ],
+  "until_its_window_closes": [
+    "Until its window closes. {meaning}",
+    "창을 닫을 때까지만 허용됩니다. {meaning}"
   ],
   "until_this_is_fixed_what": [
     "Until this is fixed, what you change may be gone the next time you open Ducktape: {why}",
@@ -2034,6 +2074,14 @@
   "you_did_not_allow_microphone": [
     "You did not allow the microphone. Try again to be asked again.",
     "마이크 사용을 허용하지 않았습니다. 다시 시도하면 권한을 요청합니다."
+  ],
+  "you_ended_it_on": [
+    "You ended it on {when}.",
+    "{when}에 직접 끝냈습니다."
+  ],
+  "you_ended_it_today_at": [
+    "You ended it today at {when}.",
+    "오늘 {when}에 직접 끝냈습니다."
   ],
   "you_took_camera_back_in": [
     "You took the camera back in Settings. Try again to be asked again.",

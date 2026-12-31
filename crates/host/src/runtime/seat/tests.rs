@@ -1130,6 +1130,7 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
             core: None,
             turns: None,
             decisions: None,
+            ended: abi::open::Later(None),
         };
         let reply = ::validators::Reply::Settings(::validators::Open::of(&settings));
         Ok(abi::encode(&reply))

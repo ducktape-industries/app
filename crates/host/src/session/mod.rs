@@ -14,6 +14,7 @@
 mod account;
 mod chain;
 mod down;
+mod ended;
 mod endings;
 mod first_step;
 mod founding;
@@ -44,6 +45,7 @@ pub use account::{
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};
+pub use ended::{End, Left, Over};
 pub use endings::Endings;
 pub use first_step::FirstStep;
 pub use founding::{
@@ -79,7 +81,7 @@ pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use silence::Silence;
 pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};
-pub use teardown::{GivenUp, Phase, Teardown, TeardownEvent, TeardownState};
+pub use teardown::{GivenUp, Phase, TakingBack, Teardown, TeardownEvent, TeardownState};
 pub use toast::{SHOWN_FOR, Toast};
 pub use trails::Trails;
 pub use wakes::Wakes;
@@ -519,6 +521,9 @@ pub mod tests {
         let ways = |_: &crate::backend::RpcClient, _: &crate::backend::NetworkSeat| {
             futures::future::pending().boxed_local()
         };
+        let ended = |_: &crate::backend::RpcClient, _: &crate::backend::NetworkSeat| {
+            futures::future::pending().boxed_local()
+        };
         #[cfg(feature = "reach")]
         let whereabouts = |_: &crate::backend::RpcClient| futures::future::pending().boxed_local();
         #[cfg(feature = "reach")]
@@ -536,6 +541,7 @@ pub mod tests {
             client: std::rc::Rc::new(client),
             links_may_have_ended: std::rc::Rc::new(|| ()),
             ways: std::rc::Rc::new(ways),
+            ended: std::rc::Rc::new(ended),
             #[cfg(feature = "reach")]
             whereabouts: std::rc::Rc::new(whereabouts),
             #[cfg(feature = "reach")]

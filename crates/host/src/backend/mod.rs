@@ -221,14 +221,16 @@ pub use door::{HeardDoor, note_door};
 #[cfg(any(test, feature = "test-support"))]
 pub use networks::records_of;
 pub use networks::{
-    Face, Holder, NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, forget_endpoint,
-    has_address, keyring_of, load_verification, move_network, named, networks, networks_in,
-    note_account, note_endpoint, note_without_account, placed, recent_endpoints, recent_of,
-    save_halo_on, save_verification,
+    Face, Holder, NetworkEnded, NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint,
+    forget_endpoint, has_address, keyring_of, load_verification, move_network, named, networks,
+    networks_in, note_account, note_endpoint, note_without_account, placed, recent_endpoints,
+    recent_of, save_halo_on, save_verification,
 };
 pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]
-pub(crate) use networks::{note_answered, note_block_time, note_face, note_picture, verified_in};
+pub(crate) use networks::{
+    note_answered, note_block_time, note_ended, note_face, note_picture, verified_in,
+};
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};
 #[cfg(test)]

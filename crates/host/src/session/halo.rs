@@ -1349,6 +1349,7 @@ mod tests {
         let counted = OnChain::Read(Standing {
             counted: Counted::In,
             links: Ok(Vec::new()),
+            hears: Ok(None),
         });
         let its_workspace = Place {
             what: What::Halo("/halos/halo-net-7".into()),

@@ -255,6 +255,13 @@ impl Chrome {
             .pl(px(lights.unwrap_or(14.) - NAME_INSET))
             .when(lights.is_some(), |head| head.pr(px(HOLD)))
             .child(self.name(&drawn, &ink, t))
+            .children(drawn.ended.as_ref().map(|end| {
+                let says = end.says(t);
+                away_in_words(Some(say!(t, ended)), &ink, t)
+                    .id("sidebar/ended")
+                    .aria_description(says.clone())
+                    .tooltip(ink::tip(says))
+            }))
             .children(drawn.away.map(|link| {
                 let circle = loading_circle(px(TURNING), ink.muted);
                 let said = match &link {
