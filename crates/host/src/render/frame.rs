@@ -83,6 +83,7 @@ impl ViewTree {
         moved: &wire::Moved,
         cx: &mut Context<Self>,
     ) {
+        self.forgets_what_went_with_its_drawing();
         let Tree {
             held: now,
             styles,

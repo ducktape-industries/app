@@ -512,6 +512,18 @@ impl ViewTree {
         self.finger = None;
     }
 
+    /// Asked as it is drawn and as a frame lands in it. gpui lets go of the drawing of a tree it no
+    /// longer draws, as of a pane behind another tab, and with it goes what its owners there knew
+    /// they had played: what stood in the tree all along would seem to have just come and play its
+    /// `enter` anew, so the next drawing is as the first one. What is still held stands, as a
+    /// picture's fade does, and a covered window keeps all of its drawings.
+    pub(super) fn forgets_what_went_with_its_drawing(&mut self) {
+        let held = self.drawing.as_ref();
+        if held.is_some_and(|held| !held.is_upgradable()) {
+            self.motions.starts_anew();
+        }
+    }
+
     pub(super) fn carries(&self, name: &str) -> bool {
         let moving = self.page_motion.as_ref();
         moving.is_some_and(|moving| moving.carries.contains(name))

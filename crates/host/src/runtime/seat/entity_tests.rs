@@ -4012,6 +4012,10 @@ fn pressable() -> wire::Node {
 fn comes_to(colour: u32, native: &mut VisualTestContext) -> bool {
     fills_after(0, native);
     fills_after(300, native);
+    is_painted(colour, native)
+}
+
+fn is_painted(colour: u32, native: &mut VisualTestContext) -> bool {
     let colour = rgb(colour);
     let is_it = |fill: gpui_kit::Rgba| {
         let apart = [fill.r - colour.r, fill.g - colour.g, fill.b - colour.b];
@@ -4046,6 +4050,103 @@ fn a_row_held_as_its_seat_goes_out_of_sight_rests_when_it_is_seen_again(cx: &mut
         goes_out_of_sight(&seat, false, &mut native);
         assert!(comes_to(ROW, &mut native), "the row is still held");
     }
+}
+
+/// A container of the pane's own holding `count` rows, each of which comes in from [`HELD`] to
+/// [`ROW`].
+fn coming_in(count: usize) -> wire::Node {
+    let pose = wire::Pose {
+        style: Some(crate::render::test_style(
+            div().bg(rgb(HELD)).style().clone(),
+        )),
+        ..Default::default()
+    };
+    let timing = wire::Timing {
+        duration_ms: 200,
+        ..Default::default()
+    };
+    let motion = wire::Motion {
+        enter: Some(wire::Enter {
+            pose,
+            timing,
+            joining: false,
+        }),
+        ..Default::default()
+    };
+    let comes = |at: usize| {
+        wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Name(format!("comes-{at}").into())),
+            style: crate::render::test_style(
+                div().h(px(24.)).w_full().bg(rgb(ROW)).style().clone(),
+            ),
+            interactivity: Some(Box::new(wire::Interactivity {
+                motion: Some(Box::new(motion.clone())),
+                ..Default::default()
+            })),
+            children: vec![],
+        })
+    };
+    let of_its_own = |name: &str, children| {
+        wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Name(name.into())),
+            style: crate::render::test_style(div().size_full().style().clone()),
+            interactivity: Default::default(),
+            children,
+        })
+    };
+    let list = of_its_own("list", (0..count).map(comes).collect());
+    of_its_own("root", vec![list])
+}
+
+/// A seat whose view brings one row more at each press, one of them come in and at rest.
+fn with_a_row_come_in(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    cx: &mut TestAppContext,
+    program: &'static str,
+) -> (Entity<Seat>, VisualTestContext) {
+    // the first drawing plays no entrance, so a row comes with the view's next frame
+    let frames = [0, 1, 2].map(|count| wire::Frame {
+        root: Some(coming_in(count)),
+        ..Default::default()
+    });
+    answers_in_order(network, program, &frames);
+    let (seat, _, mut native) = another(network, cx, program, false);
+    presses(&seat, &mut native);
+    fills_after(0, &mut native);
+    assert!(is_painted(HELD, &mut native), "it comes in");
+    assert!(comes_to(ROW, &mut native));
+    (seat, native)
+}
+
+/// A pane behind another tab is not drawn, and what it had played goes with its drawing.
+#[gpui_kit::test]
+fn what_came_into_a_seat_plays_no_entrance_again_as_it_is_seen_again(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "entered-out-of-sight";
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let (seat, mut native) = with_a_row_come_in(&network, cx, PROGRAM);
+    hidden(&seat, true, &mut native);
+    fills_after(0, &mut native);
+    fills_after(0, &mut native);
+    hidden(&seat, false, &mut native);
+    fills_after(0, &mut native);
+    assert!(!is_painted(HELD, &mut native), "it came in again");
+    assert!(is_painted(ROW, &mut native), "it stands at once");
+}
+
+/// A covered window draws nothing and keeps its drawings, as does a frame scrolled out of sight.
+#[gpui_kit::test]
+fn a_seat_out_of_sight_that_keeps_its_drawing_plays_what_comes_next(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "kept-out-of-sight";
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let (seat, mut native) = with_a_row_come_in(&network, cx, PROGRAM);
+    out_of_its_frame(&seat, true, &mut native);
+    out_of_its_frame(&seat, false, &mut native);
+    presses(&seat, &mut native);
+    fills_after(0, &mut native);
+    assert!(is_painted(HELD, &mut native), "the new row comes in");
+    assert!(comes_to(ROW, &mut native));
 }
 
 /// A frame that lands in the background begins nothing after it: no kept

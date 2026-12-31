@@ -540,6 +540,8 @@ pub struct ViewTree {
     places: boundary::Places,
     owners: Vec<std::rc::Weak<std::cell::RefCell<boundary::Owned>>>,
     root_owner: boundary::Holds,
+    /// Kept by gpui for as long as it keeps the last drawing of the tree.
+    drawing: Option<gpui_kit::WeakEntity<()>>,
     owner: boundary::Holds,
     level: std::rc::Rc<boundary::Level>,
     entering: bool,
@@ -717,6 +719,7 @@ impl ViewTree {
             owners: Vec::new(),
             owner: root_owner.clone(),
             root_owner,
+            drawing: None,
             level: Default::default(),
             entering: false,
             lowering: Default::default(),
@@ -1059,6 +1062,9 @@ impl Render for ViewTree {
         let lent_screen = self.lent.as_ref().and_then(|lent| lent.screen.clone());
         self.screen = own_screen.clone().or(lent_screen);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
+        self.forgets_what_went_with_its_drawing();
+        let drawing = window.use_keyed_state("drawing", cx, |_, _| ());
+        self.drawing = Some(drawing.downgrade());
         self.passes(None, window, cx);
         self.starts_over(cx);
         let tip = self.tip_element(cx);

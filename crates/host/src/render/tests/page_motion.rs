@@ -473,6 +473,55 @@ fn a_page_that_comes_while_the_one_before_it_is_out_of_sight_is_put_in_place(
     crate::contract::testing::touch_first_for_test(false);
 }
 
+/// A tree in its pane, which is not drawn while it is behind another tab.
+struct Tab {
+    tree: Entity<ViewTree>,
+    is_behind: bool,
+}
+
+impl gpui_kit::Render for Tab {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        let tree = gpui_kit::AnyView::from(self.tree.clone())
+            .cached(gpui_kit::StyleRefinement::default().size_full());
+        div()
+            .size_full()
+            .children((!self.is_behind).then_some(tree))
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_that_comes_to_a_pane_behind_another_tab_is_put_in_place(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(WIDTH), px(844.)), |_, cx| Tab {
+        tree: cx.new(|_| ViewTree::new(held_at("people", 0, "row", 300., 40.))),
+        is_behind: false,
+    });
+    let tab = window.root(cx).unwrap();
+    let tree = tab.read_with(cx, |tab, _| tab.tree.clone());
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let goes_behind = |is_behind, native: &mut gpui_kit::VisualTestContext| {
+        tab.update(native, |tab, cx| {
+            tab.is_behind = is_behind;
+            cx.notify();
+        });
+        native.update(crate::render::draw_frame);
+    };
+    goes_behind(true, &mut native);
+    show(&tree, &mut native, held_at("person", 1, "head", 60., 80.));
+    goes_behind(false, &mut native);
+    assert!(!moving(&tree, &native), "it slides in late");
+    assert_eq!(left(&mut native, "person"), 0.);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn a_page_that_comes_as_its_sheet_goes_down_is_put_in_place(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
