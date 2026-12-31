@@ -256,7 +256,8 @@ from the phone's Camera, and by the app's Scan a QR code (`crates/phone/src/shel
 over `crates/av`'s `Scanner`). An invite an earlier app made, access info after the `#` of the HTTPS page above,
 opens the same way. Whichever way it came, the node it names is reached at once, over
 Add a network where the phone is on a network already, which stays until the switch
-is done. The scan takes what leads to a network (`backend::leads_to_a_network`): an invite, a network's link, or the
+is done. The link of the network in hand leaves no such form, also where the app has just started and that network
+has yet to answer, or is away: its own screen says how far it has come. The scan takes what leads to a network (`backend::leads_to_a_network`): an invite, a network's link, or the
 web address of a network that has no link, with nothing after it. Any other code is said to be none. That is what a
 device that is in shows on Add a device and the network's own page (README, "A network opened by its link").
 The link alone gets a new phone to the network, not into an account.

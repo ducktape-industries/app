@@ -293,10 +293,14 @@ impl SessionState {
         origin == self.connected_rpc && !self.connecting && answering
     }
 
+    /// The attempt out is for the node in hand, which has not answered yet or no longer does.
+    pub fn asks_the_one_in_hand(&self) -> bool {
+        self.connected && self.reaching == self.connected_rpc
+    }
+
     /// The attempt out is for another node than the one in hand.
     pub fn reaches_elsewhere(&self) -> bool {
-        let asks_the_one_in_hand = self.connected && self.reaching == self.connected_rpc;
-        self.connecting && !asks_the_one_in_hand
+        self.connecting && !self.asks_the_one_in_hand()
     }
 
     /// How its views hear that the node in hand is away; none while it answers or has yet to.

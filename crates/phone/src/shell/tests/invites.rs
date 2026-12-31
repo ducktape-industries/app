@@ -1,6 +1,6 @@
 use super::*;
 use ducktape_av::{Scanned, Scanner};
-use ducktape_host::session::SessionState;
+use ducktape_host::session::{Link, SessionState, Silence};
 
 const HERE: &str = "http://127.0.0.1:9";
 
@@ -86,6 +86,39 @@ fn an_opened_invite_reaches_its_network_with_no_press(cx: &mut TestAppContext) {
     root.update(cx, |root, cx| root.take_link(invite.clone(), cx));
     run_out(cx);
     reaches(&root, &shared, &invite, cx);
+}
+
+/// Pressed in another app, it starts the phone on that very network, whose node has yet to answer.
+#[gpui_kit::test]
+fn the_link_of_the_network_in_hand_asks_for_no_other(cx: &mut TestAppContext) {
+    let (root, shared, cx) = on_a_network(cx);
+    let chain = "testkit-07070707".parse().expect("a chain id");
+    let own = ducktape_host::backend::bare_link(&chain).expect("a link");
+    let unheard = SessionState {
+        connected: true,
+        connecting: true,
+        connected_rpc: own.node.clone(),
+        reaching: own.node.clone(),
+        network: "testkit".into(),
+        chain: chain.to_string(),
+        link: Link::Unheard,
+        ..SessionState::default()
+    };
+    let away = SessionState {
+        connecting: false,
+        reaching: String::new(),
+        link: Link::Away(Silence::Unexplained),
+        ..unheard.clone()
+    };
+    for stands in [unheard, away] {
+        (shared.session).update(cx, |session, cx| session.seed(stands.clone(), cx));
+        run_out(cx);
+        root.update(cx, |root, cx| root.take_link(own.link.clone(), cx));
+        run_out(cx);
+        assert_eq!(sheet_up(&root, cx).0, None, "{:?}", stands.link);
+        let asked = (shared.session).read_with(cx, |session, _| session.get().clone());
+        assert_eq!(asked.connected_rpc, own.node);
+    }
 }
 
 #[gpui_kit::test]

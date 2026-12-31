@@ -87,9 +87,7 @@ pub(super) fn host_of(origin: &str) -> &str {
         .unwrap_or(origin)
 }
 
-/// Add a network asked for the node in hand: there is nothing to reach,
-/// and the screen goes back where the reader was (Expo: the chain in hand
-/// answered).
+/// Add a network asked for the node in hand: there is no other to reach, and the screen goes back where the reader was.
 pub struct Stayed;
 
 pub(super) struct Scans;
@@ -288,12 +286,18 @@ impl Join {
         self.go(cx);
     }
 
+    /// The phone is at the node in hand already, whether that answers or not: its network says how far it has come,
+    /// and the form is for another one alone.
     fn switch_to(&mut self, typed: Typed, cx: &mut Context<Self>) {
         self.refused = None;
         let session = self.shared.session.clone();
-        match session.update(cx, |session, cx| session.switch_typed(typed, cx)) {
-            true => session.update(cx, |session, cx| session.waits_for_its_way(true, cx)),
-            false => cx.emit(Stayed),
+        let stays = session.update(cx, |session, cx| {
+            let asks = session.switch_typed(typed, cx);
+            !asks | session.get().asks_the_one_in_hand()
+        });
+        match stays {
+            true => cx.emit(Stayed),
+            false => session.update(cx, |session, cx| session.waits_for_its_way(true, cx)),
         }
         cx.notify();
     }
