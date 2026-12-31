@@ -19,6 +19,15 @@ pub(crate) struct Crossing {
     pub(crate) stands_at: Option<Vec<u8>>,
 }
 
+/// Where a pane stands on the desk that takes it in.
+#[derive(Clone, Copy)]
+pub(crate) enum Lands {
+    /// Over what is read, with the keys.
+    InFront,
+    /// A tab behind what is read, which stays and keeps the keys; on a desk that shows nothing, in front.
+    Behind,
+}
+
 pub(crate) struct Desk {
     layout: Slice<Layout>,
     network: Arc<Network>,
@@ -185,6 +194,7 @@ impl Desk {
                 None
             }
             Navigation::Replace(place) => self.history.replace(instance, place),
+            Navigation::Done => return None,
             Navigation::Back => {
                 let step = self.history.back_asked();
                 self.returned(step, cx);
@@ -361,10 +371,13 @@ impl Desk {
         Some(Crossing { pane, stands_at })
     }
 
-    pub(crate) fn take_in(&mut self, crossing: Crossing, cx: &mut Context<Self>) {
+    pub(crate) fn take_in(&mut self, crossing: Crossing, lands: Lands, cx: &mut Context<Self>) {
         let Crossing { pane, stands_at } = crossing;
         let instance = pane.instance;
-        self.popin(pane, Arrival::Front, cx);
+        match lands {
+            Lands::InFront => self.popin(pane, Arrival::Front, cx),
+            Lands::Behind => _ = self.moved(|layout| layout.popin_behind(pane), cx),
+        }
         if let Some(place) = stands_at {
             self.navigate(instance, Navigation::Replace(place), cx);
         }

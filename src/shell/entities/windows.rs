@@ -6,6 +6,7 @@
 //! every view gets a window of its own.
 use super::arrangement::{self, Arrangement, Placement, Seen};
 use super::consoles::{Console, Consoles, Form, Trying, signed_in};
+use super::desk::Lands;
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
@@ -157,7 +158,6 @@ pub(crate) struct Windows {
     /// Where each program's float was last, for its next float in this
     /// run. Not saved.
     left: BTreeMap<&'static str, Bounds<Pixels>>,
-    linked: BTreeMap<u64, (Net, &'static str, Option<String>)>,
     slot_feed: Option<Entity<super::SlotFeed>>,
     /// The macOS Window menu's Keep on Top check, as last set: the front
     /// window's state (`sync_menu`).
@@ -482,7 +482,6 @@ impl Windows {
             kept_pictures: Vec::new(),
             floats: BTreeMap::new(),
             left: BTreeMap::new(),
-            linked: BTreeMap::new(),
             slot_feed: None,
             menu_on_top: false,
             opens_with_the_mark: None,
@@ -1850,7 +1849,7 @@ impl Windows {
         self.opening.remove(&key);
         let said = phrase!(window_could_not_be_opened, error);
         session.update(cx, |session, cx| session.note_error(said, cx));
-        self.goes_back(key, cx);
+        self.goes_back(key, Lands::InFront, cx);
         self.closed(key, cx);
     }
 
@@ -3101,7 +3100,7 @@ impl Windows {
         let key = self.open_at(&net, kind, at.map(Placement::windowed), min, cx);
         self.by_window[&key]
             .desk
-            .update(cx, |desk, cx| desk.take_in(crossing, cx));
+            .update(cx, |desk, cx| desk.take_in(crossing, Lands::InFront, cx));
         self.keeps_its_picture(from, cx);
         Some(key)
     }
@@ -3206,9 +3205,25 @@ impl Windows {
         let Some((key, _, _)) = self.pane_of(instance, cx) else {
             return;
         };
+        self.unfloat_window(key, Lands::InFront, cx);
+    }
+
+    pub(crate) fn done(&mut self, instance: u64, cx: &mut Context<Self>) {
+        let Some((key, index, _)) = self.pane_of(instance, cx) else {
+            return;
+        };
+        let layout = self.by_window[&key].desk.read(cx).get();
+        if layout.panes[index].window_link.is_some() {
+            self.close_pane(key, index, cx);
+        } else {
+            self.unfloat_window(key, Lands::Behind, cx);
+        }
+    }
+
+    fn unfloat_window(&mut self, key: WindowKey, lands: Lands, cx: &mut Context<Self>) {
         match (self.floats.contains_key(&key), self.across(key, cx)) {
             (true, true) => self.stays_out(key, cx),
-            (true, false) => _ = self.goes_back(key, cx),
+            (true, false) => _ = self.goes_back(key, lands, cx),
             (false, _) => {}
         }
     }
@@ -3231,7 +3246,7 @@ impl Windows {
             self.stays_out(key, cx);
             return false;
         }
-        self.send_home(key, cx);
+        self.send_home(key, Lands::InFront, cx);
         true
     }
 
@@ -3382,13 +3397,18 @@ impl Windows {
     /// there: the console comes to the front, whatever window was next.
     pub(crate) fn pop_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
-        if let Some(console) = self.goes_back(key, cx) {
+        if let Some(console) = self.goes_back(key, Lands::InFront, cx) {
             self.raise(console, cx);
         }
     }
 
     /// Window `key` goes, its pane back onto the desk of the console answered.
-    fn goes_back(&mut self, key: WindowKey, cx: &mut Context<Self>) -> Option<WindowKey> {
+    fn goes_back(
+        &mut self,
+        key: WindowKey,
+        lands: Lands,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowKey> {
         if self.across(key, cx) {
             let network = self
                 .by_window
@@ -3399,14 +3419,19 @@ impl Windows {
             self.refused(said, cx);
             return None;
         }
-        let console = self.send_home(key, cx)?;
+        let console = self.send_home(key, lands, cx)?;
         self.remove(key, cx);
         Some(console)
     }
 
     /// Pop-out `key`'s pane onto the desk of the console answered; none where there is
     /// no console to go back to (or `key` is it), or its pane stands in a window of its own alone.
-    fn send_home(&mut self, key: WindowKey, cx: &mut Context<Self>) -> Option<WindowKey> {
+    fn send_home(
+        &mut self,
+        key: WindowKey,
+        lands: Lands,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowKey> {
         let net = self.by_window.get(&key).map(|own| own.net.clone());
         let console = net
             .filter(|net| !self.has_a_control_center(net, cx))
@@ -3418,7 +3443,7 @@ impl Windows {
             return None;
         }
         if let Some(crossing) = own.desk.update(cx, |desk, cx| desk.take_out(0, cx)) {
-            (console.desk).update(cx, |desk, cx| desk.take_in(crossing, cx));
+            (console.desk).update(cx, |desk, cx| desk.take_in(crossing, lands, cx));
         }
         Some(home)
     }
@@ -4721,37 +4746,33 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         self.own_window_asked(cx);
-        let popped: BTreeMap<u64, WindowKey> = self
+        let open = self
             .by_window
             .iter()
-            .filter(|(key, _)| !self.is_console(**key))
-            .flat_map(|(key, own)| {
+            .filter(|(key, own)| !self.is_console(**key) && own.net == *on)
+            .find_map(|(key, own)| {
                 let layout = own.desk.read(cx).get();
-                layout
-                    .panes
-                    .iter()
-                    .map(|pane| (pane.instance, *key))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        self.linked
-            .retain(|instance, _| popped.contains_key(instance));
-        let open = self
-            .linked
-            .iter()
-            .filter(|(_, (net, linked, at))| net == on && *linked == program && *at == route)
-            .find_map(|(instance, _)| Some((*popped.get(instance)?, *instance)));
+                let pane = layout.panes.iter().find(|pane| {
+                    pane.program() == Some(program)
+                        && pane
+                            .window_link
+                            .as_ref()
+                            .is_some_and(|link| link.route == route)
+                })?;
+                Some((*key, pane.instance))
+            });
         let instance = match open {
             Some((key, instance)) => {
                 self.raise(key, cx);
                 instance
             }
             None => {
+                let mut pane = Pane::new(program);
+                pane.window_link = Some(layout::WindowLink {
+                    route: route.clone(),
+                });
                 let arrival = Arrival::handed(route.is_some());
-                let instance = self.window_for_pane(on, Pane::new(program), arrival, None, cx);
-                self.linked
-                    .insert(instance, (on.clone(), program, route.clone()));
-                instance
+                self.window_for_pane(on, pane, arrival, None, cx)
             }
         };
         if let Some(route) = route {

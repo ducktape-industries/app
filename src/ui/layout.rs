@@ -159,9 +159,16 @@ pub(crate) struct Pane {
     pub(crate) item: Option<String>,
     awaits_item: bool,
     pub(crate) opened_for: Option<String>,
+    pub(crate) window_link: Option<WindowLink>,
     pub(crate) text_size: Option<TextSize>,
     /// How narrow it may be; `Layout::settle` keeps it what its view says.
     pub(crate) least: f32,
+}
+
+/// The link that made this pane in a window of its own, even after the pane moves.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WindowLink {
+    pub(crate) route: Option<String>,
 }
 
 impl Pane {
@@ -177,6 +184,7 @@ impl Pane {
             item: None,
             awaits_item: false,
             opened_for: None,
+            window_link: None,
             text_size: None,
             least: MIN_WIDTH,
         }
@@ -1272,6 +1280,16 @@ impl Layout {
 
     pub(crate) fn popin(&mut self, pane: Pane) {
         self.insert(pane, self.panes.len());
+    }
+
+    pub(crate) fn popin_behind(&mut self, pane: Pane) {
+        let read = self.front_pane().filter(|read| !read.is_empty());
+        let Some(read) = read.map(|read| read.instance) else {
+            return self.popin(pane);
+        };
+        self.split.put_last(Some(read), pane.instance);
+        self.panes.push(pane);
+        self.give_keys(read);
     }
 
     /// `instance` was handed a route. A pane opened for it waits for the name of what its view goes to; one whose

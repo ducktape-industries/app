@@ -20,7 +20,7 @@ use ducktape_host::session::slot_feed::{Named, opening};
 use ducktape_host::session::{Place, SeatsEvent};
 use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
 use std::collections::{BTreeMap, HashMap};
-use view_wire::methods::{FrameLayout, OverAll};
+use view_wire::methods::{FrameLayout, Navigation, OverAll};
 
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
@@ -409,6 +409,9 @@ impl DeskSeats {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     desk.update(cx, |desk, _| desk.left_at(*instance, stood.clone()));
                 }
+            }
+            SeatsEvent::Navigate(instance, Navigation::Done) => {
+                windows.update(cx, |windows, cx| windows.done(*instance, cx));
             }
             SeatsEvent::Navigate(instance, step) => {
                 let desk = holding(&windows, *instance, cx);

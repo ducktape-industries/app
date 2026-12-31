@@ -871,7 +871,7 @@ fn link_open_needs_an_activation_and_takes_it() {
 }
 
 #[test]
-fn back_needs_a_press_and_a_place_named_needs_none() {
+fn back_and_done_need_a_press_and_a_place_named_needs_none() {
     let navigate = |step: methods::Navigation, pressed: bool| {
         let mut view = view();
         if pressed {
@@ -894,11 +894,13 @@ fn back_needs_a_press_and_a_place_named_needs_none() {
         let named = (None, vec![Intent::Navigate(step.clone())]);
         assert_eq!(navigate(step, false), named);
     }
-    let (refused, intents) = navigate(methods::Navigation::Back, false);
-    assert_eq!(refused.as_deref(), Some(refusal::NEEDS_GESTURE));
-    assert!(intents.is_empty());
-    let back = (None, vec![Intent::Navigate(methods::Navigation::Back)]);
-    assert_eq!(navigate(methods::Navigation::Back, true), back);
+    for step in [methods::Navigation::Back, methods::Navigation::Done] {
+        let (refused, intents) = navigate(step.clone(), false);
+        assert_eq!(refused.as_deref(), Some(refusal::NEEDS_GESTURE));
+        assert!(intents.is_empty());
+        let accepted = (None, vec![Intent::Navigate(step.clone())]);
+        assert_eq!(navigate(step, true), accepted);
+    }
 }
 
 #[test]

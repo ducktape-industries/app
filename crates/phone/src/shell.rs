@@ -2464,6 +2464,11 @@ impl Root {
 
     fn navigated(&mut self, instance: u64, step: &Navigation, cx: &mut Context<Self>) {
         match step {
+            Navigation::Done => {
+                if self.stack.read(cx).followed_to(instance) {
+                    self.history_back(cx);
+                }
+            }
             Navigation::Back => {
                 if self.stack.read(cx).top_instance() == Some(instance) {
                     self.history_back(cx);
@@ -6062,6 +6067,48 @@ mod tests {
             ducktape_host::runtime::take_route(&shared.net.network, LINKED, instance).as_deref(),
             Some("room/7")
         );
+        let landed = Navigation::Visit(b"room/7".to_vec());
+        root.update(cx, |root, cx| root.navigated(instance, &landed, cx));
+        run_out(cx);
+        root.update(cx, |root, cx| {
+            root.navigated(instance, &Navigation::Done, cx)
+        });
+        run_out(cx);
+        assert_eq!(top(&stack, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn done_returns_from_a_followed_link_but_not_an_icon(cx: &mut TestAppContext) {
+        const SOURCE: &str = "phone-done-source";
+        const TARGET: &str = "phone-done-target";
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[SOURCE, TARGET]), cx)
+        });
+        run_out(cx);
+        let first = root.update(cx, |root, cx| root.open(SOURCE, cx));
+        run_out(cx);
+        let asked = SeatsEvent::OpenWindow(SOURCE, first, format!("duck://{TARGET}/room/7"));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
+        run_out(cx);
+        let Some((TARGET, second)) = stack.read_with(cx, |stack, _| stack.top_seat()) else {
+            panic!("the link did not open its target");
+        };
+        root.update(cx, |root, cx| root.navigated(first, &Navigation::Done, cx));
+        run_out(cx);
+        assert_eq!(top(&stack, cx), Some(TARGET));
+        root.update(cx, |root, cx| root.navigated(second, &Navigation::Done, cx));
+        run_out(cx);
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.top_seat()),
+            Some((SOURCE, first))
+        );
+        let direct = root.update(cx, |root, cx| root.open(TARGET, cx));
+        run_out(cx);
+        root.update(cx, |root, cx| root.navigated(direct, &Navigation::Done, cx));
+        run_out(cx);
+        assert_eq!(top(&stack, cx), Some(TARGET));
     }
 
     #[gpui_kit::test]

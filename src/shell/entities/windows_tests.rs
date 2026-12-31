@@ -842,6 +842,147 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
     assert!(!before);
 }
 
+fn read_there(app: &Entities, key: WindowKey, native: &VisualTestContext) -> Option<&'static str> {
+    desk_of(app, key, native).read_with(native, |desk, _| desk.get().front_pane()?.program())
+}
+
+fn instances(app: &Entities, native: &VisualTestContext) -> Vec<u64> {
+    app.windows.read_with(native, |windows, cx| {
+        let layouts = (windows.by_window().values()).map(|own| own.desk.read(cx).get());
+        layouts
+            .flat_map(|layout| layout.panes.iter().map(|pane| pane.instance))
+            .collect()
+    })
+}
+
+fn turn_to(app: &Entities, instance: u64, native: &mut VisualTestContext) {
+    let (key, _) = pane_at(app, instance, native);
+    desk_of(app, key, native).update(native, |desk, cx| {
+        let index = desk.get().index_of(instance);
+        desk.focus(index.expect("the pane is on this desk"), cx)
+    });
+    turn(app, native);
+}
+
+fn opened_by_a_link(
+    app: &Entities,
+    (program, instance): (&str, u64),
+    link: &str,
+    native: &mut VisualTestContext,
+) -> u64 {
+    use crate::runtime::{Intent, intent_for_test};
+    turn_to(app, instance, native);
+    let before = instances(app, native);
+    let asked = Intent::OpenWindow(link.to_owned());
+    intent_for_test(&app.net.network, program, instance, asked);
+    turn(app, native);
+    let mut after = instances(app, native).into_iter();
+    let opened = after.find(|instance| !before.contains(instance));
+    opened.expect("the link opened no pane")
+}
+
+fn finish(app: &Entities, program: &str, instance: u64, native: &mut VisualTestContext) {
+    use crate::runtime::{Intent, intent_for_test};
+    let done = Intent::Navigate(view_wire::methods::Navigation::Done);
+    intent_for_test(&app.net.network, program, instance, done);
+    turn(app, native);
+}
+
+#[gpui_kit::test]
+fn done_dismisses_what_a_link_opened_and_the_desk_stays_as_it_was_left(cx: &mut TestAppContext) {
+    const PAGE: &str = "done-page";
+    const LINKED: &str = "done-linked";
+    const NEXT: &str = "done-next";
+    let (app, console, _, mut native, page) = floating_console(PAGE, cx);
+    let roster = crate::runtime::Roster::listing(&[PAGE, LINKED, NEXT]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    crate::runtime::seat_for_test(&app.net.network, LINKED, 320);
+    crate::runtime::seat_for_test(&app.net.network, NEXT, 320);
+    let link = format!("duck://{LINKED}/room/7");
+    for _ in 0..2 {
+        let linked = opened_by_a_link(&app, (PAGE, page), &link, &mut native);
+        crate::runtime::seat_for_test(&app.net.network, LINKED, 320);
+        turn(&app, &mut native);
+        ask(&app.net.network, LINKED, linked, Some(true));
+        turn(&app, &mut native);
+        assert_eq!(window_count(&app, &native), 2, "it floats");
+        desk_of(&app, console, &native).update(&mut native, |desk, cx| {
+            desk.open(NEXT, crate::ui::layout::Seat::Any, cx)
+        });
+        turn(&app, &mut native);
+        finish(&app, LINKED, linked, &mut native);
+        assert_eq!(programs(&app, console, &native), [PAGE, NEXT]);
+        assert_eq!(read_there(&app, console, &native), Some(NEXT));
+        assert_eq!(window_count(&app, &native), 1, "its window went");
+    }
+}
+
+#[gpui_kit::test]
+fn done_dismisses_a_links_pane_the_person_took_back_to_the_desk_and_no_other(
+    cx: &mut TestAppContext,
+) {
+    const PAGE: &str = "done-back-page";
+    const LINKED: &str = "done-back-linked";
+    let (app, console, _, mut native, page) = floating_console(PAGE, cx);
+    let roster = crate::runtime::Roster::listing(&[PAGE, LINKED]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    crate::runtime::seat_for_test(&app.net.network, LINKED, 320);
+    let own = desk_of(&app, console, &native).update(&mut native, |desk, cx| {
+        let arrival = ducktape_host::history::Arrival::Front;
+        desk.open_new(LINKED, None, None, arrival, cx)
+    });
+    turn(&app, &mut native);
+    let first = format!("duck://{LINKED}/room/7");
+    let first = opened_by_a_link(&app, (PAGE, page), &first, &mut native);
+    crate::runtime::seat_for_test(&app.net.network, LINKED, 320);
+    turn(&app, &mut native);
+    ask(&app.net.network, LINKED, first, Some(true));
+    turn(&app, &mut native);
+    ask(&app.net.network, LINKED, first, None);
+    turn(&app, &mut native);
+    assert_eq!(pane_at(&app, first, &mut native).0, console);
+    let second = format!("duck://{LINKED}/room/8");
+    let second = opened_by_a_link(&app, (PAGE, page), &second, &mut native);
+    let (apart, _) = pane_at(&app, second, &mut native);
+    assert_ne!(apart, console);
+
+    turn_to(&app, first, &mut native);
+    finish(&app, LINKED, first, &mut native);
+    assert_eq!(programs(&app, console, &native), [PAGE, LINKED]);
+    assert_eq!(pane_at(&app, own, &mut native).0, console);
+    assert_eq!(pane_at(&app, second, &mut native).0, apart);
+
+    turn_to(&app, own, &mut native);
+    finish(&app, LINKED, own, &mut native);
+    assert_eq!(pane_at(&app, own, &mut native).0, console, "it is theirs");
+}
+
+#[gpui_kit::test]
+fn done_puts_a_floating_tab_of_the_persons_own_behind_what_they_read(cx: &mut TestAppContext) {
+    const OWN: &str = "done-own";
+    const PAGE: &str = "done-own-page";
+    let (app, console, _, mut native, own) = floating_console(OWN, cx);
+    crate::runtime::seat_for_test(&app.net.network, PAGE, 320);
+    ask(&app.net.network, OWN, own, Some(true));
+    turn(&app, &mut native);
+    assert!(programs(&app, console, &native).is_empty());
+    finish(&app, OWN, own, &mut native);
+    assert_eq!(read_there(&app, console, &native), Some(OWN));
+
+    ask(&app.net.network, OWN, own, Some(true));
+    turn(&app, &mut native);
+    desk_of(&app, console, &native).update(&mut native, |desk, cx| {
+        desk.open(PAGE, crate::ui::layout::Seat::Any, cx)
+    });
+    turn(&app, &mut native);
+    finish(&app, OWN, own, &mut native);
+    assert_eq!(programs(&app, console, &native), [PAGE, OWN]);
+    assert_eq!(read_there(&app, console, &native), Some(PAGE));
+    assert_eq!(window_count(&app, &native), 1);
+}
+
 #[gpui_kit::test]
 fn a_views_link_opens_a_tab_behind_it_where_two_do_not_fit_or_a_pane_in_front(
     cx: &mut TestAppContext,
@@ -2042,14 +2183,6 @@ fn pane_at(app: &Entities, instance: u64, native: &mut VisualTestContext) -> (Wi
     })
 }
 
-/// THE HEADLINE: Join floats the huddle. The view's `host.float` takes its
-/// pane, seat and all (the call's state lives there), into a window of its
-/// own kept above every other app's; its view hears it floats and is laid
-/// out at the float's 320 by 200, not at its own 560. The pin (a float
-/// while floating) only lets it among the others and back, and the Window
-/// menu's Keep on Top reaches the view too. Leave (`host.unfloat`) puts
-/// the pane back on the desk, the same seat, the window gone, the view
-/// told.
 #[gpui_kit::test]
 fn a_view_floats_its_pane_on_top_and_unfloat_puts_it_back(cx: &mut TestAppContext) {
     use crate::runtime::{placement_for_test, viewport_for_test};

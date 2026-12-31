@@ -222,6 +222,16 @@ programs and then moves the pin here.
   (`crates/host/src/runtime/kernel/languages.rs`; `grammars/README.md`, "A network's
   own languages"). A module the network wrote runs as a view does, seated and
   metered; one the app carries runs unbounded.
+- **Finishing a visit.** Only the view knows when the person is done, and only
+  the host knows what they opened. `host.navigate` `Done` takes a press or key
+  like `Back`, and no target. On the desktop a pane made for `LinkPlace::Window`
+  carries that link (`Pane::window_link`) across moves. Another press on the
+  link can find the same window. `Done` dismisses that pane alone, even after
+  it came back to the desk. A pane opened by hand stays, and one that floats
+  goes back as a tab behind what is read (`Lands::Behind`), where
+  `host.unfloat` brings it in front. The browser owns its own tabs. On the
+  phone only the current visit reached by `Arrival::Followed` goes back on
+  `Done`.
 - **Back.** Each desktop window and the phone's stack keep one history
   (`crates/host/src/history.rs`), and no view keeps a trail of its own. A visit
   is a seat and the place its view named there (`host.navigate`). A seat handed

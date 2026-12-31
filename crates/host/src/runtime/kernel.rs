@@ -378,10 +378,15 @@ pub(super) fn answer(
         (Capability::Host, "navigate") => {
             match wire::decode_asked::<methods::Navigation>(payload) {
                 Ok(step) => {
-                    let back = step == methods::Navigation::Back;
-                    let refused = back && !view.take_activation();
+                    let needs_a_press =
+                        matches!(step, methods::Navigation::Back | methods::Navigation::Done);
+                    let refused = needs_a_press && !view.take_activation();
                     if refused {
-                        view.refuse(id, refusal::NEEDS_GESTURE, "Back needs a press or key");
+                        view.refuse(
+                            id,
+                            refusal::NEEDS_GESTURE,
+                            "Back or Done needs a press or key",
+                        );
                         return true;
                     }
                     view.intents.push(Intent::Navigate(step));

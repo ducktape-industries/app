@@ -24,6 +24,7 @@ struct Visit {
     shown: Shown,
     stood: Stood,
     is_still_drawn: bool,
+    followed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,6 +44,7 @@ impl Visit {
             shown,
             stood: Stood::default(),
             is_still_drawn: false,
+            followed: false,
         }
     }
 
@@ -326,7 +328,9 @@ impl History {
             (false, Some(place)) => Shown::Named(place.clone()),
             (false, None) => Shown::Standing,
         };
-        self.goes_somewhere_new(Visit::new(seat, shown));
+        let mut visit = Visit::new(seat, shown);
+        visit.followed = arrival == Arrival::Followed;
+        self.goes_somewhere_new(visit);
     }
 
     fn goes_somewhere_new(&mut self, visit: Visit) {
@@ -436,6 +440,12 @@ impl History {
         };
         visit.shown = Shown::Named(place.clone());
         true
+    }
+
+    pub fn followed_to(&self, seat: u64) -> bool {
+        self.walked()
+            .last()
+            .is_some_and(|visit| visit.seat == seat && visit.followed)
     }
 
     pub fn before(&self, seat: u64) -> Option<bool> {

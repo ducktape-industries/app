@@ -315,6 +315,11 @@ impl Stack {
         is_on_another.then_some(first.route.as_str())
     }
 
+    /// Whether seat `instance` is on top in the visit a followed link opened it in.
+    pub fn followed_to(&self, instance: u64) -> bool {
+        self.history.followed_to(instance)
+    }
+
     /// Whether a visit stands before the one seat `instance` shows, `None` for a seat with none.
     pub fn before(&self, instance: u64) -> Option<bool> {
         self.history.before(instance)

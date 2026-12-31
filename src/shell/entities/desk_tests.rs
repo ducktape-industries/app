@@ -1,6 +1,7 @@
 //! One window's desk moved by its methods (desk.rs): each a compared edit
 //! of the layout, and the visits Back walks.
 use super::Desk;
+use super::desk::Lands;
 use super::tests::notifies;
 use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane, Side, Split};
@@ -274,7 +275,7 @@ fn a_pane_moved_to_another_window_is_gone_back_to_where_it_stood(cx: &mut TestAp
     console.update(cx, |desk, cx| desk.navigate(chat, general, cx));
     let crossing = console.update(cx, |desk, cx| desk.take_out(0, cx));
     let crossing = crossing.expect("the pane");
-    apart.update(cx, |desk, cx| desk.take_in(crossing, cx));
+    apart.update(cx, |desk, cx| desk.take_in(crossing, Lands::InFront, cx));
     assert!(!leads_back(&apart, cx));
     let linked = Navigation::Visit(b"random/3".to_vec());
     apart.update(cx, |desk, cx| desk.navigate(chat, linked, cx));
