@@ -1362,3 +1362,12 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/picture_hold.rs`, `src/window.rs`.
   Tests: `what_changes_while_the_picture_is_held_is_drawn_as_one_frame`; `src/shell/entities/windows_tests.rs`:
   `a_pane_on_its_way_to_a_window_of_its_own_is_seen_until_that_stands`.
+- **A window can show nothing and go on being drawn.** Where an app can't put a window behind another, as on Wayland, it
+  can only take what it shows off the screen, and one that is unmapped is placed anew as it comes back.
+  `Window::set_shows_nothing` presents an empty scene in place of the one that was drawn: the window keeps its place, its
+  entities, its scrolling and its accessibility tree, and the whole of it is presented as it shows itself again. What
+  stands behind it is seen only with a transparent ground, and pressed only with an empty input region, which the caller
+  sets. `VisualTestContext::primitives_shown` says how much the last frame presented held.
+  Files: `src/window.rs`, `src/app/test_context.rs`, `src/platform/test/window.rs`.
+  Tests: `a_window_that_shows_nothing_is_drawn_all_the_while`; `src/shell/entities/windows_tests.rs`:
+  `where_no_window_can_be_let_down_the_others_show_nothing_while_one_asks`.

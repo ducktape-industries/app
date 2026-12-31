@@ -6,7 +6,7 @@
 //! Its methods are the one writer; it closes itself when the network is
 //! left (its `Session` observer).
 use super::{Session, SessionState, Windows};
-use ducktape_host::backend::NetworkPlace;
+use ducktape_host::backend::{NetworkPlace, SpotlightFrom};
 use ducktape_host::locale::Phrase;
 use gpui_kit::{App, Context, Entity, Subscription};
 
@@ -357,6 +357,8 @@ pub(crate) struct Overlays {
     page: SettingsPage,
     devices_opened: bool,
     network: Option<NetworkShown>,
+    asks_to_use: Option<SpotlightFrom>,
+    asked_in_the_launcher: Option<NetworkShown>,
     left_by_keys: bool,
     _session: Option<Subscription>,
 }
@@ -384,6 +386,8 @@ impl Overlays {
             page: SettingsPage::default(),
             devices_opened: false,
             network: None,
+            asks_to_use: None,
+            asked_in_the_launcher: None,
             left_by_keys: false,
             _session: Some(observing),
         }
@@ -395,6 +399,8 @@ impl Overlays {
             page: SettingsPage::default(),
             devices_opened: false,
             network: None,
+            asks_to_use: None,
+            asked_in_the_launcher: None,
             left_by_keys: false,
             _session: None,
         }
@@ -423,6 +429,7 @@ impl Overlays {
             return;
         }
         self.network = None;
+        self.asks_to_use = None;
         let opens_networks = open == Some(Overlay::Settings(SettingsPage::Networks));
         let nodes = ducktape_host::session::LocalNodes::of(cx).filter(|_| opens_networks);
         if let Some(nodes) = nodes {
@@ -461,6 +468,45 @@ impl Overlays {
             Some(Overlay::Consent(ask)) => Some(ask),
             _ => None,
         }
+    }
+
+    pub(crate) fn waits_on_a_yes(&self) -> bool {
+        let is_a_question = matches!(self.open, Some(Overlay::Consent(_) | Overlay::Approve));
+        let of_a_network = self.asks_to_forget() | self.asked_in_the_launcher.is_some();
+        is_a_question | of_a_network | self.asks_to_use.is_some()
+    }
+
+    pub(crate) fn asks_to_use(&self) -> Option<&SpotlightFrom> {
+        self.asks_to_use.as_ref()
+    }
+
+    pub(crate) fn ask_to_use(&mut self, from: SpotlightFrom, cx: &mut Context<Self>) {
+        self.asks_to_use = Some(from);
+        cx.notify();
+    }
+
+    pub(crate) fn answer_to_use(&mut self, cx: &mut Context<Self>) -> Option<SpotlightFrom> {
+        cx.notify();
+        self.asks_to_use.take()
+    }
+
+    pub(crate) fn asked_in_the_launcher(&self) -> Option<&NetworkShown> {
+        self.asked_in_the_launcher.as_ref()
+    }
+
+    pub(crate) fn ask_in_the_launcher(
+        &mut self,
+        asked: Option<NetworkShown>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.asked_in_the_launcher != asked {
+            self.asked_in_the_launcher = asked;
+            cx.notify();
+        }
+    }
+
+    fn asks_to_forget(&self) -> bool {
+        (self.network.as_ref()).is_some_and(|network| network.forgets.is_some())
     }
 
     pub(crate) fn follow_consent(&mut self, card: Option<u64>, cx: &mut Context<Self>) {
@@ -547,9 +593,8 @@ impl Overlays {
 
     /// How many screens stand here over the window's own: what covers it, a network's page in it, and its question.
     pub(crate) fn steps_back(&self) -> usize {
-        let asks = (self.network.as_ref()).is_some_and(|network| network.forgets.is_some());
         match self.open.is_some_and(Overlay::covers) {
-            true => 1 + usize::from(self.network.is_some()) + usize::from(asks),
+            true => 1 + usize::from(self.network.is_some()) + usize::from(self.asks_to_forget()),
             false => 0,
         }
     }

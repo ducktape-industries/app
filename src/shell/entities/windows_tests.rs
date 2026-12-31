@@ -2084,6 +2084,276 @@ fn a_floating_views_consent_card_stands_in_a_dialog_of_its_own(cx: &mut TestAppC
     drop(told);
 }
 
+fn brought(app: &Entities, key: WindowKey, native: &mut VisualTestContext) {
+    app.windows
+        .update(native, |windows, cx| windows.raise(key, cx));
+    turn(app, native);
+}
+
+#[gpui_kit::test]
+fn a_view_keeps_no_window_over_the_question_in_front(cx: &mut TestAppContext) {
+    use crate::runtime::consent;
+    const PROGRAM: &str = "float-covers";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    let float = app.windows.read_with(&native, |windows, _| {
+        windows.handles()[&floated].window_id()
+    });
+    brought(&app, console, &mut native);
+    told_above();
+    let synced = |native: &mut VisualTestContext| {
+        app.windows
+            .update(native, |windows, cx| windows.sync_consent(cx));
+        turn(&app, native);
+    };
+
+    let told = consent::queue("chat", 0, Default::default()).expect("queued");
+    synced(&mut native);
+    assert_eq!(told_above(), [(float, false)], "it stays over the question");
+    assert!(on_top(&app, floated, &native), "the wish itself is gone");
+
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    assert_eq!(told_above(), [], "its view put it back over the question");
+
+    brought(&app, floated, &mut native);
+    assert_eq!(told_above(), [(float, true)], "a call the person went to");
+    brought(&app, console, &mut native);
+    assert_eq!(told_above(), [(float, false)], "back at the question");
+
+    let (asked, _) = consent::front().expect("waits");
+    consent::answer(asked, false);
+    synced(&mut native);
+    assert_eq!(told_above(), [(float, true)], "the question went");
+    drop(told);
+}
+
+#[gpui_kit::test]
+fn a_question_in_a_dialog_of_its_own_has_nothing_kept_over_it(cx: &mut TestAppContext) {
+    use crate::runtime::consent;
+    const PROGRAM: &str = "float-over-dialog";
+    let (app, _, _, mut native, instance) = floating_console(PROGRAM, cx);
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    let told = consent::queue(PROGRAM, instance, Default::default()).expect("queued");
+    app.windows
+        .update(&mut native, |windows, cx| windows.sync_consent(cx));
+    turn(&app, &mut native);
+    let (dialog, float, card) = app.windows.read_with(&native, |windows, _| {
+        let mut own = windows.by_window().iter();
+        let (dialog, _) = own
+            .find(|(_, own)| matches!(own.kind, WindowKind::Dialog(_)))
+            .expect("the question's window");
+        let id = |key: &WindowKey| windows.handles()[key].window_id();
+        (*dialog, id(&floated), id(dialog))
+    });
+    told_above();
+    brought(&app, dialog, &mut native);
+    assert_eq!(told_above(), [(float, false)]);
+    assert!(on_top(&app, dialog, &native), "{card:?} is let down too");
+    drop(told);
+}
+
+#[gpui_kit::test]
+fn a_question_is_in_sight_once_no_window_of_ours_lies_ahead_over_it(cx: &mut TestAppContext) {
+    use crate::runtime::consent;
+    use crate::shell::windows::FRONT_TO_BACK;
+    const PROGRAM: &str = "float-ahead";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    native.simulate_resize(size(px(1920.), px(1080.)));
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    let [float, desk] = app.windows.read_with(&native, |windows, _| {
+        [floated, console].map(|key| windows.handles()[&key])
+    });
+    brought(&app, console, &mut native);
+    let told = consent::queue("chat", 0, Default::default()).expect("queued");
+    app.windows
+        .update(&mut native, |windows, cx| windows.sync_consent(cx));
+    turn(&app, &mut native);
+    assert!(!may_be_covered(&app, console, &mut native));
+
+    for (order, covered, why) in [
+        (vec![float, desk], true, "a window manager holds it ahead"),
+        (vec![desk, float], false, "it lies behind"),
+        (vec![float], true, "the question's place is not told"),
+        (vec![desk], false, "it is not on the screen"),
+    ] {
+        FRONT_TO_BACK.set(Some(order));
+        brought(&app, floated, &mut native);
+        brought(&app, console, &mut native);
+        assert_eq!(may_be_covered(&app, console, &mut native), covered, "{why}");
+    }
+
+    FRONT_TO_BACK.set(Some(vec![float, desk]));
+    native.simulate_resize(size(px(200.), px(200.)));
+    brought(&app, floated, &mut native);
+    brought(&app, console, &mut native);
+    let covered = may_be_covered(&app, console, &mut native);
+    assert!(!covered, "it is ahead and lies beside the question");
+    drop(told);
+}
+
+#[gpui_kit::test]
+fn where_no_window_can_be_let_down_the_others_show_nothing_while_one_asks(cx: &mut TestAppContext) {
+    use crate::runtime::consent;
+    const PROGRAM: &str = "float-aside";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    app.windows.update(&mut native, |windows, _| {
+        windows.compositor_sizes_for_test()
+    });
+    ask(&app.net.network, PROGRAM, instance, Some(false));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    let handle = (app.windows).read_with(&native, |windows, _| windows.handles()[&floated]);
+    let float = VisualTestContext::from_window(handle, &native);
+    let shows = |native: &mut VisualTestContext| {
+        native.run_until_parked();
+        [&float, &*native].map(|window| {
+            window.simulate_display_frame();
+            window.primitives_shown() > 0
+        })
+    };
+    brought(&app, console, &mut native);
+    assert_eq!(shows(&mut native), [true, true]);
+
+    let told = consent::queue("chat", 0, Default::default()).expect("queued");
+    let synced = |native: &mut VisualTestContext| {
+        app.windows
+            .update(native, |windows, cx| windows.sync_consent(cx));
+        turn(&app, native);
+    };
+    synced(&mut native);
+    assert_eq!(
+        shows(&mut native),
+        [false, true],
+        "it lies over the question"
+    );
+    brought(&app, floated, &mut native);
+    assert_eq!(shows(&mut native), [true, true], "the person went to it");
+    brought(&app, console, &mut native);
+    assert_eq!(shows(&mut native), [false, true], "back at the question");
+    drop(told);
+    synced(&mut native);
+    assert_eq!(shows(&mut native), [true, true], "the question went");
+}
+
+fn may_be_covered(app: &Entities, key: WindowKey, native: &mut VisualTestContext) -> bool {
+    crate::shell::layers::tests::frame(native);
+    app.windows.read_with(native, |windows, cx| {
+        let drawn = &windows.by_window()[&key].overlay;
+        drawn.read(cx).get().question_may_be_covered
+    })
+}
+
+fn away() -> ducktape_host::backend::NetworkPlace {
+    ducktape_host::backend::NetworkPlace {
+        network: "away".into(),
+        founded: 1,
+        genesis: None,
+    }
+}
+
+fn asks_to_end_away(app: &Entities, native: &mut VisualTestContext) {
+    use ducktape_host::teardown::{AccountKeys, Chain, OnChain, Plan, Untold, Walk, Workspace};
+    let ends = Chain {
+        name: "away".into(),
+        founded: 1,
+        genesis: None,
+    };
+    let walk = Walk::new(Plan {
+        network: ends.clone(),
+        chain: OnChain::Unstarted,
+        account: AccountKeys::Unneeded,
+        node: Some(Workspace {
+            path: "/nodes/away".into(),
+            bytes: 1,
+            stays: false,
+        }),
+        places: Vec::new(),
+        untold: Untold::default(),
+    });
+    (app.net.teardown).update(native, |teardown, cx| teardown.seed(ends, walk, cx));
+}
+
+#[gpui_kit::test]
+fn every_yes_the_app_waits_on_may_be_covered_while_its_window_is_behind(cx: &mut TestAppContext) {
+    use super::{Forgets, Overlays, SettingsPage};
+    let (app, console, view, mut native) = crate::shell::panes_tests::console(cx);
+    let (popped, _, _) = crate::shell::layers::tests::pop_out(&app, console, &view, &mut native);
+    brought(&app, popped, &mut native);
+    let overlays = view.read_with(&native, |root, _| root.overlays());
+    let covered = |native: &mut VisualTestContext| may_be_covered(&app, console, native);
+    let open = |overlay: Overlay, native: &mut VisualTestContext| {
+        overlays.update(native, |overlays, cx| overlays.open(overlay, cx));
+    };
+    let networks = Overlay::Settings(SettingsPage::Networks);
+
+    for asks_nothing in [Overlay::Spotlight, networks] {
+        open(asks_nothing, &mut native);
+        assert!(!covered(&mut native), "{asks_nothing:?}");
+    }
+    open(Overlay::Approve, &mut native);
+    assert!(covered(&mut native), "a device let into the account");
+
+    open(networks, &mut native);
+    native.update(|_, cx| Overlays::ask_to_forget(&overlays, away(), Forgets::Unopened, cx));
+    assert!(covered(&mut native), "a network forgotten");
+    native.update(|_, cx| Overlays::show_network(&overlays, Some(away()), cx));
+    assert!(!covered(&mut native));
+
+    let from = ducktape_host::backend::SpotlightFrom {
+        chain: "away#1".into(),
+        network: "away".into(),
+        program: "spotlight".into(),
+    };
+    overlays.update(&mut native, |overlays, cx| overlays.ask_to_use(from, cx));
+    assert!(covered(&mut native), "a network's Spotlight taken");
+    overlays.update(&mut native, |overlays, cx| _ = overlays.answer_to_use(cx));
+    assert!(!covered(&mut native));
+
+    asks_to_end_away(&app, &mut native);
+    assert!(covered(&mut native), "a network ended");
+    overlays.update(&mut native, |overlays, cx| overlays.close(networks, cx));
+    assert!(!covered(&mut native), "none of it is shown");
+}
+
+#[gpui_kit::test]
+fn a_question_on_the_launchers_screens_may_be_covered_too(cx: &mut TestAppContext) {
+    use super::{Forgets, NetworkShown, Screen, SettingsPage};
+    use crate::shell::layers::tests::{Seed, open_console};
+    let founding = Seed {
+        screen: Screen::Founding,
+        ..Seed::boot()
+    };
+    let (app, console, view, mut native) = open_console(founding, cx);
+    app.windows.update(&mut native, |windows, cx| {
+        windows.open_settings(Some(SettingsPage::About), cx)
+    });
+    turn(&app, &mut native);
+    let settings = popped(&app, console, &native);
+    brought(&app, settings, &mut native);
+    let overlays = view.read_with(&native, |root, _| root.overlays());
+    let covered = |native: &mut VisualTestContext| may_be_covered(&app, console, native);
+    assert!(!covered(&mut native));
+    let forgets = NetworkShown {
+        place: away(),
+        forgets: Some(Forgets::Unopened),
+    };
+    for (asked, waits) in [(Some(forgets), true), (None, false)] {
+        overlays.update(&mut native, |overlays, cx| {
+            overlays.ask_in_the_launcher(asked, cx)
+        });
+        assert_eq!(covered(&mut native), waits, "a network forgotten");
+    }
+    asks_to_end_away(&app, &mut native);
+    assert!(covered(&mut native), "a founding given up");
+}
+
 #[gpui_kit::test]
 fn a_window_stands_on_the_ground_it_is_to_be_drawn_on(cx: &mut TestAppContext) {
     use crate::backend::Appearance;

@@ -69,6 +69,10 @@ impl TeardownState {
         self.walk.as_ref()?.as_ref().ok()
     }
 
+    pub fn waits_on_a_yes(&self) -> bool {
+        matches!(self.phase(), Phase::Confirming | Phase::Waiting)
+    }
+
     pub fn phase(&self) -> Phase {
         let walk = match (&self.ends, &self.walk) {
             (None, _) => return Phase::Closed,

@@ -4,8 +4,9 @@
 use super::spotlight::{Arranges, AskDrawn, AskNetwork, ForTheView, Mode, OnOffer, SpotlightState};
 use super::spotlight_view::{Choice, SpotlightView};
 use super::{
-    Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached, Screen,
-    Session, SettingsPage, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
+    Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Questions, Rail, Reached,
+    Screen, Session, SettingsPage, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows,
+    listed,
 };
 use crate::runtime::menus::ProgramRow;
 use crate::runtime::notify::Permission;
@@ -106,6 +107,7 @@ pub(crate) struct OverlayDrawn {
     pub(crate) spotlight: Option<SpotlightList>,
     pub(crate) ask: Option<AskDrawn>,
     pub(crate) login_ask: bool,
+    pub(crate) question_may_be_covered: bool,
 }
 
 /// The entities a window's overlay layer is derived from.
@@ -113,6 +115,7 @@ pub(crate) struct OverlayDrawn {
 pub(crate) struct OverlaySources {
     pub(crate) windows: WeakEntity<Windows>,
     pub(crate) front_console: Entity<Slice<Option<crate::shell::WindowKey>>>,
+    pub(crate) questions: Entity<Slice<Questions>>,
     pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
     pub(crate) asked_nets: Entity<super::nets::AskedNets>,
     pub(crate) spotlight: Entity<Spotlight>,
@@ -140,6 +143,14 @@ pub(crate) struct OverlaySources {
 
 impl OverlaySources {
     fn drawn(&self, reads: &Reads) -> OverlayDrawn {
+        let questions = reads.read(&self.questions).get();
+        OverlayDrawn {
+            question_may_be_covered: questions.another_may_cover.contains(&self.key),
+            ..self.opened(reads)
+        }
+    }
+
+    fn opened(&self, reads: &Reads) -> OverlayDrawn {
         let Some(open) = *reads.read(&self.overlays).get() else {
             return OverlayDrawn {
                 login_ask: self.asks_login(reads),
@@ -185,7 +196,7 @@ impl OverlaySources {
             }),
             spotlight: list,
             ask,
-            login_ask: false,
+            ..OverlayDrawn::default()
         }
     }
 

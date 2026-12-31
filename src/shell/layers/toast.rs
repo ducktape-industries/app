@@ -1,6 +1,6 @@
-//! What a window says of the node and of what a person pressed. A node only a press brings back, where the
-//! window's chrome does not say it, and what failed (until it was read or is dismissed) stand under the title bar,
-//! the page beginning under them; what was done passes over the page, moving nothing and taking no press.
+//! What a window says of the node and of what a person pressed. A node only a press brings back, where the chrome
+//! doesn't say it, and what failed (until read or dismissed) stand under the title bar, the page beginning under them;
+//! what was done passes over the page and takes no press. Beside a question the first is cut short, the last not shown.
 
 use super::super::WindowKey;
 use super::super::entities::{
@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 const GUTTER: f32 = 18.;
 const EDGE: f32 = 1.5;
+const LINES_BESIDE_A_QUESTION: usize = 6;
 
 /// Where in its window the notices' column lies: its width, and how far in from its left the
 /// window's own buttons reach.
@@ -69,7 +70,8 @@ impl Notices {
     pub(in crate::shell) fn passing(&self, cx: &App) -> Option<Div> {
         let drawn = self.drawn.read(cx).get();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
-        (!drawn.passing.is_empty()).then(|| passing(drawn.passing.said(Tongue::of(cx)), &ink))
+        let is_said = !drawn.passing.is_empty() & !drawn.waits_on_a_yes;
+        is_said.then(|| passing(drawn.passing.said(Tongue::of(cx)), &ink))
     }
 }
 
@@ -124,6 +126,7 @@ impl Standing {
             lost,
             standing,
             motion,
+            waits_on_a_yes,
             ..
         } = asked.drawn.clone();
         let row = |id: &'static str| {
@@ -141,7 +144,13 @@ impl Standing {
                 .border_b(px(EDGE))
                 .border_color(ink.ink)
         };
-        let text = |said: Words| sans(400, BODY).flex_1().min_w_0().child(said);
+        let text = |said: Words| {
+            let line = sans(400, BODY).flex_1().min_w_0().child(said);
+            match waits_on_a_yes {
+                true => line.line_clamp(LINES_BESIDE_A_QUESTION).text_ellipsis(),
+                false => line,
+            }
+        };
         let lost = lost.map(|(network, link)| {
             let (why, next) = link.away(&network, t);
             let kept = Link::stays_here(t);

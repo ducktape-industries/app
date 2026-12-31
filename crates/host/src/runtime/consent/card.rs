@@ -12,10 +12,12 @@ use crate::theme::hsla as color;
 use design::type_scale::{Set, Step};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px, relative, svg,
+    AccessibleAction, App, Bounds, Canvas, ClickEvent, Div, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    ParentElement as _, Pixels, Point, RenderOnce, Role, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, relative, svg,
 };
+use std::rc::Rc;
 
 /// What a person answers the card with.
 #[derive(Clone, Copy)]
@@ -25,6 +27,12 @@ pub enum Hand {
     Finger {
         letters: f32,
     },
+}
+
+/// Which question the card holds: nothing one kept, the keys among it, goes over to the next.
+pub struct Question {
+    pub known_as: ElementId,
+    pub is_in_sight: bool,
 }
 
 /// The card's measures: a pointer's, or a finger's.
@@ -83,9 +91,9 @@ impl Sizes {
 
 /// What is asked, as tall as its words or as the room left them, its scrollbar over its edge.
 #[derive(IntoElement)]
-struct Asked(Stateful<Div>);
+struct Said(Stateful<Div>);
 
-impl RenderOnce for Asked {
+impl RenderOnce for Said {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scroll = window.use_keyed_state("consent-scroll", cx, |_, _| ScrollHandle::default());
         let scroll = scroll.read(cx).clone();
@@ -162,13 +170,150 @@ impl RenderOnce for Exact {
     }
 }
 
-pub fn counts(click: &ClickEvent) -> bool {
-    click.click_count() == 1
+/// How a hand came to the verb since it stands where it does.
+#[derive(Default)]
+struct Came {
+    at: Option<Bounds<Pixels>>,
+    is_in_sight: bool,
+    knows_the_pointer: bool,
+    by_hand: bool,
+    brought_in_sight: bool,
+}
+
+impl Came {
+    fn takes_a_press(&self) -> bool {
+        self.at.is_none() | self.by_hand
+    }
+
+    fn stands(&mut self, at: Bounds<Pixels>, is_in_sight: bool, window: &Window) {
+        let has_moved = self.at.replace(at) != Some(at);
+        let turned = std::mem::replace(&mut self.is_in_sight, is_in_sight) != is_in_sight;
+        if !(has_moved | turned) {
+            return;
+        }
+        let was_brought = std::mem::take(&mut self.brought_in_sight) & is_in_sight & !has_moved;
+        if !was_brought {
+            self.by_hand = !at.contains(&window.mouse_position());
+        }
+        self.knows_the_pointer =
+            was_brought | (has_moved & is_in_sight & window.is_window_hovered());
+    }
+
+    fn sees(&mut self, pointer: Point<Pixels>, is_a_finger: bool) {
+        let is_on_it = self.at.is_some_and(|at| at.contains(&pointer));
+        let came_up_under_it = is_on_it & !self.knows_the_pointer & !is_a_finger;
+        self.by_hand = (self.by_hand | !is_on_it) & !came_up_under_it;
+        self.knows_the_pointer = true;
+    }
+
+    fn is_pressed(&mut self, is_a_finger: bool) {
+        if !self.is_in_sight {
+            self.by_hand |= is_a_finger;
+            self.brought_in_sight = self.by_hand;
+        }
+    }
+
+    fn is_left(&mut self) {
+        self.knows_the_pointer &= self.is_in_sight;
+    }
+
+    fn counts(&mut self, click: &ClickEvent, is_a_finger: bool) -> bool {
+        let is_a_key = matches!(click, ClickEvent::Keyboard(_));
+        let came = self.by_hand | is_a_key;
+        self.by_hand |= is_a_finger;
+        came & (click.click_count() == 1)
+    }
+}
+
+fn told(came: &Entity<Came>, cx: &mut App, of: impl FnOnce(&mut Came)) {
+    came.update(cx, |came, cx| {
+        let took = came.takes_a_press();
+        of(came);
+        if took != came.takes_a_press() {
+            cx.notify();
+        }
+    });
+}
+
+fn follows(came: &Entity<Came>, is_in_sight: bool) -> Canvas<()> {
+    let [stands, moved, pressed, left] = std::array::from_fn(|_| came.clone());
+    canvas(
+        move |at, window, cx| {
+            let took = stands.read(cx).takes_a_press();
+            let takes = stands.update(cx, |came, _| {
+                came.stands(at, is_in_sight, window);
+                came.takes_a_press()
+            });
+            if took != takes {
+                cx.defer(move |cx| stands.update(cx, |_, cx| cx.notify()));
+            }
+        },
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase.capture() {
+                    let is_a_finger = window.last_input_was_touch();
+                    told(&moved, cx, |came| came.sees(event.position, is_a_finger));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase.capture() {
+                    let is_a_finger = window.last_input_was_touch();
+                    told(&pressed, cx, |came| {
+                        came.sees(event.position, is_a_finger);
+                        came.is_pressed(is_a_finger);
+                    });
+                }
+            });
+            window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                if phase.capture() {
+                    told(&left, cx, Came::is_left);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset(px(-1.))
+}
+
+/// The verb, an outline until a hand came to it: a view chooses when its question comes up under one.
+#[derive(IntoElement)]
+struct Yes {
+    verb: Words,
+    ground: design::Color,
+    is_in_sight: bool,
+    sizes: Sizes,
+    palette: design::Palette,
+    approved: Rc<dyn Fn(&mut App)>,
+}
+
+impl RenderOnce for Yes {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let came = window.use_keyed_state("consent-came", cx, |_, _| Came::default());
+        let ground = Some(self.ground).filter(|_| came.read(cx).takes_a_press());
+        let follows = follows(&came, self.is_in_sight);
+        let (pressed, read) = (self.approved.clone(), self.approved);
+        let fills = self.sizes.spread & !self.sizes.stacked;
+        let run = move |click: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let is_a_finger = window.last_input_was_touch();
+            let mut counts = false;
+            told(&came, cx, |came| counts = came.counts(click, is_a_finger));
+            if counts {
+                pressed(cx)
+            }
+        };
+        let (id, sizes) = ("consent-approve", &self.sizes);
+        button(id, self.verb, sizes, self.palette, ground, run)
+            .relative()
+            .when(fills, |verb| verb.flex_1())
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| read(cx))
+            .child(follows)
+    }
 }
 
 /// The card for `said`: Cancel answers no (`answer(false)`), the verb `approved`. Said in each language the app brings,
 /// it holds no network's words.
 pub fn card(
+    question: Question,
     said: &InEach<Card>,
     hand: Hand,
     palette: design::Palette,
@@ -222,24 +367,20 @@ pub fn card(
         &sizes,
         palette,
         None,
-        move |_, cx| answer(false, cx),
+        move |_, _, cx| answer(false, cx),
     );
     let ground = match said.danger {
         true => palette.danger,
         false => palette.primary,
     };
-    let verb = button(
-        "consent-approve",
-        said.verb,
-        &sizes,
+    let verb = Yes {
+        verb: said.verb,
+        ground,
+        is_in_sight: question.is_in_sight,
+        sizes,
         palette,
-        Some(ground),
-        move |click, cx| {
-            if counts(click) {
-                approved(cx)
-            }
-        },
-    );
+        approved: Rc::new(approved),
+    };
     let mut buttons = div()
         .flex_none()
         .flex()
@@ -249,15 +390,15 @@ pub fn card(
         (true, _) => buttons.flex_col().child(verb).child(cancel),
         (false, true) => buttons
             .child(cancel.w(relative(1. / 3.)).flex_none())
-            .child(verb.flex_1()),
+            .child(verb),
         (false, false) => buttons.justify_end().child(cancel).child(verb),
     };
     div()
-        .id("consent-card")
+        .id(question.known_as)
         .min_h_0()
         .flex()
         .flex_col()
-        .child(Asked(
+        .child(Said(
             said_in
                 .flex_grow(1.)
                 .min_h_0()
@@ -322,7 +463,7 @@ fn button(
     sizes: &Sizes,
     palette: design::Palette,
     ground: Option<design::Color>,
-    run: impl Fn(&ClickEvent, &mut App) + 'static,
+    run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let (edge, ink) = match ground {
         Some(ground) => (ground, palette.background),
@@ -342,9 +483,9 @@ fn button(
         .when_some(ground, |button, ground| button.bg(color(ground)))
         .text_color(color(ink))
         .cursor_pointer()
-        .on_press(move |click, _, cx| {
+        .on_press(move |click, window, cx| {
             cx.stop_propagation();
-            run(click, cx)
+            run(click, window, cx)
         })
         .child(
             div()

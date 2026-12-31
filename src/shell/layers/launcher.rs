@@ -22,8 +22,8 @@
 //! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, AccountStep, Entities, Founding, Known, Net, NetworkShown, Observed, Overlay,
-    Overlays, Prefs, Progress, Screen, Session, Slice, Teardown, WayBack, Windows,
+    Account, AccountStep, Entities, Founding, Known, Net, Observed, Overlay, Overlays, Prefs,
+    Progress, Screen, Session, Slice, Teardown, WayBack, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -378,7 +378,6 @@ pub(in crate::shell) struct LauncherLayer {
     asks_names: bool,
     choices: founding::Choices,
     arranging: bool,
-    forgets: Option<NetworkShown>,
     _subscriptions: [Subscription; 8],
 }
 
@@ -588,7 +587,6 @@ impl LauncherLayer {
             asks_names: false,
             choices: founding::Choices::new(cx),
             arranging: false,
-            forgets: None,
             _subscriptions: subscriptions,
         };
         this.draw_figure(cx);
@@ -671,7 +669,7 @@ impl LauncherLayer {
         if was == now {
             return;
         }
-        self.forgets = None;
+        (self.overlays).update(cx, |overlays, cx| overlays.ask_in_the_launcher(None, cx));
         if was == Screen::Desk {
             self.draw_figure(cx);
         }

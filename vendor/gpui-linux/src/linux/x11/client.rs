@@ -1943,6 +1943,11 @@ impl X11Client {
             .chunks_exact(4)
             .filter_map(|chunk| chunk.try_into().ok().map(u32::from_ne_bytes))
             .collect::<Vec<xproto::Window>>();
+        let is_on_the_screen = |window: xproto::Window| {
+            let asked = state.xcb_connection.get_window_attributes(window).ok();
+            let told = asked.and_then(|asked| asked.reply().ok());
+            told.is_some_and(|told| told.map_state == xproto::MapState::VIEWABLE)
+        };
 
         let mut handles = Vec::new();
 
@@ -1952,7 +1957,7 @@ impl X11Client {
         for window_ref in window_ids
             .iter()
             .rev()
-            .filter_map(|&win| state.windows.get(&win))
+            .filter_map(|&win| state.windows.get(&win).filter(|_| is_on_the_screen(win)))
         {
             handles.push(window_ref.handle());
         }

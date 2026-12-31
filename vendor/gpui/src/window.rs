@@ -1942,6 +1942,7 @@ pub struct Window {
     next_move: Option<(Duration, Task<()>)>,
     /// What there is to show since the window was last shown.
     changed: Changed,
+    shows_nothing: bool,
     drawn_by: Option<DrawnBy>,
     pub(crate) views_drawn: usize,
     tries: Tries,
@@ -3212,6 +3213,7 @@ impl Window {
             move_is_due,
             next_move: None,
             changed: Changed::Whole,
+            shows_nothing: false,
             drawn_by: None,
             views_drawn: 0,
             tries: Tries::default(),
@@ -4337,6 +4339,16 @@ impl Window {
             .set_background_appearance(background_appearance);
     }
 
+    /// Shows nothing of what is drawn, or shows it again as it stands by then. The window is drawn all the
+    /// while, so what its elements keep stays. With a transparent background there is nothing of it to see.
+    pub fn set_shows_nothing(&mut self, shows_nothing: bool) {
+        if mem::replace(&mut self.shows_nothing, shows_nothing) != shows_nothing {
+            self.changed = Changed::Whole;
+            self.needs_present.set(true);
+            self.refresh();
+        }
+    }
+
     /// Mark the window as dirty at the platform level.
     pub fn set_window_edited(&mut self, edited: bool) {
         self.platform_window.set_edited(edited);
@@ -5058,7 +5070,11 @@ impl Window {
         let timed = Timed::begin(self.show_teller.take());
         let viewport_size = self.viewport_size.scale(self.scale_factor);
         let changed = mem::take(&mut self.changed).boxes(viewport_size);
-        let scene = &mut self.rendered_frame.scene;
+        let mut nothing = Scene::default();
+        let scene = match self.shows_nothing {
+            true => &mut nothing,
+            false => &mut self.rendered_frame.scene,
+        };
         #[cfg(any(test, feature = "test-support"))]
         scene.settle();
         let is_shown =
@@ -10499,6 +10515,45 @@ mod tests {
             .update(cx, |_, window, _| window.bounds().size)
             .unwrap();
         assert_eq!(opened_size, new_size);
+    }
+
+    #[gpui::test]
+    fn a_window_that_shows_nothing_is_drawn_all_the_while(cx: &mut TestAppContext) {
+        struct Filled(usize);
+
+        impl Render for Filled {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0 += 1;
+                div().size_full().bg(crate::black())
+            }
+        }
+
+        let window = cx.add_window(|_, _| Filled(0));
+        let platform_window = cx.test_window(window.into());
+        let shown = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            platform_window.simulate_frame_request(RequestFrameOptions::default());
+            let draws = cx
+                .update(|cx| window.read_with(cx, |view, _| view.0))
+                .unwrap();
+            (platform_window.primitives_shown(), draws)
+        };
+        let shows_nothing = |shows_nothing: bool, cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, _| window.set_shows_nothing(shows_nothing))
+                .unwrap()
+        };
+        let (whole, _) = shown(cx);
+        assert!(whole > 0);
+
+        shows_nothing(true, cx);
+        let (nothing, before) = shown(cx);
+        assert_eq!(nothing, 0);
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        assert_eq!(shown(cx), (0, before + 1));
+
+        shows_nothing(false, cx);
+        assert_eq!(shown(cx).0, whole);
     }
 
     #[gpui::test]

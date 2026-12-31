@@ -43,7 +43,7 @@ mod card;
 mod words;
 pub use apps::{Itself, called};
 #[cfg(feature = "ui")]
-pub use card::{Hand, card, counts};
+pub use card::{Hand, Question, card};
 pub use words::{
     Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
     filled_field, identity_of, inviting, names_of, opening, outside_grant, sharing,

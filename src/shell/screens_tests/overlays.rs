@@ -517,6 +517,50 @@ fn to_approve(native: &mut VisualTestContext) {
     }
 }
 
+fn comes_to_approve(native: &mut VisualTestContext) -> gpui_kit::Point<Pixels> {
+    let at = bar_button(native, "consent-approve");
+    let beside = gpui_kit::point(px(1.), px(1.));
+    for passes in [beside, at] {
+        native.simulate_mouse_move(passes, None, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+    }
+    at
+}
+
+fn read_and_pressed(name: &str, native: &mut VisualTestContext) {
+    use gpui_kit::accesskit;
+    native.update(|window, _| window.simulate_a11y());
+    native.update(draw);
+    native.update(|window, cx| {
+        let tree = window.sent_a11y_tree().expect("a tree");
+        let is_it = |node: &accesskit::Node| node.label() == Some(name);
+        let mut nodes = tree.nodes.iter();
+        let found = nodes.find(|(_, node)| (node.role() == accesskit::Role::Button) & is_it(node));
+        let press = accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: found.map(|(id, _)| *id).expect("the button is told"),
+            data: None,
+        };
+        window.simulate_a11y_action(press, cx);
+    });
+    native.run_until_parked();
+}
+
+fn taps(at: gpui_kit::Point<Pixels>, native: &mut VisualTestContext) {
+    use gpui_kit::{TouchEvent, TouchPhase};
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        native.simulate_event(TouchEvent {
+            phase,
+            position: at,
+            ..Default::default()
+        });
+    }
+    let a_moment = std::time::Duration::from_secs(1);
+    native.executor().advance_clock(a_moment);
+    native.update(draw);
+}
+
 fn answered(told: &mut consent::Told) -> Option<bool> {
     futures::FutureExt::now_or_never(told.answer()).flatten()
 }
@@ -579,7 +623,7 @@ fn a_card_stands_in_the_window_its_view_has_and_hears_escape_and_approve_there(
     assert!(!shows(&mut window, here), "the card stayed on Escape");
 
     let mut told = asked(&mut native);
-    let at = bar_button(&mut window, "consent-approve");
+    let at = comes_to_approve(&mut window);
     window.simulate_click(at, gpui_kit::Modifiers::none());
     window.run_until_parked();
     assert!(approved(&mut told), "Approve did not answer its own ask");
@@ -587,6 +631,72 @@ fn a_card_stands_in_the_window_its_view_has_and_hears_escape_and_approve_there(
     assert!(waits(Some(0)), "the console's ask was answered too");
     assert!(shows(&mut native, elsewhere));
     drop(other);
+}
+
+#[gpui_kit::test]
+fn a_press_answers_no_question_another_window_may_lie_over(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    let _call = popped_out("consent-covers", &view, &mut native);
+    let mut told = ask(&view, &mut native, "chat", "chat asks to suspend agent #3.");
+    let at = comes_to_approve(&mut native);
+    let mut pressed = |native: &mut VisualTestContext| {
+        native.simulate_click(at, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+        answered(&mut told)
+    };
+
+    assert_eq!(pressed(&mut native), None, "answered from behind the call");
+    let (front, console) = app
+        .windows
+        .read_with(&native, |windows, _| (windows.front(), windows.console()));
+    assert_eq!(
+        front, console,
+        "the press did not bring the question forward"
+    );
+    native.update(|window, _| window.refresh());
+    native.run_until_parked();
+    assert_eq!(
+        pressed(&mut native),
+        None,
+        "answered before it was seen in front"
+    );
+    native.update(|window, cx| _ = window.simulate_next_frame(cx));
+    native.run_until_parked();
+    assert_eq!(pressed(&mut native), Some(true));
+}
+
+fn tabs_to(name: &str, native: &mut VisualTestContext) {
+    let button = Some((Role::Button, name.to_owned()));
+    for _ in 0..20 {
+        native.simulate_keystrokes("tab");
+        if native.update(focused_node) == button {
+            return;
+        }
+    }
+    panic!("no Tab came to {name}");
+}
+
+#[gpui_kit::test]
+fn a_key_answers_no_question_another_window_may_lie_over(cx: &mut TestAppContext) {
+    use crate::shell::layers::tests::press;
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = entities(&view, &mut native);
+    super::keeps_away(&app, &mut native);
+    let _call = popped_out("forget-covers", &view, &mut native);
+    let networks = Overlay::Settings(SettingsPage::Networks);
+    show(&view, &mut native, Some(networks));
+    press("Open away", &mut native);
+    press("Forget away", &mut native);
+    tabs_to("Forget this network", &mut native);
+    let mut pressed = || {
+        key(&mut native, true, false);
+        key(&mut native, false, false);
+        native.run_until_parked();
+        super::kept_networks(&app, &native)
+    };
+    assert_eq!(pressed(), ["away"], "forgotten from behind the call");
+    assert_eq!(pressed(), [""; 0], "the question is in sight now");
 }
 
 #[gpui_kit::test]
@@ -759,9 +869,11 @@ fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) 
     });
     let approve = find(&nodes, "Button", "Approve");
     let at = |n: usize| approve["bounds"][n].as_f64().unwrap() as f32;
+    let none = gpui_kit::Modifiers::none();
+    card.simulate_mouse_move(gpui_kit::Point::default(), None, none);
     card.simulate_click(
         gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
-        gpui_kit::Modifiers::none(),
+        none,
     );
     card.run_until_parked();
     assert!(
@@ -853,7 +965,7 @@ fn approve_takes_no_click_that_carries_on_a_count_or_enter_on_the_card(cx: &mut 
     let mut told = consent::queue("chat", 0, saying(said)).expect("queued");
     sync(&view, &mut native);
     assert!(shows(&mut native, said));
-    let at = bar_button(&mut native, "consent-approve");
+    let at = comes_to_approve(&mut native);
     let none = gpui_kit::Modifiers::none();
     second_click(&mut native, at);
     key(&mut native, true, false);
@@ -950,6 +1062,7 @@ fn a_click_begun_before_the_card_opened_does_not_approve_it(cx: &mut TestAppCont
         consent::front().is_some(),
         "a press from before answered it"
     );
+    let at = comes_to_approve(&mut native);
     native.simulate_click(at, none);
     assert!(approved(&mut told), "a click on the card approves it");
 }
@@ -993,9 +1106,104 @@ fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
         fronts(third),
         "an Enter begun on the old card answered the new one"
     );
+    key(&mut native, true, false);
+    key(&mut native, false, false);
+    assert!(
+        fronts(third),
+        "the keys went from one card's Approve to the next one's"
+    );
 
+    let at = comes_to_approve(&mut native);
     native.simulate_click(at, none);
     assert!(approved(&mut third_told), "a click on the card approves it");
+}
+
+#[gpui_kit::test]
+fn a_question_that_comes_up_under_a_press_is_not_answered_by_it(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    super::activate(&mut native);
+    let mut first = ask(&view, &mut native, "chat", "chat asks to suspend agent #3.");
+    let mut next = ask(
+        &view,
+        &mut native,
+        "forge",
+        "forge asks to revoke agent #4.",
+    );
+    let at = comes_to_approve(&mut native);
+    let mut pressed = |told: &mut consent::Told| {
+        native.update(draw);
+        native.simulate_click(at, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+        answered(told)
+    };
+    assert_eq!(pressed(&mut first), Some(true));
+    for nth in 1..4 {
+        assert_eq!(pressed(&mut next), None, "press {nth} was for the first");
+    }
+
+    drop(next);
+    sync(&view, &mut native);
+    let mut under = ask(&view, &mut native, "chat", "chat asks to suspend agent #3.");
+    let mut pressed = |native: &mut VisualTestContext| {
+        native.update(draw);
+        native.simulate_click(at, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+        answered(&mut under)
+    };
+    assert_eq!(pressed(&mut native), None, "drawn where the pointer rests");
+    comes_to_approve(&mut native);
+    assert_eq!(
+        pressed(&mut native),
+        Some(true),
+        "once the person came to it"
+    );
+}
+
+#[gpui_kit::test]
+fn a_finger_answers_a_question_under_it_with_its_next_tap(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    super::activate(&mut native);
+    let said = "chat asks to suspend agent #3.";
+    let told = ask(&view, &mut native, "chat", said);
+    let at = bar_button(&mut native, "consent-approve");
+    drop(told);
+    sync(&view, &mut native);
+    taps(at, &mut native);
+
+    let mut told = ask(&view, &mut native, "chat", said);
+    native.update(draw);
+    taps(at, &mut native);
+    assert_eq!(answered(&mut told), None, "it went on tapping there");
+    taps(at, &mut native);
+    assert_eq!(answered(&mut told), Some(true));
+
+    taps(gpui_kit::point(px(1.), px(1.)), &mut native);
+    let mut told = ask(&view, &mut native, "chat", said);
+    native.update(draw);
+    taps(at, &mut native);
+    assert_eq!(answered(&mut told), Some(true), "it came from elsewhere");
+}
+
+#[gpui_kit::test]
+fn a_reader_answers_a_question_once_it_is_in_sight(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    super::activate(&mut native);
+    let mut told = ask(&view, &mut native, "chat", "chat asks to suspend agent #3.");
+    read_and_pressed("Approve", &mut native);
+    assert_eq!(answered(&mut told), Some(true), "a reader has no pointer");
+
+    let _call = popped_out("consent-read", &view, &mut native);
+    let mut told = ask(&view, &mut native, "chat", "chat asks to revoke agent #4.");
+    read_and_pressed("Approve", &mut native);
+    assert_eq!(answered(&mut told), None, "it lies under the call");
+    let (front, console) = app
+        .windows
+        .read_with(&native, |windows, _| (windows.front(), windows.console()));
+    assert_eq!(front, console, "it was not brought in sight");
+    native.update(draw);
+    read_and_pressed("Approve", &mut native);
+    assert_eq!(answered(&mut told), Some(true));
 }
 
 /// scout stops for good, as identity says it and `chat` asks it.

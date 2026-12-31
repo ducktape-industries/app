@@ -118,3 +118,9 @@ Published sources and the Apache-2.0 license retained.
   Files: `Cargo.toml`, `src/linux/platform.rs`, `src/linux/power.rs`.
   Tests: `monitors_profiles_and_service_restarts`, for the calls that changed. No test
   refuses an older zbus: `.forge/workflows/known-holes.toml` names one.
+- **On X11 the order of the windows holds those on the screen alone.** `window_stack` read `_NET_CLIENT_LIST_STACKING`
+  as it is, and some window managers (i3) keep a window of another workspace in it, over the one in use, while only the
+  frame around it is unmapped. A window that isn't viewable is left out, so who asks what lies over a window hears of
+  what a person can see there.
+  Files: `src/linux/x11/client.rs`.
+  Tests: none, it needs an X server.

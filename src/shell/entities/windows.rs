@@ -9,8 +9,8 @@ use super::consoles::{Console, Consoles, Form, Trying, signed_in};
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
-    Overlays, Popped, SeatSlot, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight,
-    WindowEntities, spawn_on_runtime,
+    Overlays, Popped, Screen, SeatSlot, Session, SessionEvent, SettingsPage, Shared, Slice,
+    Spotlight, WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry, OpensIn};
 use crate::runtime::{ItemAsked, Seat, WindowKey};
@@ -34,7 +34,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, EntityId,
     EventEmitter, PictureHold, Pixels, Size, Subscription, Task, WeakEntity, Window, WindowBounds,
-    WindowHandle, WindowId, px, size,
+    WindowDecorations, WindowHandle, WindowId, px, size,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -105,6 +105,13 @@ pub(crate) struct OpenedUp;
 
 impl EventEmitter<OpenedUp> for Windows {}
 
+/// The windows where the app waits on the person's yes, and which of them another window may lie over.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Questions {
+    pub(crate) asked_in: BTreeSet<WindowKey>,
+    pub(crate) another_may_cover: BTreeSet<WindowKey>,
+}
+
 pub(crate) struct Windows {
     common: Common,
     consoles: Consoles,
@@ -124,10 +131,11 @@ pub(crate) struct Windows {
     /// Each window's own entities, made as the window is asked for and
     /// dropped as it closes.
     by_window: BTreeMap<WindowKey, WindowEntities>,
-    followed: BTreeMap<WindowKey, [Subscription; 2]>,
+    followed: BTreeMap<WindowKey, [Subscription; 4]>,
     covered: Vec<Covered>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
+    shown_in_front: Option<WindowKey>,
     last_window_in_front: Option<WindowKey>,
     spotlight: Entity<Spotlight>,
     spotlight_view: Entity<super::SpotlightView>,
@@ -137,6 +145,9 @@ pub(crate) struct Windows {
     /// The windows kept above other apps' windows, once the platform took
     /// it (`set_on_top`).
     on_top: BTreeSet<WindowKey>,
+    give_way: BTreeSet<WindowKey>,
+    question_in_front: Option<WindowKey>,
+    questions: Entity<Slice<Questions>>,
     /// Keep on Top asked of a window still opening: told once it has.
     pending_on_top: BTreeMap<WindowKey, bool>,
     pending_swap: BTreeSet<WindowKey>,
@@ -350,6 +361,27 @@ fn taking(layout: &Layout, program: &'static str, seat: layout::Seat) -> Option<
     pane.map(|pane| pane.instance)
 }
 
+fn told_above(handle: AnyWindowHandle, on: bool, cx: &mut App) -> bool {
+    match handle.update(cx, |_, window, _| windows::keep_above(window, on)) {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            tracing::error!(target: "ducktape::app", reason = "keep_on_top_failed", %error, on, "the window could not be kept on top");
+            false
+        }
+        Err(_window_closed) => false,
+    }
+}
+
+fn stands_aside(handle: AnyWindowHandle, aside: bool, is_spotlight: bool, cx: &mut App) {
+    let frame = framed(is_spotlight | aside).unwrap_or(WindowDecorations::Server);
+    let _ = handle.update(cx, |_, window, _| windows::step_aside(window, aside, frame));
+}
+
+fn framed(by_itself: bool) -> Option<WindowDecorations> {
+    let itself = by_itself && cfg!(target_os = "linux");
+    itself.then_some(WindowDecorations::Client)
+}
+
 pub(super) fn next_window(
     order: &[WindowKey],
     from: WindowKey,
@@ -423,6 +455,7 @@ impl Windows {
             followed: BTreeMap::new(),
             covered: Vec::new(),
             front: None,
+            shown_in_front: None,
             last_window_in_front: None,
             spotlight: cx.new(|_| Spotlight::default()),
             spotlight_view,
@@ -430,6 +463,9 @@ impl Windows {
             #[cfg(test)]
             handed_back: 0,
             on_top: BTreeSet::new(),
+            give_way: BTreeSet::new(),
+            question_in_front: None,
+            questions: cx.new(|_| Slice::new(Questions::default())),
             pending_on_top: BTreeMap::new(),
             pending_swap: BTreeSet::new(),
             moved_out: BTreeSet::new(),
@@ -481,6 +517,7 @@ impl Windows {
                 .update(cx, |slice, cx| _ = slice.set(console, cx));
             this.says_whether_one_is_in_sight(cx);
             this.says_which_network_is_in_front(cx);
+            this.keep_questions_in_sight(cx);
         }));
         tell_own_pages(cx);
         let settings = this.settings.clone();
@@ -489,6 +526,7 @@ impl Windows {
                 if settings.read(cx).get().is_none() {
                     this.close_settings(cx);
                 }
+                this.keep_questions_in_sight(cx);
             }));
         let spotlight = this.spotlight.clone();
         (this.subscriptions)
@@ -1460,7 +1498,9 @@ impl Windows {
             root,
             dot_drawn,
             toast: super::ToastSources {
+                key,
                 kind,
+                questions: self.questions.clone(),
                 toast: self.common.toast.clone(),
                 session: net.session.clone(),
                 rail: net.rail.clone(),
@@ -1558,8 +1598,14 @@ impl Windows {
                 this.hand_back_from(key);
                 this.remove(key, cx);
             }
+            this.keep_questions_in_sight(cx);
         });
-        self.followed.insert(key, [desk_moved, overlays_moved]);
+        let drawn_moved = cx.observe(&own.overlay, |this, _, cx| this.keep_questions_in_sight(cx));
+        let ending_moved = cx.observe(&own.net.teardown, |this, _, cx| {
+            this.keep_questions_in_sight(cx)
+        });
+        self.followed
+            .insert(key, [desk_moved, overlays_moved, drawn_moved, ending_moved]);
         self.by_window.insert(key, own);
         self.set_front(key, cx);
     }
@@ -1645,8 +1691,7 @@ impl Windows {
                 (true, true) => gpui_kit::WindowKind::PopUp,
                 _ => gpui_kit::WindowKind::Normal,
             },
-            window_decorations: (spotlight && cfg!(target_os = "linux"))
-                .then_some(gpui_kit::WindowDecorations::Client),
+            window_decorations: framed(spotlight),
             icon: image::RgbaImage::from_raw(
                 128,
                 128,
@@ -1779,6 +1824,7 @@ impl Windows {
             });
         }
         self.activate_starting(cx);
+        self.shown_in_front = None;
         if self.floats.contains_key(&key) {
             self.watch_float(key, handle, cx);
         }
@@ -1844,10 +1890,74 @@ impl Windows {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Subscription {
-        self.activation(key, window.is_window_active(), cx);
+        self.front_moved(key, window, cx);
         cx.observe_window_activation(window, move |this, window, cx| {
-            this.activation(key, window.is_window_active(), cx)
+            this.front_moved(key, window, cx)
         })
+    }
+
+    fn front_moved(&mut self, key: WindowKey, window: &mut Window, cx: &mut Context<Self>) {
+        let active = window.is_window_active();
+        self.activation(key, active, cx);
+        if active {
+            self.looks_whether_in_sight(key, window, cx);
+        }
+    }
+
+    pub(crate) fn bring_in_sight(&self, key: WindowKey, cx: &mut Context<Self>) {
+        let Some(handle) = self.handles.get(&key).copied() else {
+            return;
+        };
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                window.activate_window();
+                let _ = this.update(cx, |this, cx| this.looks_whether_in_sight(key, window, cx));
+            });
+        });
+    }
+
+    pub(crate) fn looks_whether_in_sight(
+        &self,
+        key: WindowKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_next_frame(window, move |this, window, cx| {
+            let is_new = this.front == Some(key) && this.shown_in_front != Some(key);
+            let comes = is_new && !this.lies_under_another(key, window, cx);
+            if comes {
+                this.shown_in_front = Some(key);
+                cx.notify();
+            }
+        });
+    }
+
+    fn lies_under_another(&self, key: WindowKey, window: &Window, cx: &mut App) -> bool {
+        let Some(order) = windows::front_to_back(cx) else {
+            return false;
+        };
+        let place = |handle| order.iter().position(|it| *it == handle);
+        let (own, lies) = (place(window.window_handle()), window.bounds());
+        let is_ahead = |handle: &AnyWindowHandle| {
+            own.is_none_or(|own| place(*handle).is_some_and(|place| place < own))
+        };
+        let others = (self.handles.iter())
+            .filter(|(other, _)| **other != key && !self.hidden.contains(other))
+            .map(|(_, handle)| *handle);
+        let ahead: Vec<AnyWindowHandle> = others.filter(is_ahead).collect();
+        ahead.into_iter().any(|other| {
+            let over_it = other.update(cx, |_, window, _| window.bounds().intersects(&lies));
+            over_it.unwrap_or(false)
+        })
+    }
+
+    pub(crate) fn another_may_cover(&self, key: WindowKey, cx: &App) -> bool {
+        self.questions
+            .read(cx)
+            .get()
+            .another_may_cover
+            .contains(&key)
     }
 
     fn watch_visibility(
@@ -1874,6 +1984,7 @@ impl Windows {
             false => self.hidden.insert(key),
         };
         if moved {
+            self.moved_beside_a_question(key, cx);
             cx.notify();
         }
     }
@@ -1888,7 +1999,18 @@ impl Windows {
         cx.observe_window_bounds(window, move |this, window, cx| {
             this.placed.insert(key, Seen::of(window, cx));
             this.keep(key, cx);
+            this.moved_beside_a_question(key, cx);
         })
+    }
+
+    fn moved_beside_a_question(&mut self, key: WindowKey, cx: &mut Context<Self>) {
+        let tells_order = !self.compositor_sizes;
+        let asks = (self.question_in_front).filter(|asks| tells_order & (*asks != key));
+        if let Some(asks) = asks {
+            self.shown_in_front = None;
+            self.bring_in_sight(asks, cx);
+            cx.notify();
+        }
     }
 
     fn activation(&mut self, key: WindowKey, active: bool, cx: &mut Context<Self>) {
@@ -1911,6 +2033,7 @@ impl Windows {
         }
         if front != self.front {
             self.front = front;
+            self.shown_in_front = None;
             self.popped_moved(cx);
             self.sync_menu(cx);
             cx.notify();
@@ -2030,18 +2153,14 @@ impl Windows {
             }
             return;
         };
+        let is_let_down = on && self.give_way.contains(&key);
+        if is_let_down {
+            return;
+        }
         let this = cx.entity().downgrade();
         cx.defer(move |cx| {
-            let told = handle.update(cx, |_, window, _| windows::keep_above(window, on));
-            match told {
-                Ok(Ok(())) => {
-                    let _ = this.update(cx, |this, cx| this.kept_on_top(key, on, cx));
-                }
-                Ok(Err(error)) => {
-                    tracing::error!(target: "ducktape::app", reason = "keep_on_top_failed", %error, on, "the window could not be kept on top");
-                }
-                // the window closed first
-                Err(_) => {}
+            if told_above(handle, on, cx) {
+                let _ = this.update(cx, |this, cx| this.kept_on_top(key, on, cx));
             }
         });
     }
@@ -2059,6 +2178,68 @@ impl Windows {
         self.keep(key, cx);
         // `DeskSeats` hears it: a floated view's pin follows
         cx.notify();
+    }
+
+    fn waits_on_a_yes(&self, key: WindowKey, cx: &App) -> bool {
+        let Some(own) = self.by_window.get(&key) else {
+            return false;
+        };
+        let ends_a_network = own.net.teardown.read(cx).get().waits_on_a_yes();
+        let founds = *own.net.screen.read(cx).get() == Screen::Founding;
+        let gives_up_founding = ends_a_network & founds & (own.kind == WindowKind::Console);
+        let asks_at_login = own.overlay.read(cx).get().login_ask;
+        let asks = |overlays: &Entity<Overlays>| {
+            let overlays = overlays.read(cx);
+            let networks = Some(Overlay::Settings(SettingsPage::Networks));
+            overlays.waits_on_a_yes() | (ends_a_network & (*overlays.get() == networks))
+        };
+        let holds_settings = own.kind == WindowKind::View(Content::Settings);
+        let in_settings = holds_settings && asks(&self.settings);
+        gives_up_founding | asks_at_login | in_settings | asks(&own.overlays)
+    }
+
+    fn keep_questions_in_sight(&mut self, cx: &mut Context<Self>) {
+        let asked_in: BTreeSet<WindowKey> = (self.by_window.keys().copied())
+            .filter(|key| self.waits_on_a_yes(*key, cx))
+            .collect();
+        let in_front = self.front.filter(|front| asked_in.contains(front));
+        let stand_aside = self.compositor_sizes;
+        let on_top = self.on_top.clone();
+        let lies_over = |key: &WindowKey| stand_aside | on_top.contains(key);
+        let give_way: BTreeSet<WindowKey> = (self.handles.keys().copied())
+            .filter(|key| in_front.is_some_and(|front| front != *key))
+            .filter(lies_over)
+            .collect();
+        let gave_way = std::mem::replace(&mut self.give_way, give_way.clone());
+        for key in gave_way.symmetric_difference(&give_way) {
+            let told = self.handles.get(key).filter(|_| lies_over(key));
+            if let Some(handle) = told.copied() {
+                let (is_to, is_spotlight) = (give_way.contains(key), self.is_spotlight(*key));
+                cx.defer(move |cx| match stand_aside {
+                    true => stands_aside(handle, is_to, is_spotlight, cx),
+                    false => _ = told_above(handle, !is_to, cx),
+                });
+            }
+        }
+        let has_others = self.by_window.len() > 1;
+        let asked = std::mem::replace(&mut self.question_in_front, in_front);
+        let moved = in_front != asked || !give_way.is_subset(&gave_way);
+        let comes = in_front.filter(|_| has_others & moved);
+        if comes.is_some() {
+            self.shown_in_front = None;
+        }
+        let another_may_cover = (asked_in.iter().copied())
+            .filter(|key| has_others & (self.shown_in_front != Some(*key)))
+            .collect();
+        let questions = Questions {
+            asked_in,
+            another_may_cover,
+        };
+        self.questions
+            .update(cx, |slice, cx| _ = slice.set(questions, cx));
+        if let Some(key) = comes {
+            self.bring_in_sight(key, cx);
+        }
     }
 
     /// The macOS Window menu's Keep on Top shows the front window's state:
@@ -2197,6 +2378,7 @@ impl Windows {
         super::OverlaySources {
             windows: cx.weak_entity(),
             front_console: self.front_console_window.clone(),
+            questions: self.questions.clone(),
             held_nets: self.nets.read(cx).slice(),
             asked_nets: self.nets.read(cx).asked(),
             spotlight: self.spotlight.clone(),
@@ -2804,6 +2986,7 @@ impl Windows {
         }
         if self.front == Some(key) {
             self.front = None;
+            self.shown_in_front = None;
         }
         self.popped_moved(cx);
         self.sync_menu(cx);

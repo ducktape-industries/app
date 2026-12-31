@@ -2,11 +2,11 @@
 //! `unseated`), a view's float halfway down its display's right edge
 //! (`down_the_right`), the launcher centred (`centered`), above other apps' windows or back among
 //! them (`keep_above`), on every Space (`join_all_spaces`); what one stands on until it is drawn
-//! (`stands_on`), and how one leaves the screen (`remove`). Opening one, and which are kept above,
-//! is `entities::Windows`'.
+//! (`stands_on`), and how one leaves the screen for a while (`step_aside`) or for good (`remove`).
+//! Opening one, and which are kept above, is `entities::Windows`'.
 
 use super::layout;
-use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Pixels, Point, Size, point, px, size};
 
 /// A pop-out's size where its view names none, and the desk's where no
 /// display answers for it to fill.
@@ -268,6 +268,31 @@ pub(in crate::shell) fn can_keep_above(cx: &gpui_kit::App) -> bool {
 
 pub(in crate::shell) fn compositor_sizes(cx: &gpui_kit::App) -> bool {
     cx.compositor_name() == "Wayland"
+}
+
+pub(in crate::shell) fn front_to_back(cx: &gpui_kit::App) -> Option<Vec<AnyWindowHandle>> {
+    #[cfg(test)]
+    if let Some(order) = FRONT_TO_BACK.with_borrow(Clone::clone) {
+        return Some(order);
+    }
+    cx.window_stack()
+}
+
+pub(in crate::shell) fn step_aside(
+    window: &mut gpui_kit::Window,
+    aside: bool,
+    frame: gpui_kit::WindowDecorations,
+) {
+    use gpui_kit::WindowBackgroundAppearance as Ground;
+    let nowhere: &[Bounds<Pixels>] = &[];
+    let (ground, takes) = match aside {
+        true => (Ground::Transparent, Some(nowhere)),
+        false => (Ground::Opaque, None),
+    };
+    window.set_background_appearance(ground);
+    window.set_input_region(takes);
+    window.request_decorations(frame);
+    window.set_shows_nothing(aside);
 }
 
 /// Tells the platform to keep `window` above other apps' windows, or to let
@@ -586,6 +611,12 @@ thread_local! {
 thread_local! {
     pub(in crate::shell) static RESIZABLE: std::cell::RefCell<Vec<(gpui_kit::WindowId, bool)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::shell) static FRONT_TO_BACK: std::cell::RefCell<Option<Vec<AnyWindowHandle>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]

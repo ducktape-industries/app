@@ -1170,11 +1170,19 @@ fn a_console_opens_while_the_one_in_front_asks_about_opening_at_login(cx: &mut T
         })
     };
     assert!(asks(first, cx), "a node runs here and nothing was asked");
+    let may_be_covered = |key: WindowKey, cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, cx| {
+            let own = windows.own(key).expect("its window");
+            own.overlay.read(cx).get().question_may_be_covered
+        })
+    };
+    assert!(!may_be_covered(first, cx), "it is the app's only window");
     let second = app.windows.update(cx, |windows, cx| {
         windows.open(WindowKind::Console, None, None, cx)
     });
     cx.run_until_parked();
     assert_eq!((asks(first, cx), asks(second, cx)), (false, true));
+    assert!(may_be_covered(second, cx), "asked before it was in front");
     login_item_for_test(false);
 }
 

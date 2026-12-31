@@ -3242,7 +3242,11 @@ impl Root {
         let colors = ducktape_host::theme::palette(cx);
         let letters = palette.letters().by();
         let hand = consent::Hand::Finger { letters };
-        let body = consent::card(&words, hand, colors, t, approved, answer);
+        let question = consent::Question {
+            known_as: ("consent-card", ask).into(),
+            is_in_sight: true,
+        };
+        let body = consent::card(question, &words, hand, colors, t, approved, answer);
         let refuse = Self::refuse_consent;
         let hold = self.covers.consent.clone();
         let told = ("consent", title);

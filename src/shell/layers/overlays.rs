@@ -71,7 +71,6 @@ pub(in crate::shell) struct OverlayLayer {
     spotlight_rows: gpui_kit::ScrollHandle,
     enters: Option<spotlight::Enter>,
     list_waits: bool,
-    asks_to_use: Option<ducktape_host::backend::SpotlightFrom>,
     listening: Option<settings::Listening>,
     listens: FocusHandle,
     asks_all_back: bool,
@@ -229,7 +228,6 @@ impl OverlayLayer {
             spotlight_rows: Default::default(),
             enters: None,
             list_waits: false,
-            asks_to_use: None,
             listening: None,
             listens: cx.focus_handle(),
             asks_all_back: false,
@@ -289,6 +287,29 @@ impl OverlayLayer {
         }
     }
 
+    fn over_a_covered_question(&self, inset: Inset) -> gpui_kit::Stateful<gpui_kit::Div> {
+        use gpui_kit::*;
+        let key = self.key;
+        let [windows, seen] = std::array::from_fn(|_| self.app.windows.clone());
+        div()
+            .id("covered-question")
+            .debug_selector(|| "covered-question".to_owned())
+            .absolute()
+            .top(px(inset.top))
+            .left(px(inset.left))
+            .right_0()
+            .bottom_0()
+            .block_mouse_except_scroll()
+            .on_hover(move |_, window, cx| {
+                seen.update(cx, |windows, cx| {
+                    windows.looks_whether_in_sight(key, window, cx)
+                })
+            })
+            .on_any_mouse_down(move |_, _, cx| {
+                windows.update(cx, |windows, cx| windows.bring_in_sight(key, cx))
+            })
+    }
+
     fn room(&self, window: &Window) -> (f32, f32) {
         let size = window.viewport_size();
         let high = f32::from(size.height) - self.stands.tall();
@@ -321,7 +342,6 @@ impl OverlayLayer {
         self._notices = registrar.map(|it| cx.observe(&it, |_, _, cx| cx.notify()));
         let was = std::mem::replace(&mut self.covered, open);
         if was != open {
-            self.asks_to_use = None;
             self.listening = None;
             self.asks_all_back = false;
         }
@@ -367,9 +387,10 @@ impl OverlayLayer {
         let Some(into) = self.entering.take() else {
             return;
         };
-        if !into.contains_focused(window, cx) {
+        let is_a_question = into == self.card;
+        if is_a_question | !into.contains_focused(window, cx) {
             into.focus(window, cx);
-            if into != self.card {
+            if !is_a_question {
                 window.focus_next(cx);
                 if !into.contains_focused(window, cx) {
                     into.focus(window, cx);
@@ -477,7 +498,14 @@ impl Render for OverlayLayer {
             None if login_ask => Some(self.open_at_login(cx)),
             _ => None,
         };
-        div().absolute().inset_0().size_full().children(dialog)
+        let may_be_covered = self.drawn.read(cx).get().question_may_be_covered;
+        let shield = may_be_covered.then(|| self.over_a_covered_question(self.inset(window, cx)));
+        div()
+            .absolute()
+            .inset_0()
+            .size_full()
+            .children(dialog)
+            .children(shield)
     }
 }
 

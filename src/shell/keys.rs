@@ -27,8 +27,8 @@ use crate::ui::layout::{Content, Side};
 use ducktape_host::session::TextSize;
 use ducktape_host::shortcuts::{Chosen, written};
 use gpui_kit::{
-    Action, App, Context, Entity, KeyBinding, KeyBindingContextPredicate, KeyContext, Menu,
-    MenuItem,
+    Action, App, Context, Entity, KeyBinding, KeyBindingContextPredicate, KeyContext, KeyDownEvent,
+    Menu, MenuItem,
 };
 use std::rc::Rc;
 use view_wire::gpui::Keystroke;
@@ -405,6 +405,15 @@ impl WindowRoot {
         use gpui_kit::prelude::FluentBuilder as _;
         let asks = self.drawn.read(cx).get().asks;
         root.key_context(self.key_context(cx))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let presses = ["enter", "space"].contains(&event.keystroke.key.as_str());
+                let windows = this.app.windows.clone();
+                let is_covered = windows.read(cx).another_may_cover(this.key, cx);
+                if presses & is_covered {
+                    cx.stop_propagation();
+                    windows.update(cx, |windows, cx| windows.bring_in_sight(this.key, cx));
+                }
+            }))
             .on_action(|_: &gpui_kit::base::input::Copy, window, cx| {
                 crate::render::pointer::copy(window, cx)
             })

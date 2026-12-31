@@ -86,7 +86,7 @@ pub(crate) use waited::{Waited, waited};
 pub(crate) use way_back::WayBack;
 #[cfg(target_os = "macos")]
 pub(crate) use windows::open_page;
-pub(crate) use windows::{OpenedUp, Posted, Raised, Windows, open_banner, posted};
+pub(crate) use windows::{OpenedUp, Posted, Questions, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]

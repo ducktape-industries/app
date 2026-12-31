@@ -777,7 +777,9 @@ mod tests {
                 .expect("Settings opens in a window of its own");
             windows.handles()[key]
         });
-        let native = VisualTestContext::from_window(handle, &console);
+        let mut native = VisualTestContext::from_window(handle, &console);
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
         (app, native)
     }
 

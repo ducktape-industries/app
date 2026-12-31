@@ -1,8 +1,8 @@
-//! What one window says of the node and of what a person pressed, derived at the top: the node lost
-//! (past Connect, where neither the key screen, the console's chrome nor the desk in its programs' place says
-//! it), the failure up, what was done, and their ink; and the room the first two take from the window's other layers.
-use super::{Account, Prefs, Rail, Screen, Session, Slice, Toast, waited};
-use crate::shell::WindowKind;
+//! What one window says of the node and of what a person pressed, derived at the top: the node lost (past Connect,
+//! where neither the key screen, the chrome nor the desk in its programs' place says it), the failure, what was done,
+//! whether a question needs their room, and their ink; and the room the first two take from the window's other layers.
+use super::{Account, Prefs, Questions, Rail, Screen, Session, Slice, Toast, waited};
+use crate::shell::{WindowKey, WindowKind};
 use ducktape_host::locale::Phrase;
 use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -29,6 +29,7 @@ pub(crate) struct ToastDrawn {
     pub(crate) lost: Option<(String, Link)>,
     pub(crate) standing: Phrase,
     pub(crate) passing: Phrase,
+    pub(crate) waits_on_a_yes: bool,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
 }
@@ -36,7 +37,9 @@ pub(crate) struct ToastDrawn {
 /// The entities a window's notices are derived from.
 #[derive(Clone)]
 pub(crate) struct ToastSources {
+    pub(crate) key: WindowKey,
     pub(crate) kind: WindowKind,
+    pub(crate) questions: Entity<Slice<Questions>>,
     pub(crate) toast: Entity<Toast>,
     pub(crate) session: Entity<Session>,
     pub(crate) rail: Entity<Rail>,
@@ -62,10 +65,12 @@ impl ToastSources {
         let said_here = session.link.given_up() && !said_by_the_window;
         let lost = said_here.then(|| (session.network.clone(), session.link.clone()));
         let toast = reads.read(&self.toast);
+        let questions = reads.read(&self.questions).get();
         ToastDrawn {
             lost,
             standing: toast.standing().clone(),
             passing: toast.passing().clone(),
+            waits_on_a_yes: questions.asked_in.contains(&self.key),
             dark: prefs.dark(),
             motion: prefs.motion,
         }

@@ -972,6 +972,11 @@ impl VisualTestContext {
         self.cx.test_window(self.window).frames_presented()
     }
 
+    /// How many primitives the frame this window shows is made of.
+    pub fn primitives_shown(&self) -> usize {
+        self.cx.test_window(self.window).primitives_shown()
+    }
+
     /// The boxes this window showed anew since this was last asked, frame by frame.
     pub fn take_shown(&self) -> Vec<Bounds<crate::ScaledPixels>> {
         self.cx.test_window(self.window).take_shown()

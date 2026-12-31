@@ -354,7 +354,9 @@ newest Linux archive of each channel.
   the person first in two cases (`runtime/consent.rs`), on a card in the window the asking view
   stands in, whichever is in front (`Windows::sync_consent`), or in a dialog's window of its own where
   that one floats and so cannot hold the card (`Windows::consent_window`, which keeps it above where
-  the float is kept above):
+  the float is kept above). No window of the app's lies over the one that asks while that is in front
+  (`Windows::keep_questions_in_sight`), and a press where the hand already rested as
+  the card came up is no yes (`runtime/consent/card.rs`; both AX-141):
   the program it goes to says the op takes
   something away (its `ducktape.warning` section, whose words the card shows; an identity that
   ships none is asked about before each of its ops), or a view whose

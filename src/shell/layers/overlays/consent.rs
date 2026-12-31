@@ -14,6 +14,21 @@ const TALL: f32 = 340.;
 pub(super) const SIZE: (f32, f32) = (440., TALL);
 
 impl OverlayLayer {
+    pub(super) fn question(&self, known_as: impl Into<ElementId>, cx: &App) -> consent::Question {
+        consent::Question {
+            known_as: known_as.into(),
+            is_in_sight: !self.drawn.read(cx).get().question_may_be_covered,
+        }
+    }
+
+    pub(super) fn once_in_sight<F: Fn(&mut App)>(&self, approved: F) -> impl Fn(&mut App) + use<F> {
+        let (windows, key) = (self.app.windows.clone(), self.key);
+        move |cx| match windows.read(cx).another_may_cover(key, cx) {
+            true => windows.update(cx, |windows, cx| windows.bring_in_sight(key, cx)),
+            false => approved(cx),
+        }
+    }
+
     /// The card for ask `ask`. Confirm lets the op go on to be signed; Cancel, or the dialog
     /// closed any other way (`Windows`), refuses it. The card is the ask's
     /// own (its id is in the dialog's): it shows no other ask's words, and
@@ -33,7 +48,7 @@ impl OverlayLayer {
         };
         let approved = {
             let answer = answer.clone();
-            move |cx: &mut App| answer(true, cx)
+            self.once_in_sight(move |cx: &mut App| answer(true, cx))
         };
         let theme = ducktape_host::theme::chosen(cx);
         let touch = ducktape_host::contract::os().facts().touch_first;
@@ -42,7 +57,9 @@ impl OverlayLayer {
             true => consent::Hand::Finger { letters },
             false => consent::Hand::Pointer,
         };
-        let body = consent::card(&words, hand, theme.palette(dark), t, approved, answer);
+        let question = self.question(("consent-card", ask), cx);
+        let palette = theme.palette(dark);
+        let body = consent::card(question, &words, hand, palette, t, approved, answer);
         if touch {
             return self.consent_sheet(ask, title, body, window, cx);
         }

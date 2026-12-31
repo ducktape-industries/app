@@ -62,6 +62,7 @@ pub(crate) struct TestWindowState {
     frame_scheduled: bool,
     frame_callback_pending: bool,
     frames_presented: usize,
+    primitives_shown: usize,
     shown: Vec<Bounds<ScaledPixels>>,
     input_handler: Option<PlatformInputHandler>,
     pub(crate) input_method: Option<InputMethod>,
@@ -220,6 +221,7 @@ impl TestWindow {
             frame_scheduled: false,
             frame_callback_pending: false,
             frames_presented: 0,
+            primitives_shown: 0,
             shown: Vec::new(),
             input_handler: None,
             input_method: None,
@@ -445,6 +447,11 @@ impl TestWindow {
     /// Returns how many frames this window has presented.
     pub fn frames_presented(&self) -> usize {
         self.0.lock().frames_presented
+    }
+
+    /// How many primitives the frame this window shows is made of.
+    pub fn primitives_shown(&self) -> usize {
+        self.0.lock().primitives_shown
     }
 
     /// The boxes this window showed anew since this was last asked, frame by frame.
@@ -846,6 +853,7 @@ impl PlatformWindow for TestWindow {
         let mut state = self.0.lock();
         state.frame_callback_pending = true;
         state.frames_presented += 1;
+        state.primitives_shown = scene.len();
         let window = Bounds::new(Point::default(), state.bounds.size.scale(scale_factor));
         state.shown.push(window);
         state.frame_scheduled = true;

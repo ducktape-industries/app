@@ -6,7 +6,7 @@ use super::shown::{Shown, Views};
 use crate::a11y::Native;
 use gpui_kit::{
     App, Bounds, FocusHandle, Global, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, PlatformInput, Styled as _, Window, canvas,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Styled as _, Window, canvas,
 };
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -223,6 +223,11 @@ pub fn press(
         let drawn = drawn.borrow();
         drawn.shown.aim(&drawn.id, window)?
     };
+    let from = PlatformInput::MouseMove(MouseMoveEvent {
+        position: window.mouse_position(),
+        ..Default::default()
+    });
+    window.dispatch_event(from, cx);
     window.dispatch_event(
         PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Left,

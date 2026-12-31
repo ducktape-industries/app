@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 impl LauncherLayer {
     fn asks_to_forget(&mut self, asked: Option<NetworkShown>, cx: &mut Context<Self>) {
-        self.forgets = asked;
+        (self.overlays).update(cx, |overlays, cx| overlays.ask_in_the_launcher(asked, cx));
         cx.notify();
     }
 
@@ -27,7 +27,7 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let NetworkShown { place, forgets } = self.forgets.as_ref()?;
+        let NetworkShown { place, forgets } = self.overlays.read(cx).asked_in_the_launcher()?;
         let network = (networks.iter())
             .find(|network| network.place().is(place))
             .filter(|network| nodes.may_forget(network))?;

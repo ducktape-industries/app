@@ -149,7 +149,7 @@ impl OverlayLayer {
     fn use_spotlight(&mut self, from: Option<SpotlightFrom>, cx: &mut Context<Self>) {
         match from {
             Some(from) => {
-                self.asks_to_use = Some(from);
+                (self.overlays).update(cx, |overlays, cx| overlays.ask_to_use(from, cx));
                 self.entering = Some(self.card.clone());
                 cx.notify();
             }
@@ -158,7 +158,7 @@ impl OverlayLayer {
     }
 
     fn answer_to_use(&mut self, yes: bool, cx: &mut Context<Self>) {
-        let asked = self.asks_to_use.take();
+        let asked = (self.overlays).update(cx, |overlays, cx| overlays.answer_to_use(cx));
         self.entering = Some(self.modal.clone());
         cx.notify();
         if yes && asked.is_some() {
@@ -169,7 +169,7 @@ impl OverlayLayer {
     /// The card over Settings that says what a network's Spotlight sees and may not do, before it
     /// is picked.
     pub(super) fn asks_to_use(&self, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let from = self.asks_to_use.as_ref()?;
+        let from = self.overlays.read(cx).asks_to_use()?.clone();
         let t = Tongue::of(cx);
         let network = &from.network;
         let chord = shortcuts::label(Does::Search, cx);
@@ -199,8 +199,10 @@ impl OverlayLayer {
         };
         let (approved, left, shut) = (answer.clone(), answer.clone(), answer.clone());
         let palette = ducktape_host::theme::chosen(cx).palette(self.dark(cx));
-        let approved = move |cx: &mut App| approved(true, cx);
-        let card = consent::card(&words, consent::Hand::Pointer, palette, t, approved, answer);
+        let approved = self.once_in_sight(move |cx: &mut App| approved(true, cx));
+        let question = self.question("settings/spotlight/card", cx);
+        let hand = consent::Hand::Pointer;
+        let card = consent::card(question, &words, hand, palette, t, approved, answer);
         let card = div()
             .id("settings/spotlight/asks")
             .control(Role::Dialog, head)
@@ -242,7 +244,7 @@ mod tests {
     use crate::shell::layers::WindowRoot;
     use crate::shell::layers::tests::{native, show};
     use crate::shell::panes_tests::{console, draw, settle};
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{Entity, Modifiers, Point, TestAppContext, VisualTestContext};
 
     const PROGRAM: &str = "settings-spotlight";
     const PAGE: Option<Overlay> = Some(Overlay::Settings(SettingsPage::Spotlight));
@@ -355,6 +357,7 @@ mod tests {
         assert!(!asks(&mut native));
         assert_eq!(picked(&app, &native), None);
         uses(1, &mut native);
+        native.simulate_mouse_move(Point::default(), None, Modifiers::none());
         crate::shell::layers::tests::press("Switch", &mut native);
         settle(&mut native);
         assert!(!asks(&mut native));

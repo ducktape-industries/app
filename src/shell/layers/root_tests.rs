@@ -12,7 +12,7 @@ use crate::shell::entities::tests::{source, status};
 use crate::shell::entities::{Entities, Overlay, Popover, Screen, Spot, SpotlightMode};
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::panes_tests::{console, draw, ids, key, settle, window_count};
-use ducktape_host::locale::{Phrase, Words};
+use ducktape_host::locale::{InEach, Phrase, Words};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 use view_wire::methods::SlotAskable;
 
@@ -911,6 +911,61 @@ fn what_was_done_moves_nothing(cx: &mut TestAppContext) {
     let up = after.iter().find(passing).unwrap();
     let top = up["bounds"][1].as_i64().unwrap();
     assert!(top >= super::TITLE as i64, "{up} is over a title");
+}
+
+fn asked(app: &Entities, native: &mut VisualTestContext) -> (u64, crate::runtime::consent::Told) {
+    use crate::runtime::consent;
+    let words = InEach::made(|_| consent::Card {
+        head: Words::as_is("chat asks to suspend agent #3."),
+        verb: Words::as_is("Approve"),
+        ..Default::default()
+    });
+    let told = consent::queue("chat", 0, words).expect("queued");
+    app.windows
+        .update(native, |windows, cx| windows.sync_consent(cx));
+    let (ask, _) = consent::front().expect("waits");
+    (ask, told)
+}
+
+#[gpui_kit::test]
+fn what_was_done_is_not_laid_over_a_question(cx: &mut TestAppContext) {
+    let (app, _, _, mut native) = console(cx);
+    let (ask, told) = asked(&app, &mut native);
+    app.toast.update(&mut native, |toast, cx| {
+        toast.done(Phrase::as_is("Press Approve to go on. ".repeat(99)), cx)
+    });
+    let passes = |native: &mut VisualTestContext| {
+        settle(native);
+        native.update(draw);
+        native.debug_bounds("toast-passing").is_some()
+    };
+    assert!(!passes(&mut native), "a program's words over the question");
+    crate::runtime::consent::answer(ask, false);
+    app.windows
+        .update(&mut native, |windows, cx| windows.sync_consent(cx));
+    assert!(passes(&mut native), "never said once the question is gone");
+    drop(told);
+}
+
+#[gpui_kit::test]
+fn what_failed_leaves_a_question_its_room(cx: &mut TestAppContext) {
+    let (app, _, _, mut native) = console(cx);
+    let (ask, told) = asked(&app, &mut native);
+    let card = format!("console:consent-{ask}");
+    let tall = |native: &mut VisualTestContext| {
+        settle(native);
+        let nodes = native.update(draw);
+        let nodes = nodes.as_array().unwrap();
+        let shown = nodes.iter().find(|node| node["id"] == *card);
+        let shown = shown.unwrap_or_else(|| panic!("no {card}: {nodes:?}"));
+        shown["bounds"][3].as_i64().unwrap() - shown["bounds"][1].as_i64().unwrap()
+    };
+    let alone = tall(&mut native);
+    app.toast.update(&mut native, |toast, cx| {
+        toast.failed(Phrase::as_is("It could not be done. ".repeat(999)), cx)
+    });
+    assert_eq!(tall(&mut native), alone);
+    drop(told);
 }
 
 /// A press on what was done reaches what is under it.
