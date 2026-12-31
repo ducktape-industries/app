@@ -82,7 +82,10 @@ The trace is in `~/Library/Logs/ducktape/app.log` on macOS and
 `app.log` past that moves it to `app.previous.log` and begins a new one, so a capture longer than
 the two files hold loses its oldest lines. The lines of this computer's halos are not there but in
 `halo.log` and `halo.previous.log` beside it, kept and turned over the same way, a line of JSON per
-event; the halo log's own window reads them, opened from Settings › Networks. Quit and relaunch without the
+event; the halo log's own window reads them, opened from Settings › Networks. What a program placed on
+this computer logs is in neither: the halo keeps each program's lines apart, on this computer alone, and
+hands them out only as the computer's owner lets it (core `docs/reference.md`, "The log of a placed
+program"). Quit and relaunch without the
 capture environment after recording the interaction: this opt-in trace writes
 one line for each identified node painted and can produce a large log.
 
