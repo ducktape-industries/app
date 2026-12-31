@@ -24,7 +24,8 @@ pub type Links = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub trait Opener: Send + Sync {
     fn open(&self) -> Opened;
 
-    /// Resolves once the link its streams open over stands, or once none does.
+    /// With `stands`, resolves once the link its streams open over stands. Without, resolves once the link that stands
+    /// as this is called is gone, though another may stand in its place before anybody looks; at once where none stands.
     fn links(&self, stands: bool) -> Links;
 }
 

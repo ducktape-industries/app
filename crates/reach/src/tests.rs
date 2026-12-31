@@ -103,6 +103,22 @@ async fn a_way_whose_reach_has_stopped_opens_nothing() {
     assert_eq!(stopped.to_string(), "this device's reach has stopped");
 }
 
+#[tokio::test]
+async fn a_link_that_another_replaces_before_anybody_looks_has_fallen() {
+    let report = watch::Sender::new(Reaching::Linked);
+    let way = Ways {
+        opens: mpsc::unbounded_channel().0,
+        reported: report.subscribe(),
+    };
+    let mut fell = way.links(false);
+    assert!(futures::poll!(&mut fell).is_pending(), "it stands");
+    report.send_replace(Reaching::Seeking);
+    report.send_replace(Reaching::Linked);
+    assert!(futures::poll!(&mut fell).is_ready());
+    let mut next_fell = way.links(false);
+    assert!(futures::poll!(&mut next_fell).is_pending(), "the next one");
+}
+
 pub(crate) const HALO: u16 = 9100;
 const MEETING: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 1);
 pub(crate) const HOME: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 7);

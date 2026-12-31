@@ -442,7 +442,9 @@ programs and then moves the pin here.
   link stands and the node has answered over it (`takes_over`,
   `crates/noded-client/src/net/native.rs`), since what stands before a node's
   address can hang and still take connections. Once the link falls, whichever
-  answers first is asked, as before it stood. The session goes along each time:
+  answers first is asked, as before it stood; a link that another takes the
+  place of has fallen too, however briefly none stood, and the node is asked
+  again over the new one. The session goes along each time:
   another opens there first, the heads go on without a break, and each follow and
   lane is asked again (`goes_on`, in the session's file). What can be asked twice
   goes along too: a read still unanswered and a socket still opening are asked

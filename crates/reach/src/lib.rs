@@ -119,13 +119,24 @@ impl ways::Opener for Ways {
     }
 
     /// Its own link alone counts, not one an introducer carries. A reach that is over has no link again.
+    ///
+    /// A halo that follows another reports that it seeks before it reports its link, both within one poll where it is
+    /// linked already: so any word after a link stood says that one fell.
     fn links(&self, stands: bool) -> ways::Links {
         let mut reported = self.reported.clone();
+        let stood = *reported.borrow_and_update() == Reaching::Linked;
         Box::pin(async move {
-            let is_so = |now: &Reaching| (*now == Reaching::Linked) == stands;
-            let is_over = reported.wait_for(is_so).await.is_err();
-            if is_over && stands {
-                std::future::pending::<()>().await;
+            match stands {
+                true => {
+                    let is_linked = |now: &Reaching| *now == Reaching::Linked;
+                    if reported.wait_for(is_linked).await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+                false if stood => {
+                    let _ = reported.changed().await;
+                }
+                false => {}
             }
         })
     }

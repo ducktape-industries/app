@@ -416,17 +416,19 @@ pub(crate) async fn takes_over(base: String, held: Held) {
     let taking = async {
         loop {
             held.opener.links(true).await;
+            // Asked for before the node is: it is of the link that stands now, whatever stands by the time of the answer.
+            let mut fell = held.opener.links(false);
             let answers = tokio::select! {
                 answers = way.answers(&base) => answers,
-                () = held.opener.links(false) => continue,
+                () = &mut fell => continue,
             };
             if !answers {
-                held.opener.links(false).await;
+                fell.await;
                 continue;
             }
             held.took(Route::Way);
             tokio::select! {
-                () = held.opener.links(false) => held.doubts(Route::Way),
+                () = &mut fell => held.doubts(Route::Way),
                 () = held.taken(Route::Address) => {}
             }
         }

@@ -1,6 +1,6 @@
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -31,23 +31,28 @@ fn untold() -> Links {
 
 /// A link that stands while the test says so, each stream over it a connection to `at`.
 pub(crate) struct Linking {
-    at: String,
+    at: Mutex<String>,
     pub(crate) stands: watch::Sender<bool>,
 }
 
 impl Linking {
     pub(crate) fn to(base: &str) -> Arc<Linking> {
         Arc::new(Linking {
-            at: host_of(base).to_owned(),
+            at: Mutex::new(host_of(base).to_owned()),
             stands: watch::Sender::new(false),
         })
+    }
+
+    /// Each stream opened from here on is a connection to `base`.
+    fn moves_to(&self, base: &str) {
+        *self.at.lock().unwrap() = host_of(base).to_owned();
     }
 }
 
 impl Opener for Linking {
     fn open(&self) -> Opened {
         let stands = *self.stands.borrow();
-        let at = stands.then(|| self.at.clone());
+        let at = stands.then(|| self.at.lock().unwrap().clone());
         Box::pin(async move {
             let at = at.ok_or_else(|| io::Error::other("no link stands"))?;
             let stream = tokio::net::TcpStream::connect(at).await?;
@@ -57,8 +62,17 @@ impl Opener for Linking {
 
     fn links(&self, stands: bool) -> Links {
         let mut told = self.stands.subscribe();
+        let stood = *told.borrow_and_update();
         Box::pin(async move {
-            let _ = told.wait_for(|now| *now == stands).await;
+            match stands {
+                true => {
+                    let _ = told.wait_for(|now| *now).await;
+                }
+                false if stood => {
+                    let _ = told.changed().await;
+                }
+                false => {}
+            }
         })
     }
 }
@@ -348,6 +362,26 @@ async fn a_read_waits_for_no_status_the_address_holds_once_the_link_stands() {
     is_held(&mut read, &holds).await;
     linking.stands.send_replace(true);
     assert_eq!(heard(read).await, b"way");
+    release(&base, &opener);
+}
+
+/// A device back from sleep asks the node over a link that is dead by then, and another takes its place with nothing
+/// seen in between. The node is asked over that one too: without it the base stays at its address for as long as the new
+/// link stands.
+#[tokio::test]
+async fn a_node_is_asked_again_over_a_link_that_replaced_one_nobody_saw_fall() {
+    let (dead, asked_there) = holding(None).await;
+    let base = elsewhere(&unanswered());
+    let linking = Linking::to(&dead);
+    let opener: Arc<dyn Opener> = linking.clone();
+    hold(&base, opener.clone(), At::Node(NODE));
+    linking.stands.send_replace(true);
+    asked_there.notified().await;
+
+    linking.moves_to(&address_answering("200 OK", status_of(NODE)).await);
+    linking.stands.send_replace(false);
+    linking.stands.send_replace(true);
+    of(&base).unwrap().taken(Route::Way).await;
     release(&base, &opener);
 }
 
