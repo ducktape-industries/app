@@ -122,6 +122,7 @@ fn names() -> Names {
     ]);
     Names {
         accounts: BTreeMap::from([(7, "ada".into()), (12, "scout".into())]),
+        computers: BTreeMap::from([(vec![7; 32], "studio".into())]),
         items: BTreeMap::from([("ownership".into(), policies)]),
         apps: BTreeMap::new(),
     }
@@ -728,6 +729,40 @@ fn in_acts(acts: &[&[(&Signing, &Read)]], by: &By) -> InEach<Card> {
         })
         .collect();
     bulk(steps[0].signing, &steps, by, &names())
+}
+
+#[test]
+fn the_same_key_on_a_warning_and_a_step_keeps_its_fingerprint_beside_its_name() {
+    let key = vec![7; 32];
+    let print = noded_client::join::fingerprint(&key);
+    let computer = Value::Key(key.clone());
+    let lines = vec![
+        say!["Allow ", Value::Account(12), " to write?"],
+        say!["Computer: ", computer.clone()],
+    ];
+    let change = read(Takes::Away(Description::warning([("en", lines)])));
+    let mut record = described("Record the change");
+    record
+        .description
+        .as_mut()
+        .unwrap()
+        .fields
+        .push(field("Key", computer));
+    assert_eq!(Spoken::of([&change]).keys, BTreeSet::from([key.clone()]));
+    assert_eq!(Spoken::of([&change, &record]).keys, BTreeSet::from([key]));
+    let act = signing("desk", None, "access", &[1]);
+    let keep = signing("desk", None, "log", &[2]);
+    let card = together(&[(&act, &change), (&keep, &record)]);
+    let card = card.said(Tongue::ENGLISH);
+    let named = format!("{print} · studio");
+    assert_eq!(card.head, "Allow scout to write?");
+    assert!(card.body.as_str().contains(&named));
+    assert!(facts(card)[1].1.contains(&named));
+    let alone = act.words(None, &change, &Names::default());
+    assert_eq!(
+        alone.said(Tongue::ENGLISH).body.as_str(),
+        format!("Computer: {print}")
+    );
 }
 
 const LAND: &str = "All of them are done, or none is.";

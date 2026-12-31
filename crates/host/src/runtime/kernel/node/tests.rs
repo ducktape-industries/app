@@ -3322,3 +3322,30 @@ fn an_accounts_keys_are_read_also_where_identity_knows_no_agreements() {
     let read = asking::told(held(), Err(unreached));
     assert_eq!(read, None, "whether others have to agree isn't known");
 }
+
+#[test]
+fn signing_names_only_keys_the_identity_role_matches_to_computers() {
+    use identity::{Category, Kind, Known, Profile, Reply, Standing};
+    let keys = std::collections::BTreeSet::from([vec![1], vec![2], vec![3]]);
+    let account = |number, name: &str, kind| {
+        let known = Known::from(Profile {
+            number,
+            name: name.into(),
+            kind,
+        });
+        Some(abi::open::Open::of(&known))
+    };
+    let computer = Kind::Program {
+        script: None,
+        manager: 4,
+        category: Category::Computer,
+        standing: Standing::Active,
+    };
+    let studio = account(6, "studio", computer);
+    let names = |held| asking::computer_names(keys.clone(), Ok(Some(Reply::Known(held))));
+    assert!(names(vec![studio.clone()]).is_empty());
+    assert!(asking::computer_names(keys.clone(), Ok(None)).is_empty());
+    let shown = names(vec![None, account(5, "mina", Kind::User), studio]);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[&vec![3]], "studio");
+}

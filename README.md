@@ -367,6 +367,8 @@ newest Linux archive of each channel.
   (`crates/host/src/runtime/consent/apps.rs`). It calls an
   account, and what a program keeps (a room, a policy), as the program that keeps it calls it now, asked by its
   `link_previews` (`crates/host/src/runtime/kernel/labels.rs`), or as the op alone says where it answers nothing.
+  For a public key in the warning or the description, it asks the identity role whose key it is (`Who`).
+  If that role identifies a computer, its current name follows the fingerprint. Otherwise the fingerprint stands alone.
   Only the person's own no is refused `consent_refused`; an op they could not be asked about, since another
   card of that view waits or there is no window to ask in, is refused `not_asked`.
   A view asks on a press or a key of its person that is at most 5 seconds old and asks once; the time the first `op.put` of

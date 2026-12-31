@@ -483,6 +483,7 @@ pub(super) async fn names<'a>(
         .unwrap_or_default();
     let consent::Spoken {
         mut accounts,
+        keys,
         items,
     } = consent::Spoken::of(reads);
     accounts.extend(own);
@@ -490,13 +491,14 @@ pub(super) async fn names<'a>(
         let called = labels(node, &program, paths).await;
         (program, called)
     });
-    let (accounts, items) = futures::future::join(
+    let (accounts, computers, items) = futures::join!(
         people(node, identity, accounts),
+        computers(node, identity, keys),
         futures::future::join_all(kept),
-    )
-    .await;
+    );
     consent::Names {
         accounts,
+        computers,
         items: items.into_iter().collect(),
         apps,
     }
@@ -510,6 +512,44 @@ async fn people(node: &Node, identity: &str, accounts: BTreeSet<u64>) -> BTreeMa
     let called = labels(node, identity, paths.collect()).await;
     (called.into_iter())
         .filter_map(|(path, name)| Some((path.first()?.parse().ok()?, name)))
+        .collect()
+}
+
+async fn computers(
+    node: &Node,
+    identity: &str,
+    keys: BTreeSet<Vec<u8>>,
+) -> BTreeMap<Vec<u8>, String> {
+    if keys.is_empty() {
+        return BTreeMap::new();
+    }
+    let are = keys.iter().cloned().map(identity::Reference::Key).collect();
+    let who = identity::Query::Who { are };
+    computer_names(keys, asked(node, identity, &who).await)
+}
+
+pub(super) fn computer_names(
+    keys: BTreeSet<Vec<u8>>,
+    reply: Told<identity::Reply>,
+) -> BTreeMap<Vec<u8>, String> {
+    let Ok(Some(identity::Reply::Known(holders))) = reply else {
+        return BTreeMap::new();
+    };
+    if holders.len() != keys.len() {
+        return BTreeMap::new();
+    }
+    keys.into_iter()
+        .zip(holders)
+        .filter_map(|(key, holder)| {
+            let known = holder?.read()?;
+            match known.kind() {
+                Some(identity::Kind::Program {
+                    category: identity::Category::Computer,
+                    ..
+                }) if !known.revoked() => Some((key, known.called())),
+                _ => None,
+            }
+        })
         .collect()
 }
 

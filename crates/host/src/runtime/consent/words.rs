@@ -142,6 +142,7 @@ pub struct Held {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spoken {
     pub accounts: BTreeSet<u64>,
+    pub keys: BTreeSet<Vec<u8>>,
     /// The paths of the items each program keeps.
     pub items: BTreeMap<String, BTreeSet<Vec<String>>>,
 }
@@ -168,6 +169,9 @@ impl Spoken {
             Value::Account(number) => {
                 self.accounts.insert(*number);
             }
+            Value::Key(key) => {
+                self.keys.insert(key.clone());
+            }
             Value::Item { program, path, .. } => {
                 let kept = self.items.entry(program.clone()).or_default();
                 kept.insert(path.clone());
@@ -183,6 +187,7 @@ impl Spoken {
 #[derive(Clone, Debug, Default)]
 pub struct Names {
     pub accounts: BTreeMap<u64, String>,
+    pub computers: BTreeMap<Vec<u8>, String>,
     pub items: BTreeMap<String, BTreeMap<Vec<String>, String>>,
     pub apps: BTreeMap<String, InEach<Words>>,
 }
@@ -995,7 +1000,13 @@ fn value(shown: &describe::Value, t: Tongue, names: &Names) -> String {
     match shown {
         Value::Text(text) | Value::Program(text) => text.clone(),
         Value::Account(number) => names.of(*number),
-        Value::Key(key) => noded_client::join::fingerprint(key),
+        Value::Key(key) => {
+            let print = noded_client::join::fingerprint(key);
+            match named(names.computers.get(key)) {
+                Some(name) => format!("{print} · {name}"),
+                None => print,
+            }
+        }
         Value::Hash(bytes) => short(bytes),
         Value::Amount { value, decimals } => match 10u128.checked_pow(u32::from(*decimals)) {
             Some(scale) if *decimals > 0 => format!(
