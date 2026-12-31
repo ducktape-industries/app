@@ -187,10 +187,16 @@ impl Compiled {
 
 fn meter_accepted(code: &[u8], budget: u64) -> Vec<u8> {
     assert_eq!(accepts(code), Ok(()), "accepts takes it");
-    match meter(code, budget) {
+    let metered = match meter(code, budget) {
         Ok(metered) => metered,
         Err(refusal) => panic!("accepts takes it, and meter refuses: {refusal}"),
-    }
+    };
+    let valid = Module::validate(engine(false), &metered);
+    assert!(
+        valid.is_ok(),
+        "an engine refuses what meter made: {valid:?}"
+    );
+    metered
 }
 
 impl Run {
@@ -854,7 +860,7 @@ fn hostile_or_oversized_input_is_a_typed_refusal() {
         })
     );
     let bare = wat::parse_str(r#"(module (func (export "f")))"#).unwrap();
-    assert!(meter(&bare, VIEW_BYTES).is_ok());
+    meter_accepted(&bare, VIEW_BYTES);
 }
 
 #[test]

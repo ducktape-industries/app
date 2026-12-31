@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures::FutureExt as _;
-use sha2::Digest as _;
 
 use super::node::{Node, node_on, section_of};
 use super::*;
@@ -228,7 +227,7 @@ impl Language {
         };
         let components = (node.on.get()).and_then(|network| network.components());
         let named = rt::task::blocking(move || {
-            let hash: [u8; 32] = sha2::Sha256::digest(&*module).into();
+            let hash = module.sha256();
             if let Some(components) = components {
                 components.prepares(&code, &hash);
             }

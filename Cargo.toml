@@ -352,6 +352,22 @@ opt-level = "z"
 lto = "fat"
 codegen-units = 1
 
+# Every view waits on the page for these before it runs: its code, megabytes of it, is hashed and metered at each start.
+[profile.web.package.sha2]
+opt-level = 3
+
+[profile.web.package.view-meter]
+opt-level = 3
+
+[profile.web.package.wasmparser]
+opt-level = 3
+
+[profile.web.package.wasm-encoder]
+opt-level = 3
+
+[profile.web.package.leb128fmt]
+opt-level = 3
+
 # No check, test or local run reads debug info, and writing it is a good part of every test build's time and
 # size; the page's test runner reads a module whole to drop it. Whoever opens a debugger, or wants lines in
 # a backtrace, asks for it on that build: CARGO_PROFILE_DEV_DEBUG=2.

@@ -588,7 +588,7 @@ fn a_notifier_that_opens_a_socket_starts() {
     let connection = lock(&network.connection).clone();
     let bytes = notifier_posting("Sockets", "notify,socket,", &mention());
     let started =
-        handle().block_on(NOTIFIER.seated("notifier-tests-socket", Code::of(&bytes), &connection));
+        handle().block_on(NOTIFIER.seated("notifier-tests-socket", &bytes.into(), &connection));
     assert!(started.is_ok(), "{:?}", started.err());
 }
 
@@ -602,14 +602,14 @@ fn a_notifier_declaring_what_needs_a_person_is_refused() {
     for capability in ["link,", "op,", "clipboard,", "invite,"] {
         let bytes = notifier_posting("Pushy", &format!("notify,{capability}"), &mention());
         let refused = handle()
-            .block_on(NOTIFIER.seated("notifier-tests-pushy", Code::of(&bytes), &connection))
+            .block_on(NOTIFIER.seated("notifier-tests-pushy", &bytes.into(), &connection))
             .err()
             .unwrap_or_else(|| panic!("{capability} started"));
         assert!(refused.contains("no one in front of it"), "{refused}");
     }
     let bytes = notifier_posting("Quiet", "notify,store,", &mention());
     let quiet =
-        handle().block_on(NOTIFIER.seated("notifier-tests-quiet", Code::of(&bytes), &connection));
+        handle().block_on(NOTIFIER.seated("notifier-tests-quiet", &bytes.into(), &connection));
     let quiet = quiet.expect("starts beside a view that declares what needs a person");
     assert_eq!(quiet.listing.name, Phrase::as_is("Quiet"));
     assert!(quiet.entries == Entries::Notifier);
@@ -621,11 +621,7 @@ fn a_notifier_whose_own_manifest_cannot_be_read_is_not_started() {
     let connection = lock(&network.connection).clone();
     let broken = notifier_asking("Broken", "notify", Vec::new());
     let refused = handle()
-        .block_on(NOTIFIER.seated(
-            "notifier-tests-broken-in-view",
-            Code::of(&broken),
-            &connection,
-        ))
+        .block_on(NOTIFIER.seated("notifier-tests-broken-in-view", &broken.into(), &connection))
         .err()
         .expect("an unreadable manifest started");
     assert!(refused.contains("manifest cannot be read"), "{refused}");
@@ -724,7 +720,7 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     let (props, key) = (node.network.props.subscribe(), node.network.key.subscribe());
     handle().block_on(async {
         let notifier = NOTIFIER
-            .seated(program, Code::of(&code), &node.asked_of)
+            .seated(program, &code.into(), &node.asked_of)
             .await
             .unwrap();
         tokio::select! {

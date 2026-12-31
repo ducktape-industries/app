@@ -507,10 +507,9 @@ impl Seat {
     }
 
     /// Whether the view this seat draws is of `code`.
-    pub fn draws(&self, code: &[u8]) -> bool {
-        use sha2::Digest as _;
+    pub fn draws(&self, code: &crate::backend::blobs::Blob) -> bool {
         match &lock(&self.mounted).slot {
-            Slot::Ready(view) => view.runs(&sha2::Sha256::digest(code).into()),
+            Slot::Ready(view) => view.runs(&code.sha256()),
             _ => false,
         }
     }

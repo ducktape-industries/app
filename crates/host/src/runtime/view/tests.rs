@@ -525,8 +525,10 @@ fn growing_past_memory(in_init: bool) -> View {
     ))
     .unwrap();
     let runner = crate::contract::runner();
-    let prepared = View::prepare(&**runner, Code::of(&bytes), "past-memory");
-    let (code, _held) = futures::executor::block_on(prepared).expect("prepared");
+    let bytes = crate::backend::blobs::Blob::from(bytes);
+    let code = bytes.sha256();
+    let prepared = View::prepare(&**runner, code, bytes.code(), "past-memory");
+    let _held = futures::executor::block_on(prepared).expect("prepared");
     let mut view = View::instantiate(&own_network(), "past-memory", runner, code, "past-memory")
         .expect("instantiated");
     view.listing.wire = "0".into();

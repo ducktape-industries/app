@@ -13,7 +13,7 @@ use wasmparser::{
     CodeSectionReader, CustomSectionReader, ElementSectionReader, ExportSectionReader,
     ExternalKind, FunctionBody, FunctionSectionReader, GlobalSectionReader, ImportSectionReader,
     KnownCustom, Name, NameSectionReader, Operator, Parser, Payload, TypeRef, TypeSectionReader,
-    Validator, WasmFeatures,
+    WasmFeatures,
 };
 
 mod accepts;
@@ -144,11 +144,7 @@ pub fn meter(code: &[u8], view_bytes: u64) -> Result<Vec<u8>, Refusal> {
     let mut metered = Module::new();
     pass.parse_core_module(&mut metered, Parser::new(0), code)
         .map_err(unsupported)?;
-    let metered = metered.finish();
-    Validator::new_with_features(FEATURES)
-        .validate_all(&metered)
-        .map_err(|error| Refusal::Unsupported(format!("the metered module would be: {error}")))?;
-    Ok(metered)
+    Ok(metered.finish())
 }
 
 fn unsupported(error: impl std::fmt::Display) -> Refusal {

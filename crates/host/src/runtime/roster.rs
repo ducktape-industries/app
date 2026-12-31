@@ -375,10 +375,10 @@ impl Network {
     }
 
     fn given_hashes(&self) -> Vec<[u8; 32]> {
-        use sha2::Digest as _;
-        let given = lock(&self.given);
-        let hashes = given.values().map(|code| sha2::Sha256::digest(&**code));
-        hashes.map(Into::into).collect()
+        lock(&self.given)
+            .values()
+            .map(|code| code.sha256())
+            .collect()
     }
 
     pub(super) fn give(&self, program: &'static str, code: crate::backend::blobs::Blob) {

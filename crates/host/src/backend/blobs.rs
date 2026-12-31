@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use abi::BlobId;
 use futures::FutureExt as _;
@@ -245,6 +245,7 @@ impl Landing {
 pub struct Blob {
     held: Arc<Held>,
     range: std::ops::Range<usize>,
+    sha256: Arc<OnceLock<[u8; 32]>>,
 }
 
 enum Held {
@@ -270,6 +271,7 @@ impl Blob {
         Ok(Self {
             range: 0..map.len(),
             held: Arc::new(Held::Mapped(map, path.to_owned())),
+            sha256: Arc::default(),
         })
     }
 
@@ -298,7 +300,15 @@ impl Blob {
         Some(Self {
             range: self.range.start + within.start..self.range.start + within.end,
             held: self.held,
+            sha256: Arc::default(),
         })
+    }
+
+    /// What a runner knows these bytes by. It takes long over a view's megabytes, and longest on a page, so whoever
+    /// holds this blob has it from the first who asked.
+    pub fn sha256(&self) -> [u8; 32] {
+        use sha2::Digest as _;
+        *(self.sha256).get_or_init(|| sha2::Sha256::digest(&**self).into())
     }
 
     /// The bytes as a runner takes them: with where they lie in the
@@ -319,6 +329,7 @@ impl From<Vec<u8>> for Blob {
         Self {
             range: 0..bytes.len(),
             held: Arc::new(Held::Read(bytes)),
+            sha256: Arc::default(),
         }
     }
 }
@@ -1165,6 +1176,21 @@ pub(in crate::backend) mod tests {
             .unwrap();
         assert_eq!(&*body, b"hello");
         assert_eq!(body.kind(), b"artifact");
+    }
+
+    #[test]
+    fn whoever_holds_a_blob_has_the_sha256_that_was_taken_of_it() {
+        use sha2::Digest as _;
+        let whole = Blob::from(b"artifact 5\0hello".to_vec());
+        let another_reader = whole.clone();
+        let taken = whole.sha256();
+        assert_eq!(another_reader.sha256.get(), Some(&taken));
+        let part = whole.part(unframe).unwrap();
+        assert_eq!(part.sha256.get(), None);
+        assert_eq!(
+            part.sha256(),
+            <[u8; 32]>::from(sha2::Sha256::digest(b"hello"))
+        );
     }
 
     #[test]

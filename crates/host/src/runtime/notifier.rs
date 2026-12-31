@@ -412,10 +412,9 @@ impl Part {
             return Ok(None);
         };
         if let Some(components) = &asked_of.components {
-            use sha2::Digest as _;
-            components.prepares(code, &sha2::Sha256::digest(&*view).into());
+            components.prepares(code, &view.sha256());
         }
-        Ok(Some(self.seated(program, view.code(), asked_of).await))
+        Ok(Some(self.seated(program, &view, asked_of).await))
     }
 
     pub(super) fn refused(&self, program: &str, reason: &str) {
@@ -462,11 +461,11 @@ impl Part {
     pub(super) async fn seated(
         &self,
         program: &'static str,
-        code: Code<'_>,
+        view: &crate::backend::blobs::Blob,
         connection: &Connection,
     ) -> Result<View, String> {
         let shown = self.shown(program);
-        let (listing, unknown) = self.listing(code.bytes, &shown)?;
+        let (listing, unknown) = self.listing(view, &shown)?;
         if !unknown.is_empty() {
             tracing::warn!(target: "ducktape::app", reason = "capability_unknown",
                 "{shown}: it declares {unknown:?}, which this app does not know");
@@ -483,7 +482,8 @@ impl Part {
         }
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
-        let (code, _held) = View::prepare(&**runner, code, &shown)
+        let code = view.sha256();
+        let _held = View::prepare(&**runner, code, view.code(), &shown)
             .await
             .map_err(|failure| failure.to_string())?;
         let mut part = View::seated(

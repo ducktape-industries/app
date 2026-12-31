@@ -22,8 +22,9 @@ bytes per table element). JavaScriptCore (iOS) and a page's own
   function, a body's size, the numbers of functions, types, globals,
   exports and element segments), bounded from what the pass adds without
   running it (`accepts.rs`). So whatever [`accepts`] takes, [`meter`]
-  meters: it applies the same rule first, and validates its output again
-  before it returns it.
+  meters: it applies the same rule first. The engine that compiles the
+  output validates it, so the pass doesn't: the tests run what it makes of
+  every shape on wasmtime, which refuses a module that isn't valid.
 - **Fuel** is this pass's own count: 1 per operator except `nop`, `drop`,
   `block`, `loop`, `unreachable`, `return`, `else` and `end`; 1 more per
   function invocation; the length on `memory.copy`, `memory.fill`,

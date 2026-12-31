@@ -1,5 +1,5 @@
 use super::*;
-use crate::backend::blobs::Arrived;
+use crate::backend::blobs::{Arrived, Blob};
 use crate::contract::Entries;
 use crate::contract::trace::Trace;
 use ducktape_locale::Phrase;
@@ -72,9 +72,9 @@ impl View {
             let reason = format!("DUCKTAPE_VIEWS_DIR developer override: {}", path.display());
             logged(None, "Overridden", &reason);
             let shown = path.display().to_string();
-            let bytes = std::fs::read(&path).map_err(|error| {
+            let bytes = Blob::from(std::fs::read(&path).map_err(|error| {
                 before_any_candidate(Failure::Refused(words::failed_at(&shown, error)))
-            })?;
+            })?);
             says(Some(manifest_text(&bytes).unwrap_or_default()));
             let runner = crate::contract::runner();
             // a compile apart reads the developer's file itself
@@ -83,7 +83,8 @@ impl View {
                 file: Some((&path, 0)),
             };
             waits_for_code.store(true, Ordering::Relaxed);
-            let (hash, prepared) = Self::prepare(&**runner, code, &shown)
+            let hash = bytes.sha256();
+            let prepared = Self::prepare(&**runner, hash, code, &shown)
                 .await
                 .map_err(before_any_candidate)?;
             let view = Box::new(ViewCode {
@@ -182,10 +183,7 @@ impl View {
             1,
         );
         crate::perf::gauge(key, "view_bytes", view_bytes.len() as u64);
-        let hash: [u8; 32] = {
-            use sha2::Digest as _;
-            sha2::Sha256::digest(&*view_bytes).into()
-        };
+        let hash = view_bytes.sha256();
         let shown = shown_as(program, &hash);
         if let (Some(components), Some(blob)) = (&asked_of.components, &blob) {
             components.prepares(blob, &hash);
@@ -217,10 +215,10 @@ impl View {
             let compiled = Instant::now();
             waits_for_code.store(true, Ordering::Relaxed);
             let runner = crate::contract::runner();
-            let code = Self::prepare_hashed(&**runner, hash, view_bytes.code(), &shown).await;
+            let code = Self::prepare(&**runner, hash, view_bytes.code(), &shown).await;
             timing.compile = compiled.elapsed();
             crate::perf::record(key, "compile", timing.compile.as_micros() as u64);
-            let (_, prepared) = code?;
+            let prepared = code?;
             timing.code = prepared.source.name();
             crate::perf::count(
                 key,
@@ -1090,9 +1088,12 @@ impl View {
     ) -> Result<Self, String> {
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
-        let prepared = Self::prepare(&**runner, Code::of(bytes), shown);
-        let (code, _held) =
-            futures::executor::block_on(prepared).map_err(|failure| failure.to_string())?;
+        let code = {
+            use sha2::Digest as _;
+            sha2::Sha256::digest(bytes).into()
+        };
+        let prepared = Self::prepare(&**runner, code, Code::of(bytes), shown);
+        let _held = futures::executor::block_on(prepared).map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
         let manifest = manifest_text(bytes).unwrap_or_default();
         view.listing = list_face(program, &view.connection.chain, manifest);
@@ -1107,7 +1108,11 @@ impl View {
         let connection = lock(&network.connection).clone();
         let started = async {
             let runner = crate::contract::runner();
-            let (hash, prepared) = Self::prepare(&**runner, Code::of(bytes), program).await?;
+            let hash = {
+                use sha2::Digest as _;
+                sha2::Sha256::digest(bytes).into()
+            };
+            let prepared = Self::prepare(&**runner, hash, Code::of(bytes), program).await?;
             let code = view_code(
                 runner,
                 None,
@@ -1122,26 +1127,15 @@ impl View {
     }
 
     /// The view's code checked (its manifest read; a wire other than this
-    /// app's only warned of) and prepared on `runner` — the compile stage
-    /// of a load, measured on its own: its sha256, which instances are
-    /// seated by, and the runner's answer (`ViewRunner::prepare`), whose
-    /// hold keeps the code prepared.
+    /// app's only warned of) and prepared on `runner` under `hash`, its
+    /// sha256, which instances are seated by — the compile stage of a load,
+    /// measured on its own. The answer's hold keeps the code prepared.
     pub async fn prepare(
-        runner: &dyn ViewRunner,
-        code: Code<'_>,
-        shown: &str,
-    ) -> Result<([u8; 32], Prepared), Failure> {
-        use sha2::Digest as _;
-        let hash = sha2::Sha256::digest(code.bytes).into();
-        Self::prepare_hashed(runner, hash, code, shown).await
-    }
-
-    async fn prepare_hashed(
         runner: &dyn ViewRunner,
         hash: [u8; 32],
         code: Code<'_>,
         shown: &str,
-    ) -> Result<([u8; 32], Prepared), Failure> {
+    ) -> Result<Prepared, Failure> {
         let bytes = code.bytes;
         // refused here, a manifest `manifest_of` would read as empty never
         // reaches a seat
@@ -1158,11 +1152,10 @@ impl View {
             let wire = wire.english();
             tracing::warn!(target: "ducktape::app", reason = "view_wire_differs", "{shown}: {wire}");
         }
-        let prepared = runner
+        runner
             .prepare(hash, code, Self::view_bytes())
             .await
-            .map_err(|failure| Failure::Refused(words::own(format!("{shown}: {failure}"))))?;
-        Ok((hash, prepared))
+            .map_err(|failure| Failure::Refused(words::own(format!("{shown}: {failure}"))))
     }
 
     pub fn view_bytes() -> usize {
