@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# The Mac's widgets, `ops/widgets-macos.sh <out> <cargo profile> <version>`: <out>/Widgets.appex, the extension that draws them, and <out>/libducktape_shelf.dylib, the app's side of them (packaging/widgets/project.yml), both unsigned.
+# The Mac's widgets, `ops/widgets-macos.sh <out> <version>`: <out>/Widgets.appex, the extension that draws them, and <out>/libducktape_shelf.dylib, the app's side of them (packaging/widgets/project.yml), both unsigned.
 # The extension's build number is this commit's time, so macOS takes in what a new release's widgets are; `ops/bundle-app-macos.sh` lays both in the bundle.
 set -euo pipefail
 out=${1:?the folder they go in}
-profile=${2:?the cargo profile the app is built with}
-version=${3:?the version of the app}
+version=${2:?the version of the app}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 target=${CARGO_TARGET_DIR:-$repo/target}
 project="$repo/packaging/widgets"
@@ -16,13 +15,13 @@ mkdir -p "$project/build" "$out"
 cd "$repo"
 # in a target folder of their own: the app's C dependencies are compiled for no named macOS, and one folder would hold only the last of the two
 rust="$target/widgets"
-MACOSX_DEPLOYMENT_TARGET=14.0 "${CARGO:-cargo}" rustc --locked --color never --target-dir "$rust" --profile "$profile" -p ducktape-wake-extension --lib \
+MACOSX_DEPLOYMENT_TARGET=14.0 "${CARGO:-cargo}" rustc --locked --color never --target-dir "$rust" --release -p ducktape-wake-extension --lib \
   --crate-type staticlib -- --print native-static-libs 2> "$project/build/rustc.log" \
   || { cat "$project/build/rustc.log" >&2; exit 1; }
 libs=$(sed -n 's/^note: native-static-libs: //p' "$project/build/rustc.log" | tail -1)
 [[ -n "$libs" ]] || { echo "widgets-macos: rustc named no native-static-libs in $project/build/rustc.log" >&2; exit 1; }
 printf 'RUST_WAKE_LIBS = %s\n' "$libs" > "$project/build/link.xcconfig"
-cp "$rust/$profile/libducktape_wake_extension.a" "$project/build/"
+cp "$rust/release/libducktape_wake_extension.a" "$project/build/"
 cd "$project"
 xcodegen generate --quiet
 for name in Widgets Shelf; do

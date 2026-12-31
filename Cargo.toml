@@ -332,20 +332,11 @@ gpui_platform_macos = { path = "vendor/gpui-macos" }
 gpui_platform_web = { path = "vendor/gpui-web" }
 gpui_renderer_wgpu = { path = "vendor/gpui-wgpu" }
 
-# Symbols are a fifth of the binary and nothing at run time reads them.
+# What the release workflows ship, and what the perf rig measures. No whole-program LTO: with it (fat, one codegen
+# unit) the Mac's release build took 32 minutes after a landing, without it 6, for an 8% larger download and no
+# difference measured in hover or zoom. Symbols are a fifth of the binary and nothing at run time reads them.
 [profile.release]
 strip = true
-
-# What the release workflows ship: fat LTO in one codegen unit is 30% smaller than
-# `release` (85 vs 122 MB) at no measured hover or zoom cost, but a clean
-# build takes ~18 min and an app change relinks for ~11, so local release
-# builds (the perf rig) stay on `release`. That link is one thread and took 45 min
-# on the machines Linux is built on, so `ops/release-linux.sh` makes it thin
-# LTO: a 5% larger archive in under half the time.
-[profile.dist]
-inherits = "release"
-lto = "fat"
-codegen-units = 1
 
 # What a phone runs (`phone/Makefile`): gpui_platform_ios's ObjC entries
 # have no unwind guard, so a panic aborts with its logged reason instead of

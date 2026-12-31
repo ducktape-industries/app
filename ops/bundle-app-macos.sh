@@ -48,13 +48,11 @@ esac
 cd "$repo"
 # every account of a Mac opens the app, not only the one that installed it: a compute run's own umask keeps what it writes to itself
 umask 022
-# The release workflows ship the `dist` profile; a local bundle stays on `release`.
-profile=${DUCKTAPE_CARGO_PROFILE:-release}
-"${CARGO:-cargo}" build --locked --profile "$profile" -p ducktape-app --features web
-"${CARGO:-cargo}" build --locked --profile "$profile" -p ducktape-web --features cef --bin ducktape-web-helper
+"${CARGO:-cargo}" build --locked --release -p ducktape-app --features web
+"${CARGO:-cargo}" build --locked --release -p ducktape-web --features cef --bin ducktape-web-helper
 version=$(awk '/^\[workspace.package\]/{ package=1; next } /^\[/{ package=0 } package && /^version *=/{ gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
 [[ -n "$version" ]] || { echo "workspace package version missing" >&2; exit 1; }
-release_bin="${CARGO_TARGET_DIR:-$repo/target}/$profile"
+release_bin="${CARGO_TARGET_DIR:-$repo/target}/release"
 mkdir -p "$repo/target/app-bundle"
 stage=$(mktemp -d "$repo/target/app-bundle/stage.XXXXXX")
 app="$stage/Ducktape.app"
@@ -75,7 +73,7 @@ source "$repo/publisher.env"
 /usr/libexec/PlistBuddy -c "Add :WakeAccessGroup string $APPLE_TEAM.industries.ducktape.mobile.wake" "$contents/Info.plist"
 framework="Chromium Embedded Framework.framework"
 mkdir -p "$contents/Frameworks" "$contents/PlugIns"
-"$repo/ops/widgets-macos.sh" "$stage/widgets" "$profile" "$version"
+"$repo/ops/widgets-macos.sh" "$stage/widgets" "$version"
 mv "$stage/widgets/Widgets.appex" "$contents/PlugIns/Widgets.appex"
 mv "$stage/widgets/libducktape_shelf.dylib" "$contents/Frameworks/libducktape_shelf.dylib"
 ditto "$(cd "$release_bin/$framework" && pwd -P)" "$contents/Frameworks/$framework"
