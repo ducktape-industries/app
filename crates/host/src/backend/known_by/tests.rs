@@ -53,6 +53,22 @@ fn every_node_of_a_network_shares_what_it_is_known_by_until_it_is_another_networ
 }
 
 #[test]
+fn a_test_thread_signs_by_its_own_computers_at_an_address_another_one_holds_too() {
+    const NODE: &str = "http://10.0.0.12:8080";
+    let stands_there = || {
+        let founding = founded_by(FIRST);
+        reached(NODE, founding.genesis());
+        note_card(&founding.genesis(), &testkit::card(&founding, 1, FIRST, 1));
+        held(NODE).unwrap()
+    };
+    let mine = stands_there();
+    std::thread::scope(|scope| {
+        scope.spawn(stands_there);
+    });
+    assert!(Arc::ptr_eq(&mine, &known_by::of(NODE).unwrap()));
+}
+
+#[test]
 fn a_computer_says_nothing_of_who_runs_a_network_it_was_not_asked_as() {
     const NODE: &str = "http://10.0.0.11:8080";
     let founding = founded_by(FIRST);

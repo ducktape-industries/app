@@ -2,7 +2,7 @@
 //! signed names a block those computers finalized, so a node that only goes by the network's name gets nothing from this
 //! device that counts on the network itself.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use abi::prove::{Changes, Header, NETWORK, Prove, ProveChanges, Proved};
 pub use light::Trust;
@@ -119,9 +119,18 @@ async fn changes(client: &Client, after: u64) -> Result<Changes> {
 
 type Known = Mutex<HashMap<String, Arc<KnownBy>>>;
 
+#[cfg(not(any(test, feature = "test-support")))]
 fn known() -> &'static Known {
-    static KNOWN: OnceLock<Known> = OnceLock::new();
+    static KNOWN: std::sync::OnceLock<Known> = std::sync::OnceLock::new();
     KNOWN.get_or_init(Mutex::default)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn known() -> &'static Known {
+    thread_local! {
+        static KNOWN: &'static Known = Box::leak(Box::default());
+    }
+    KNOWN.with(|known| *known)
 }
 
 pub fn hold(base: &str, by: Arc<KnownBy>) {

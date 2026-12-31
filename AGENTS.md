@@ -220,7 +220,9 @@ change is staged out of `main`'s line.
   full machine makes slow. `ops/web/test.sh` sets that limit where only a page that never loads
   reaches it.
 - What the process keeps one of and settles by the device's own records is the test thread's own in
-  a test build, as the records are (`crates/host/src/backend/reach.rs`).
+  a test build, as the records are, in whichever crate keeps it (`crates/host/src/backend/reach.rs`,
+  `crates/noded-client/src/known_by.rs`): tests run at once in one process, and one that waits for
+  what another's unanswered request holds is woken from that test's thread, which gpui fails it for.
 
 ## Docs move with the code
 
