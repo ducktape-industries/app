@@ -345,6 +345,8 @@ pub struct Placed {
     pub before: bool,
     /// The shell's list of what is held for the person (`notify.held`), its view laid out so.
     pub notices: Option<wire::methods::FrameLayout>,
+    /// The shell opened this view in its own transient frame, not on the desk.
+    pub card: bool,
     /// Whether this is the view that stays over every screen, or another of its program is
     /// (`host.over_all`).
     pub over_all: wire::methods::OverAll,
@@ -519,6 +521,41 @@ impl Seat {
         self.notice.outdated.as_ref()
     }
 
+    /// The root of this view, including its own keyboard context.
+    pub fn viewed(&self) -> gpui_kit::Stateful<gpui_kit::Div> {
+        use gpui_kit::{InteractiveElement as _, KeyContext, div};
+        let mut context = KeyContext::default();
+        context.set("ducktape_view", format!("view{}", self.instance()));
+        div().id(self.ax_mark()).key_context(context)
+    }
+
+    /// A seat as tall as its contents in the shell’s own frame.
+    pub fn fitted(entity: &Entity<Seat>, cx: &App) -> gpui_kit::AnyElement {
+        use gpui_kit::*;
+        use wire::methods::FrameLayout;
+        let seat = entity.read(cx);
+        match (seat.standin(), seat.tree()) {
+            (Some(standin), _) if standin.loads() => {
+                standin.in_its_frame(FrameLayout::Fit, seat, cx)
+            }
+            (Some(standin), _) => standin.element(entity.clone(), cx),
+            (None, Some(tree)) => {
+                let program = seat.program();
+                let tree = seat
+                    .viewed()
+                    .debug_selector(move || format!("seat/{program}"))
+                    .w_full()
+                    .child(AnyView::from(tree).retained());
+                div()
+                    .w_full()
+                    .children(seat.notice().element(entity.clone(), cx))
+                    .child(tree)
+                    .into_any_element()
+            }
+            (None, None) => div().into_any_element(),
+        }
+    }
+
     pub fn program(&self) -> &'static str {
         crate::runtime::current_id(&self.network, self.program)
     }
@@ -618,7 +655,7 @@ impl Seat {
     }
 
     fn min_width_of(&self, listed_min: f32, cx: &App) -> f32 {
-        let sits_in_a_frame = self.in_frame.is_some();
+        let sits_in_a_frame = self.in_frame.is_some() || self.placed.card;
         let on_screen = match (sits_in_a_frame, self.placed.float_min) {
             (true, _) => 0.,
             (false, Some(float_min)) => float_min,
@@ -1243,10 +1280,11 @@ impl Seat {
         if self.placed != placed {
             let sight_moved = self.placed.hidden != placed.hidden;
             let min_width_moved = self.placed.float_min != placed.float_min;
-            let list_moved = self.placed.notices != placed.notices;
+            let framing_moved =
+                self.placed.notices != placed.notices || self.placed.card != placed.card;
             self.placed = placed;
-            if list_moved {
-                self.lists_notices(placed.notices, cx);
+            if framing_moved {
+                self.shell_frame(cx);
             }
             if min_width_moved {
                 cx.notify();
@@ -1273,17 +1311,17 @@ impl Seat {
         }
     }
 
-    fn lists_notices(
-        &mut self,
-        layout: Option<wire::methods::FrameLayout>,
-        cx: &mut Context<Self>,
-    ) {
-        match layout {
+    fn shell_frame(&mut self, cx: &mut Context<Self>) {
+        match self.placed.notices {
             Some(_) => notify::seat_list(self.program, self.instance),
             None => notify::unseat_list(self.program, self.instance),
         }
+        let layout = match self.placed.card {
+            true => wire::methods::FrameLayout::Fit,
+            false => self.placed.notices.unwrap_or_default(),
+        };
         let framed = wire::methods::Framing {
-            layout: layout.unwrap_or_default(),
+            layout,
             ..Default::default()
         };
         self.set_framed(framed, cx);
@@ -2176,6 +2214,9 @@ impl Seat {
             crate::theme::chosen(cx),
         );
         let touch = crate::contract::os().facts().touch_first;
+        if self.placed.card {
+            view.in_card();
+        }
         view.sync_pointer(touch);
         view.sync_locale(crate::locale::languages(cx));
         if let Some(chosen) = cx.try_global::<Chosen>() {

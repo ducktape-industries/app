@@ -111,7 +111,7 @@ fn takes(
 ) -> bool {
     let holds_the_window = matches!(
         overlays.read(cx).get(),
-        Some(Overlay::Approve | Overlay::Consent(_) | Overlay::Settings(_))
+        Some(Overlay::Approve | Overlay::Card(_) | Overlay::Consent(_) | Overlay::Settings(_))
     );
     if holds_the_window {
         return false;

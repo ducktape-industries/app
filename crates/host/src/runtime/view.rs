@@ -260,6 +260,7 @@ pub(super) struct View {
     /// hears them before its first frame (`seed`).
     pub theme_sent: Option<(bool, design::Look)>,
     pub touch_sent: Option<bool>,
+    pub in_card: bool,
     pub viewport_sent: Option<(f32, f32)>,
     pub rem_sent: Option<f32>,
     pub offset_sent: Option<i32>,

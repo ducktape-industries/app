@@ -129,8 +129,11 @@ impl Chrome {
         let t = Tongue::of(cx);
         let row = |its: &ProgramRow| {
             let (net, program, route) = (self.net.clone(), its.program, its.row.route.clone());
+            let key = self.key;
             let opens = self.on_windows(move |windows, cx| {
-                windows.open_view(&net, program, route.as_deref(), cx)
+                if !windows.open_menu_card(key, &net, program, route.as_deref(), cx) {
+                    windows.open_view(&net, program, route.as_deref(), cx)
+                }
             });
             let about = its.row.about.as_ref().map(|about| about.said(t));
             self.menu_row(

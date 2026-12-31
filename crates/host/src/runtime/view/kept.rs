@@ -103,6 +103,7 @@ fn by_the_person(event: &wire::Event) -> Option<Act> {
         | E::TooltipRequest { .. }
         | E::Theme { .. }
         | E::Pointer { .. }
+        | E::InCard
         | E::Viewport { .. }
         | E::Offset { .. }
         | E::Drawn { .. }

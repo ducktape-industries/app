@@ -115,7 +115,7 @@ pub(crate) struct SeatDrawn {
 }
 
 impl SeatDrawn {
-    fn of(seat: Entity<Seat>, reads: &Reads) -> Self {
+    pub(super) fn of(seat: Entity<Seat>, reads: &Reads) -> Self {
         let shown = reads.read(&seat).shown();
         Self { seat, shown }
     }

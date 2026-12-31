@@ -134,7 +134,7 @@ fn an_invite_ios_hands_over_with_one_more_slash_reaches_its_network(cx: &mut Tes
 fn an_invite_pressed_in_a_view_reaches_its_network_too(cx: &mut TestAppContext) {
     let (root, shared, cx) = on_a_network(cx);
     let invite = invite();
-    root.update(cx, |root, cx| root.open_link(&invite, cx));
+    root.update(cx, |root, cx| root.open_link(1, &invite, cx));
     run_out(cx);
     reaches(&root, &shared, &invite, cx);
 }

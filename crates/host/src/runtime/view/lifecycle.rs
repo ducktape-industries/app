@@ -17,6 +17,7 @@ enum Handover {
 pub struct Ambient {
     pub theme: Option<(bool, design::Look)>,
     pub touch: Option<bool>,
+    pub in_card: bool,
     pub viewport: Option<(f32, f32, f32)>,
     pub locale: Option<Vec<String>>,
     pub chosen: Chosen,
@@ -507,6 +508,7 @@ impl View {
         Ambient {
             theme: self.theme_sent,
             touch: self.touch_sent,
+            in_card: self.in_card,
             viewport: self
                 .viewport_sent
                 .zip(self.rem_sent)
@@ -522,6 +524,9 @@ impl View {
     fn seed(&mut self, ambient: Ambient) {
         if let Some((dark, look)) = ambient.theme {
             self.sync_theme(dark, look);
+        }
+        if ambient.in_card {
+            self.in_card();
         }
         if let Some(touch) = ambient.touch {
             self.sync_pointer(touch);
@@ -704,6 +709,7 @@ impl View {
             pending: _,
             theme_sent: _,
             touch_sent: _,
+            in_card: _,
             viewport_sent: _,
             rem_sent: _,
             offset_sent: _,
@@ -1251,6 +1257,7 @@ impl View {
             pending: Vec::new(),
             theme_sent: None,
             touch_sent: None,
+            in_card: false,
             viewport_sent: None,
             rem_sent: None,
             offset_sent: None,

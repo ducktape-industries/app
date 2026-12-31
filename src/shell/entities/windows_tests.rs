@@ -514,7 +514,7 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
             .unwrap()
     });
     app.windows.update(cx, |windows, cx| {
-        windows.open_notice(&windows.home().clone(), &row, None, cx)
+        windows.open_notice(&windows.home().clone(), &row, None, None, cx)
     });
     cx.run_until_parked();
     assert_eq!(
@@ -541,7 +541,7 @@ fn an_only_keys_notice_opens_backing_the_account_up(cx: &mut TestAppContext) {
     assert_eq!(rows.len(), 1);
     let open = |cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
-            windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
+            windows.open_notice(&windows.home().clone(), &rows[0], None, None, cx)
         });
         cx.run_until_parked();
     };
@@ -599,7 +599,7 @@ fn what_a_founder_is_owed_opens_from_its_notice(cx: &mut TestAppContext) {
         };
         assert_eq!(rows.len(), 1, "{of}");
         app.windows.update(cx, |windows, cx| {
-            windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
+            windows.open_notice(&windows.home().clone(), &rows[0], None, None, cx)
         });
         cx.run_until_parked();
     };
@@ -984,6 +984,67 @@ fn done_puts_a_floating_tab_of_the_persons_own_behind_what_they_read(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_card_has_a_fresh_seat_and_never_changes_the_desk(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, intent_for_test};
+    use view_wire::methods::Navigation;
+    const PROGRAM: &str = "link-card-view";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    app.rail.update(&mut native, |rail, cx| {
+        rail.read_off(crate::runtime::Roster::listing(&[PROGRAM]), cx)
+    });
+    let overlays = app.windows.read_with(&native, |windows, _| {
+        windows.own(console).unwrap().overlays.clone()
+    });
+    let desk = desk_of(&app, console, &native);
+    let mut last = None;
+    for step in [Navigation::Back, Navigation::Done] {
+        crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, PROGRAM, "");
+        let ask = Intent::OpenCard(format!("duck://{PROGRAM}/room/7"));
+        intent_for_test(&app.net.network, PROGRAM, instance, ask);
+        turn(&app, &mut native);
+        let card = overlays
+            .read_with(&native, |it, _| it.card())
+            .expect("the card");
+        assert_ne!(card.instance, instance);
+        assert_ne!(Some(card.instance), last);
+        assert_eq!(
+            crate::runtime::take_route(&app.net.network, PROGRAM, card.instance).as_deref(),
+            Some("room/7")
+        );
+        app.seats.read_with(&native, |seats, cx| {
+            assert!(
+                seats
+                    .seat(card.instance)
+                    .expect("its seat")
+                    .read(cx)
+                    .placed()
+                    .card
+            );
+        });
+        if let Some(old) = last {
+            overlays.update(&mut native, |it, cx| it.close(Overlay::Card(old), cx));
+            assert_eq!(
+                overlays.read_with(&native, |it, _| *it.get()),
+                Some(Overlay::Card(card.instance))
+            );
+        }
+        intent_for_test(
+            &app.net.network,
+            PROGRAM,
+            card.instance,
+            Intent::Navigate(step),
+        );
+        turn(&app, &mut native);
+        assert!(overlays.read_with(&native, |it, _| it.card().is_none()));
+        desk.read_with(&native, |desk, _| {
+            assert_eq!(desk.get().panes.len(), 1);
+            assert_eq!(desk.get().panes[0].instance, instance);
+        });
+        last = Some(card.instance);
+    }
+}
+
+#[gpui_kit::test]
 fn a_views_link_opens_a_tab_behind_it_where_two_do_not_fit_or_a_pane_in_front(
     cx: &mut TestAppContext,
 ) {
@@ -1100,7 +1161,8 @@ fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &m
         Intent::OpenPane(link.clone()),
         Intent::OpenAside(link.clone()),
         Intent::OpenWindow(link.clone()),
-        Intent::OpenLink(link),
+        Intent::OpenCard(link.clone()),
+        Intent::OpenLink(link.clone()),
     ] {
         let said = format!("{asked:?}");
         let desk = desk_of(&app, console, &native);
@@ -1122,6 +1184,84 @@ fn a_calls_link_goes_to_the_pane_in_the_call_wherever_it_is_asked_to_open(cx: &m
             crate::runtime::take_route(&app.net.network, PROGRAM, call).as_deref(),
             Some("call/7"),
             "{said}"
+        );
+    }
+
+    let overlays = app.windows.read_with(&native, |windows, _| {
+        windows.own(console).unwrap().overlays.clone()
+    });
+    crate::runtime::seat_compiled_for_test(&app.net.network, ASKER, ASKER, "");
+    intent_for_test(
+        &app.net.network,
+        ASKER,
+        asker,
+        Intent::OpenCard(format!("duck://{ASKER}/draft")),
+    );
+    turn(&app, &mut native);
+    let first = overlays.read_with(&native, |it, _| it.card().unwrap().instance);
+    intent_for_test(
+        &app.net.network,
+        ASKER,
+        first,
+        Intent::OpenCard("not a link".into()),
+    );
+    turn(&app, &mut native);
+    assert_eq!(
+        overlays.read_with(&native, |it, _| it.card().unwrap().instance),
+        first
+    );
+    crate::runtime::seat_compiled_for_test(&app.net.network, ASKER, ASKER, "");
+    intent_for_test(
+        &app.net.network,
+        ASKER,
+        first,
+        Intent::OpenCard(format!("duck://{ASKER}/next")),
+    );
+    turn(&app, &mut native);
+    let second = overlays.read_with(&native, |it, _| it.card().unwrap().instance);
+    assert_ne!(first, second);
+    intent_for_test(&app.net.network, ASKER, second, Intent::OpenCard(link));
+    turn(&app, &mut native);
+    assert!(overlays.read_with(&native, |it, _| it.card().is_none()));
+    assert_eq!(
+        crate::runtime::take_route(&app.net.network, PROGRAM, call).as_deref(),
+        Some("call/7")
+    );
+}
+
+#[gpui_kit::test]
+fn a_link_from_a_card_to_its_own_program_goes_to_the_desk(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, intent_for_test, notify::Entry};
+    use view_wire::methods::LinkPlace;
+    const PROGRAM: &str = "link-in-card";
+    cx.executor().allow_parking();
+    let (app, console, _, mut native, pane) = floating_console(PROGRAM, cx);
+    listed(&app, &[PROGRAM], &mut native);
+    let overlays = app.windows.read_with(&native, |windows, _| {
+        windows.own(console).unwrap().overlays.clone()
+    });
+    let link = format!("duck://{PROGRAM}/room/7");
+    let row = Entry {
+        program: PROGRAM.into(),
+        link: link.clone(),
+        ..Default::default()
+    };
+    for press in [
+        Intent::OpenLink(link.clone()),
+        Intent::OpenLinkFrom(link, 7),
+        Intent::OpenHeld(row.into(), LinkPlace::Here),
+    ] {
+        crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, PROGRAM, "");
+        let show = Intent::OpenCard(format!("duck://{PROGRAM}/draft"));
+        intent_for_test(&app.net.network, PROGRAM, pane, show);
+        turn(&app, &mut native);
+        let card = overlays.read_with(&native, |it, _| it.card().unwrap().instance);
+        intent_for_test(&app.net.network, PROGRAM, card, press);
+        turn(&app, &mut native);
+        assert!(overlays.read_with(&native, |it, _| it.card().is_none()));
+        assert_eq!(
+            routed(&app, console, PROGRAM, &native).as_deref(),
+            Some("room/7")
         );
     }
 }
@@ -2138,7 +2278,8 @@ fn console_drawing(
     (app, console, view, native, instance)
 }
 
-/// Every seat turned, what they asked for routed, every window drawn.
+/// Every seat turned, what they asked for routed, every window drawn and given its next frame, the one
+/// `native` stands in too: nested in `native.update` that one is not found, and a card is never told its size.
 fn turn(app: &Entities, native: &mut VisualTestContext) {
     for _ in 0..3 {
         app.seats.update(native, |seats, cx| seats.settle(cx));
@@ -2147,11 +2288,9 @@ fn turn(app: &Entities, native: &mut VisualTestContext) {
             windows.handles().values().copied().collect()
         });
         for handle in handles {
-            let _ = native.update(|_, cx| {
-                handle.update(cx, |_, window, cx| {
-                    window.draw(cx).clear(cx);
-                    window.simulate_next_frame(cx);
-                })
+            let _ = native.update_window(handle, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
             });
         }
         native.run_until_parked();
@@ -2338,6 +2477,56 @@ fn a_floating_views_consent_card_stands_in_a_dialog_of_its_own(cx: &mut TestAppC
     turn(&app, &mut native);
     assert_eq!(stands(&mut native).0, console, "back with its view");
     drop(told);
+}
+
+#[gpui_kit::test]
+fn a_pinned_float_opens_a_link_card_and_its_question_in_a_window_above_it(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, consent, intent_for_test};
+    const PROGRAM: &str = "float-link-card";
+    let (app, _, _, mut native, instance) = floating_console(PROGRAM, cx);
+    app.rail.update(&mut native, |rail, cx| {
+        rail.read_off(crate::runtime::Roster::listing(&[PROGRAM]), cx)
+    });
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    told_above();
+    crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, PROGRAM, "");
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        instance,
+        Intent::OpenCard(format!("duck://{PROGRAM}/room/7")),
+    );
+    turn(&app, &mut native);
+    let (key, overlays, handle) = app.windows.read_with(&native, |windows, _| {
+        let (key, own) = windows
+            .by_window()
+            .iter()
+            .find(|(_, own)| own.kind == WindowKind::Dialog(Overlay::Card(0)))
+            .expect("link dialog");
+        (*key, own.overlays.clone(), windows.handles()[key])
+    });
+    assert_ne!(key, floated);
+    assert!(told_above().contains(&(handle.window_id(), true)));
+    let card = overlays.read_with(&native, |it, _| it.card().expect("card"));
+    let mut told = consent::queue(PROGRAM, card.instance, Default::default()).expect("queued");
+    let (asked, _) = consent::front().expect("waits");
+    app.windows
+        .update(&mut native, |windows, cx| windows.sync_consent(cx));
+    turn(&app, &mut native);
+    overlays.read_with(&native, |it, _| {
+        assert_eq!(it.asking(), Some(asked));
+        assert_eq!(it.card().unwrap().instance, card.instance);
+    });
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        futures::FutureExt::now_or_never(told.answer()).flatten(),
+        Some(false)
+    );
+    assert_eq!(pane_at(&app, instance, &mut native).0, floated);
 }
 
 fn brought(app: &Entities, key: WindowKey, native: &mut VisualTestContext) {
@@ -4094,6 +4283,28 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_each_menu_in_the_contro
         "a closed Add a device's window stayed"
     );
     assert_eq!(menu(cx), None, "a dialog opened over the column too");
+    const PROGRAM: &str = "control-link-card";
+    let row = r#"[{"menu":"account","route":"invites","card":true,"icon":"icons/user-plus.svg","name":"Invite someone…"}]"#;
+    crate::runtime::seat_saying_for_test(
+        &app.net.network,
+        PROGRAM,
+        &[("menus", row), ("name", "Members")],
+    );
+    listed(&app, &[PROGRAM], cx);
+    crate::runtime::seat_compiled_for_test(&app.net.network, PROGRAM, "Members", "");
+    app.windows.update(cx, |windows, cx| {
+        assert!(windows.open_menu_card(control_center, &app.net, PROGRAM, Some("invites"), cx))
+    });
+    cx.run_until_parked();
+    let cards = shown(cx);
+    let [Some(Overlay::Card(id))] = cards.as_slice() else {
+        panic!("expected one link card, got {cards:?}")
+    };
+    assert_eq!(menu(cx), None);
+    app.windows
+        .update(cx, |windows, cx| assert!(windows.close_card(*id, cx)));
+    cx.run_until_parked();
+    assert!(shown(cx).is_empty());
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });

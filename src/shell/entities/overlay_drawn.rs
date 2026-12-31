@@ -16,7 +16,8 @@ use crate::shell::shortcuts::Listed;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
-    Adding, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
+    Adding, CardNames, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState,
+    networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 use std::rc::Rc;
@@ -41,6 +42,7 @@ pub(crate) struct DialogStates {
 #[derive(Clone, PartialEq)]
 pub(crate) enum DialogShown {
     Itself,
+    Card(CardNames, Option<Box<super::chrome_drawn::SeatDrawn>>),
     Spotlight(Box<SpotlightState>),
     Approve(Box<Adding>),
     /// Each view, its notices this week, and the person's word on them.
@@ -118,6 +120,8 @@ pub(crate) struct OverlaySources {
     pub(crate) spotlight: Entity<Spotlight>,
     pub(crate) spotlight_view: Entity<SpotlightView>,
     pub(crate) overlays: Entity<Overlays>,
+    pub(crate) card_names: Entity<Derived<Option<(u64, CardNames)>>>,
+    pub(crate) seats: Entity<super::Seats>,
     pub(crate) desk: Entity<Desk>,
     pub(crate) session: Entity<Session>,
     pub(crate) account: Entity<Account>,
@@ -210,6 +214,20 @@ impl OverlaySources {
         match open {
             Overlay::Spotlight => {
                 DialogShown::Spotlight(Box::new(reads.read(&self.spotlight).get().clone()))
+            }
+            Overlay::Card(instance) => {
+                let Some((_, names)) = reads
+                    .read(&self.card_names)
+                    .get()
+                    .as_ref()
+                    .filter(|(id, _)| *id == instance)
+                else {
+                    return DialogShown::Itself;
+                };
+                let seat = reads.read(&self.seats).seat(instance);
+                let drawn =
+                    seat.map(|seat| Box::new(super::chrome_drawn::SeatDrawn::of(seat, reads)));
+                DialogShown::Card(names.clone(), drawn)
             }
             Overlay::Approve => DialogShown::Approve(Box::new(self.adding(reads))),
             Overlay::Settings(SettingsPage::Notifications) => {

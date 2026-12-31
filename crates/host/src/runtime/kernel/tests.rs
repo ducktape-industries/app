@@ -1331,6 +1331,8 @@ fn a_link_opens_where_its_view_says_and_beside_what_is_read_with_the_secondary_k
         (4, Default::default(), methods::LinkPlace::Beside),
         (6, secondary, methods::LinkPlace::Beside),
         (7, secondary, methods::LinkPlace::Window),
+        (8, secondary, methods::LinkPlace::Card),
+        (9, Default::default(), methods::LinkPlace::Card),
     ] {
         view.activation = Some(crate::runtime::view::Press::now());
         view.held = held;
@@ -1346,9 +1348,11 @@ fn a_link_opens_where_its_view_says_and_beside_what_is_read_with_the_secondary_k
             Intent::OpenPane(room.into()),
             Intent::OpenAside(room.into()),
             Intent::OpenAside(room.into()),
+            Intent::OpenAside(room.into()),
+            Intent::OpenCard(room.into()),
         ]
     );
-    view.answer(visit_request(5, room, methods::LinkPlace::Beside), &None);
+    view.answer(visit_request(5, room, methods::LinkPlace::Card), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
         Some(refusal::NEEDS_GESTURE)

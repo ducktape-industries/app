@@ -9,6 +9,7 @@ use wire::menus::Menu;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub menu: Menu,
+    pub card: bool,
     pub route: Option<String>,
     pub icon: String,
     pub name: Phrase,
@@ -65,6 +66,12 @@ pub struct Placed {
 }
 
 impl Placed {
+    pub fn opens_as_card(&self, program: &str, route: Option<&str>) -> bool {
+        self.rows
+            .iter()
+            .any(|its| its.program == program && its.row.route.as_deref() == route && its.row.card)
+    }
+
     /// A press on the network's name opens its page directly only where there is no choice to make.
     pub fn network_page(&self) -> Option<&ProgramRow> {
         if !self.all_read {
@@ -204,6 +211,7 @@ fn older_computer_page(roster: &Roster, rail: &[RailRow]) -> Vec<ProgramRow> {
 
 fn in_its_words(menu: Menu, route: Option<String>, icon: &str, name: &Phrase) -> Row {
     Row {
+        card: false,
         menu,
         route,
         icon: icon.to_owned(),
@@ -239,6 +247,21 @@ mod tests {
 
     fn row(name: &str, route: Option<&str>) -> (String, Option<String>) {
         (name.to_owned(), route.map(str::to_owned))
+    }
+
+    #[test]
+    fn the_target_says_whether_its_menu_route_opens_over_the_current_screen() {
+        let menu = OPENS_INVITES.replace("\"route\"", "\"card\":true,\"route\"");
+        let placed = placed(
+            &[],
+            &[
+                ("new", &[("menus", &menu)]),
+                ("old", &[("menus", OPENS_INVITES)]),
+            ],
+        );
+        assert!(placed.opens_as_card("new", Some("invites")));
+        assert!(!placed.opens_as_card("old", Some("invites")));
+        assert!(!placed.opens_as_card("new", None));
     }
 
     #[test]

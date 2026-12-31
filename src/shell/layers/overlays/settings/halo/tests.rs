@@ -49,6 +49,7 @@ fn what_runs_here() -> ProgramRow {
     let [name, about, _] = PAGE;
     let row = Row {
         menu: Menu::Computer,
+        card: false,
         route: Some("this-computer".to_owned()),
         icon: String::new(),
         name: Phrase::as_is(name),

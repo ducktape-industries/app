@@ -11,7 +11,7 @@
 //! It tells each view of the program that stays over every screen whether it is the one that does.
 use super::slot_feed::bell_is_open;
 use super::windows::Seating;
-use super::{Desk, Hosted, Nets, Seats, Windows};
+use super::{Desk, Hosted, Nets, Overlay, Seats, Windows};
 use crate::runtime::{ItemAsked, Placed, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
@@ -129,6 +129,7 @@ impl DeskSeats {
                         home_bar: Default::default(),
                         before: false,
                         notices: None,
+                        card: false,
                         over_all: OverAll::Nowhere,
                     };
                     let layout = seating.desk.read(cx).get().clone();
@@ -195,6 +196,19 @@ impl DeskSeats {
                 let number = u32::try_from(key.0).unwrap_or(u32::MAX);
                 slotted.insert((sidebar.program, sidebar.instance), (chain.clone(), number));
             }
+            let overlays = seating.overlays.read(cx);
+            if let Some(card) = overlays.card() {
+                let shown = *overlays.get() == Some(Overlay::Card(card.instance));
+                let window = window.map(|window| (window, card.body, in_front && shown));
+                let placed = Placed {
+                    hidden: placed.hidden || !shown,
+                    over_window: true,
+                    card: true,
+                    ..*placed
+                };
+                places.insert(card.instance, (card.program, window, placed));
+                under_an_overlay.push((seats.clone(), card.instance, true));
+            }
             if let Some(bell) = bell {
                 let is_open = bell_is_open(seating.overlays.read(cx));
                 let window = window.map(|window| (window, bell.body, in_front && is_open));
@@ -256,12 +270,24 @@ impl DeskSeats {
         let Some(on) = windows.read(cx).net_asking(seats, cx) else {
             return;
         };
+        let leaving = match event {
+            SeatsEvent::Navigate(instance, Navigation::Back | Navigation::Done) => Some(*instance),
+            _ => None,
+        };
+        if leaving.is_some_and(|instance| {
+            windows.update(cx, |windows, cx| windows.close_card(instance, cx))
+        }) {
+            return;
+        }
         if let Some(instance) = opens_from(event) {
             if is_covered(&windows, instance, cx) {
                 return;
             }
             let shows_a_place = matches!(event, SeatsEvent::Show(..));
             windows.update(cx, |windows, cx| {
+                if shows_a_place {
+                    windows.close_card(instance, cx);
+                }
                 windows.leave_the_bell(instance, shows_a_place, cx)
             });
         }
@@ -371,9 +397,14 @@ impl DeskSeats {
                     windows.open_link_aside(&on, link, Some((program, *instance)), cx)
                 });
             }
-            SeatsEvent::OpenHeld(_, notice, place) => {
+            SeatsEvent::OpenCard(_, instance, link) => {
                 windows.update(cx, |windows, cx| {
-                    windows.open_listed(&on, notice, *place, cx)
+                    windows.open_link_card(&on, *instance, link, cx)
+                });
+            }
+            SeatsEvent::OpenHeld(instance, notice, place) => {
+                windows.update(cx, |windows, cx| {
+                    windows.open_listed(&on, *instance, notice, *place, cx)
                 });
             }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
@@ -461,6 +492,7 @@ fn opens_from(event: &SeatsEvent) -> Option<u64> {
         SeatsEvent::OpenLink(_, instance, _)
         | SeatsEvent::OpenLinkFrom(_, instance, ..)
         | SeatsEvent::OpenWindow(_, instance, _)
+        | SeatsEvent::OpenCard(_, instance, _)
         | SeatsEvent::OpenPane(_, instance, _)
         | SeatsEvent::OpenAside(_, instance, _)
         | SeatsEvent::OpenHeld(instance, ..)

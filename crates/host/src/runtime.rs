@@ -216,6 +216,7 @@ pub enum Intent {
     OpenLink(String),
     OpenWindow(String),
     OpenPane(String),
+    OpenCard(String),
     /// To the right of what the person reads, which stays in front and keeps the keys.
     OpenAside(String),
     /// `host.show`: one of the host's own places, asked for by a press in
@@ -626,6 +627,7 @@ fn said_by(chain: &str, text: &str) -> Listing {
     };
     let row = |row: wire::menus::MenuRow| menus::Row {
         menu: row.menu,
+        card: row.card,
         route: row.route,
         icon: row.icon,
         name: shown(chain, &says, row.name),

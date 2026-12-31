@@ -270,10 +270,13 @@ impl OverlayLayer {
     /// Opens the page a program's row leads to, on the network Settings stands on.
     fn opens(&self, its: &ProgramRow) -> impl Fn(&mut App) + 'static {
         let (windows, net) = (self.app.windows.clone(), self.net.clone());
+        let key = self.key;
         let (program, route) = (its.program, its.row.route.clone());
         move |cx: &mut App| {
             windows.update(cx, |windows, cx| {
-                windows.open_place(program, route.as_deref(), &net, cx)
+                if !windows.open_menu_card(key, &net, program, route.as_deref(), cx) {
+                    windows.open_place(program, route.as_deref(), &net, cx)
+                }
             })
         }
     }

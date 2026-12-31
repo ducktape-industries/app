@@ -44,6 +44,10 @@ impl Root {
         route: Option<&str>,
         cx: &mut Context<Self>,
     ) {
+        let placed = self.shared.rail.read(cx).placed();
+        if placed.opens_as_card(program, route) {
+            return self.open_card(program, route.map(str::to_owned), cx);
+        }
         match route {
             Some(route) => self.open_at(program, route, cx),
             None => _ = self.open(program, cx),

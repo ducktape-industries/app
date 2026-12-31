@@ -138,6 +138,7 @@ pub struct Stack {
     main_left: Option<KeptOpen>,
     /// The view the Notifications tab shows, and its seat.
     notices: Option<(&'static str, u64)>,
+    card: Option<(&'static str, u64)>,
     /// The view that stays over every screen, and its seat.
     over_all: Option<(&'static str, u64)>,
 }
@@ -156,6 +157,7 @@ impl Default for Stack {
             main: None,
             main_left: None,
             notices: None,
+            card: None,
             over_all: None,
         }
     }
@@ -452,6 +454,25 @@ impl Stack {
         opened.instance
     }
 
+    pub(crate) fn card(&self) -> Option<(&'static str, u64)> {
+        self.card
+    }
+
+    /// A transient seat: never a page, a step back or a seat to bring back on launch.
+    pub(crate) fn open_card(&mut self, program: &'static str) -> Option<u64> {
+        if self.live_seat(program).is_some() {
+            return None;
+        }
+        let instance = self.next;
+        self.next += 1;
+        self.card = Some((program, instance));
+        Some(instance)
+    }
+
+    pub(crate) fn close_card(&mut self) {
+        self.card = None;
+    }
+
     fn seat_new(&mut self, program: &'static str) -> u64 {
         let instance = self.next;
         self.next += 1;
@@ -606,6 +627,7 @@ impl Stack {
         self.main = None;
         self.main_left = None;
         self.notices = None;
+        self.card = None;
         self.over_all = None;
         self.tab = Tab::Home;
         self.roots_ahead.clear();

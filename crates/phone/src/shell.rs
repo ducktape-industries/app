@@ -82,8 +82,8 @@ use ducktape_host::runtime::{
     self, Back, ItemAsked, Placed, ProgramList, Ships, Until, consent, create,
 };
 use ducktape_host::session::{
-    Adding, Derived, Elsewhere, Known, KnownNetwork, Opening, Place, Seats, SeatsEvent, Session,
-    SessionEvent, Shared, Standing, slot_feed,
+    Adding, CardNames, Derived, Elsewhere, Known, KnownNetwork, Opening, Place, Seats, SeatsEvent,
+    Session, SessionEvent, Shared, Standing, slot_feed,
 };
 use ducktape_host::soft_keyboard;
 use ducktape_host::text_input::TextInput;
@@ -663,10 +663,15 @@ fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
     let open = stack.open().iter().filter(|opened| opened.seated);
     let kept: Vec<u64> = (open.map(|opened| opened.instance))
         .chain(
-            [stack.main(), stack.notices(), stack.over_all()]
-                .into_iter()
-                .flatten()
-                .map(|(_, instance)| instance),
+            [
+                stack.main(),
+                stack.notices(),
+                stack.over_all(),
+                stack.card(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|(_, instance)| instance),
         )
         .collect();
     seats.update(cx, |seats, cx| {
@@ -756,9 +761,22 @@ enum Opens {
     /// A link from outside the app: no screen of it was before.
     FromOutside,
     /// The others were followed on the screen now, which Back returns to.
-    InItsSeat,
-    InANewSeat,
-    ForALook(u64),
+    InItsSeat(u64),
+    InANewSeat(u64),
+    Card(u64),
+    ForALook(u64, u64),
+}
+
+impl Opens {
+    fn source(self) -> Option<u64> {
+        match self {
+            Self::FromOutside => None,
+            Self::InItsSeat(instance)
+            | Self::InANewSeat(instance)
+            | Self::Card(instance)
+            | Self::ForALook(instance, _) => Some(instance),
+        }
+    }
 }
 
 impl Page {
@@ -961,6 +979,8 @@ pub struct Root {
     code_keys: Entity<TextInput<InputMode>>,
     adding: Option<Entity<Derived<Adding>>>,
     adding_left: Option<Adding>,
+    card_names: Option<Entity<Derived<CardNames>>>,
+    card_left: Option<(CardNames, Option<Entity<runtime::Seat>>)>,
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Phrase>,
@@ -1181,6 +1201,8 @@ impl Root {
             code_keys,
             adding: None,
             adding_left: None,
+            card_names: None,
+            card_left: None,
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
@@ -1309,6 +1331,25 @@ impl Root {
 
     fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
         self.open_in_its_seat(program, Some(route.to_owned()), Arrival::Followed, cx);
+    }
+
+    fn open_card(&mut self, program: &'static str, route: Option<String>, cx: &mut Context<Self>) {
+        if self.card_blocked() {
+            return;
+        }
+        if self.sheet.is_some() {
+            self.close_sheet(cx);
+        }
+        let instance = self.moves_the_stack(cx, |stack| stack.open_card(program));
+        let Some(instance) = instance else {
+            self.open_in_its_seat(program, route, Arrival::Followed, cx);
+            return;
+        };
+        if let Some(route) = route {
+            runtime::route_to(&self.shared.net.network, program, instance, route);
+        }
+        self.card_names = Some(drawn::card_names(&self.shared, program, cx));
+        self.show(Sheet::Card, cx);
     }
 
     /// `program` in its one seat at `route`: with none at the place it is woken at, or as it stands.
@@ -1915,8 +1956,14 @@ impl Root {
     }
 
     fn stands_over(&self) -> bool {
-        let asks = self.consent.is_some() || self.alert.is_some() || self.sheet.is_some();
-        asks || self.drawer.is_some() || self.scan.is_some()
+        self.card_blocked() || self.sheet.is_some()
+    }
+
+    fn card_blocked(&self) -> bool {
+        self.consent.is_some()
+            || self.alert.is_some()
+            || self.drawer.is_some()
+            || self.scan.is_some()
     }
 
     /// The swipe let go short of Back: the screen on top slides back into
@@ -2205,6 +2252,17 @@ impl Root {
         if self.sheet == sheet {
             return;
         }
+        if self.sheet == Some(Sheet::Card) {
+            let card = self.stack.read(cx).card();
+            let seats = self.shared.seats.read(cx);
+            self.card_left = card
+                .zip(self.card_names.take())
+                .map(|((_, instance), names)| (names.read(cx).get().clone(), seats.seat(instance)));
+            self.stack.update(cx, |stack, cx| {
+                stack.close_card();
+                cx.notify();
+            });
+        }
         if self.sheet == Some(Sheet::AddDevice) {
             let shown = self.adding.take();
             self.adding_left = shown.map(|shown| shown.read(cx).get().clone());
@@ -2463,6 +2521,17 @@ impl Root {
     }
 
     fn navigated(&mut self, instance: u64, step: &Navigation, cx: &mut Context<Self>) {
+        if self
+            .stack
+            .read(cx)
+            .card()
+            .is_some_and(|(_, id)| id == instance)
+        {
+            if matches!(step, Navigation::Back | Navigation::Done) {
+                self.close_sheet(cx);
+            }
+            return;
+        }
         match step {
             Navigation::Done => {
                 if self.stack.read(cx).followed_to(instance) {
@@ -2583,6 +2652,9 @@ impl Root {
         self.over_all_moved(cx);
         self.run.follow(self.shared.rail.read(cx).rows());
         let sheet_over_unlisted = match self.sheet {
+            Some(Sheet::Card) => self.stack.read(cx).card().is_none_or(|(program, _)| {
+                home::row_of(self.shared.rail.read(cx).rows(), program).is_none()
+            }),
             Some(Sheet::Program(program)) => {
                 home::row_of(self.shared.rail.read(cx).rows(), program).is_none()
             }
@@ -2628,21 +2700,28 @@ impl Root {
     /// about opens as a tapped system notice opens it (its link; with none,
     /// its program, as `notify::clicked` has it), through the same routing,
     /// or in a new seat where the press asked for one beside.
-    fn open_held(&mut self, notice: &Entry, place: LinkPlace, cx: &mut Context<Self>) {
-        if place == LinkPlace::Beside && !notice.link.is_empty() {
-            return self.open_link_as(&notice.link, Opens::InANewSeat, cx);
+    fn open_held(&mut self, origin: u64, notice: &Entry, place: LinkPlace, cx: &mut Context<Self>) {
+        match place {
+            LinkPlace::Card if !notice.link.is_empty() => {
+                return self.open_link_as(&notice.link, Opens::Card(origin), cx);
+            }
+            LinkPlace::Beside if !notice.link.is_empty() => {
+                return self.open_link_as(&notice.link, Opens::InANewSeat(origin), cx);
+            }
+            _ => {}
         }
         let chain = self.shared.session.read(cx).get().chain.clone();
         match notify::row_opens(chain, notice.clone(), None) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().starts_over(),
             Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
-            Some(Banner::Link { link, .. }) => self.open_link(&link, cx),
+            Some(Banner::Link { link, .. }) => return self.open_link(origin, &link, cx),
             Some(Banner::WhetherNoticesShow) => {
                 let registrar = cx.global::<Phone>().registrar.clone();
                 registrar.update(cx, |registrar, cx| registrar.allow(cx));
             }
-            Some(Banner::NodeKey { .. }) | None => {}
+            Some(Banner::NodeKey { .. }) | None => return,
         }
+        self.leave_card(Some(origin), cx);
     }
 
     /// The making of a recovery key for this device's account on `chain`,
@@ -2670,16 +2749,35 @@ impl Root {
     /// once the switch lands; with none listed its network is opened first,
     /// by that network's own link, or said and not opened where no link
     /// opens one.
-    fn open_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        self.open_link_as(link, Opens::InItsSeat, cx);
+    fn open_link(&mut self, from: u64, link: &str, cx: &mut Context<Self>) {
+        self.open_link_as(link, Opens::InItsSeat(from), cx);
+    }
+
+    fn leave_card(&mut self, source: Option<u64>, cx: &mut Context<Self>) {
+        if self
+            .stack
+            .read(cx)
+            .card()
+            .is_some_and(|(_, id)| Some(id) == source)
+        {
+            self.close_sheet(cx);
+        }
     }
 
     fn open_link_as(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) {
         let chain = self.shared.session.read(cx).get().chain.clone();
+        let onward = match opens {
+            Opens::Card(origin) => self.shared.seats.read(cx).seat(origin).is_some(),
+            _ => true,
+        };
+        if !onward {
+            return;
+        }
         let rail = self.shared.rail.read(cx);
         let nothing_listed = rail.rows().is_empty();
         let opening = rail.opening(link, &chain, cx);
         if let Some(first) = self.opens_first(&opening, link, cx) {
+            self.leave_card(opens.source(), cx);
             return self.take_brought(first, cx);
         }
         let opening = match opening {
@@ -2701,28 +2799,46 @@ impl Root {
                 };
                 let at = route.clone();
                 let instance = match opens {
-                    Opens::InANewSeat => self.open_by(Stack::push_new, program, at, arrival, cx),
-                    Opens::FromOutside | Opens::InItsSeat | Opens::ForALook(_) => {
+                    Opens::Card(_) => {
+                        self.open_card(program, at, cx);
+                        if let Some(said) = notice {
+                            self.refused(said, cx);
+                        }
+                        return;
+                    }
+                    Opens::InANewSeat(_) => self.open_by(Stack::push_new, program, at, arrival, cx),
+                    Opens::FromOutside | Opens::InItsSeat(_) | Opens::ForALook(..) => {
                         self.open_in_its_seat(program, at, arrival, cx)
                     }
                 };
                 let looks = match opens {
-                    Opens::ForALook(origin) => Some(origin),
-                    Opens::FromOutside | Opens::InItsSeat | Opens::InANewSeat => None,
+                    Opens::ForALook(_, origin) => Some(origin),
+                    Opens::FromOutside
+                    | Opens::InItsSeat(_)
+                    | Opens::InANewSeat(_)
+                    | Opens::Card(_) => None,
                 };
                 self.panes.opened_by(instance, route.as_deref(), looks);
                 if let Some(said) = notice {
                     self.refused(said, cx);
                 }
             }
-            Opening::Elsewhere { chain, .. } => self.go_elsewhere(chain, link, cx),
+            Opening::Elsewhere { chain, .. } => {
+                let label = chain.label.clone();
+                if !self.switch_for(chain, Lands::Link(link.to_owned()), cx) {
+                    return self.said_elsewhere(&label, cx);
+                }
+            }
             Opening::Invite => self.take_brought(Brought::alone(link.to_owned()), cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
-            Opening::Nothing(said) => self.refused(said, cx),
-            Opening::Waiting => self
-                .links_waiting_for_the_views
-                .push((link.to_owned(), opens)),
+            Opening::Nothing(said) => return self.refused(said, cx),
+            Opening::Waiting => {
+                return self
+                    .links_waiting_for_the_views
+                    .push((link.to_owned(), opens));
+            }
         }
+        self.leave_card(opens.source(), cx);
     }
 
     /// What opens the network `link` is to, where this phone keeps none of its nodes.
@@ -2735,13 +2851,6 @@ impl Root {
             opens: first.link,
             then: Some((chain.clone(), Lands::Link(link.to_owned()), first.node)),
         })
-    }
-
-    fn go_elsewhere(&mut self, chain: ducklink::ChainId, link: &str, cx: &mut Context<Self>) {
-        let label = chain.label.clone();
-        if !self.switch_for(chain, Lands::Link(link.to_owned()), cx) {
-            self.said_elsewhere(&label, cx);
-        }
     }
 
     /// Whether a switch to a listed node on `chain` is under way, `lands`
@@ -2836,16 +2945,21 @@ impl Root {
                 self.publish_window(cx);
                 cx.notify();
             }
-            SeatsEvent::OpenLink(_, _, link) | SeatsEvent::OpenWindow(_, _, link) => {
-                self.open_link(link, cx)
+            SeatsEvent::OpenLink(_, from, link) | SeatsEvent::OpenWindow(_, from, link) => {
+                self.open_link(*from, link, cx)
             }
-            SeatsEvent::OpenLinkFrom(_, _, link, origin) => {
-                self.open_link_as(link, Opens::ForALook(*origin), cx)
+            SeatsEvent::OpenLinkFrom(_, from, link, origin) => {
+                self.open_link_as(link, Opens::ForALook(*from, *origin), cx)
             }
-            SeatsEvent::OpenPane(_, _, link) | SeatsEvent::OpenAside(_, _, link) => {
-                self.open_link_as(link, Opens::InANewSeat, cx)
+            SeatsEvent::OpenPane(_, from, link) | SeatsEvent::OpenAside(_, from, link) => {
+                self.open_link_as(link, Opens::InANewSeat(*from), cx)
             }
-            SeatsEvent::OpenHeld(_, notice, place) => self.open_held(notice, *place, cx),
+            SeatsEvent::OpenCard(_, origin, link) => {
+                self.open_link_as(link, Opens::Card(*origin), cx)
+            }
+            SeatsEvent::OpenHeld(origin, notice, place) => {
+                self.open_held(*origin, notice, *place, cx)
+            }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => self.show_account(cx),
             SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
                 self.show_approve(window, cx)
@@ -3002,6 +3116,19 @@ impl Root {
             };
             wanted.insert(instance, (program, place, placed));
         }
+        let card = stack.card();
+        let blocked = self.card_blocked();
+        if let Some((program, instance)) = card {
+            let between = (body.0, (body.1 - sheet::CARD_TOP).max(0.));
+            let place = Some((handle, Some(between), active && !blocked));
+            let placed = Placed {
+                card: true,
+                hidden: blocked,
+                ..Placed::default()
+            };
+            wanted.insert(instance, (program, place, placed));
+        }
+        let card = card.map(|(_, id)| id);
         let covered = self.stands_over();
         let over_all = over_all.map(|(_, instance)| instance);
         let typed_over_all = over_all.filter(|_| self.over_all.has_the_keys());
@@ -3009,6 +3136,7 @@ impl Root {
             .into_iter()
             .flatten()
             .filter(|_| !covered)
+            .chain(card.filter(|_| !blocked))
             .collect();
         // a page is the phone's own view over the whole app: it shows only for a program drawn
         // with nothing of the shell's over it
@@ -3039,6 +3167,7 @@ impl Root {
         let seats = self.shared.seats.clone();
         let controls = self.controls.clone();
         let home_over_all = self.over_all.home().clone();
+        let home_card = self.covers.sheet.home();
         let stack = self.stack.read(cx);
         let [main_seat, notices_seat] =
             [stack.main(), stack.notices()].map(|seat| seat.map(|(_, instance)| instance));
@@ -3048,14 +3177,17 @@ impl Root {
                 if let Some(seat) = seats.read(cx).seat(*instance) {
                     let free = keys.contains(instance);
                     let covered = !pages.contains(instance);
-                    let home = (over_all.filter(|_| !covered) == Some(*instance))
-                        .then(|| home_over_all.clone());
+                    let home = match Some(*instance) {
+                        it if it == card => Some(home_card.clone()),
+                        it if it == over_all && !covered => Some(home_over_all.clone()),
+                        _ => None,
+                    };
                     seat.update(cx, |seat, cx| {
                         seat.set_keys_free_in(home, free, cx);
                         seat.set_web_covered(covered, cx);
                         match Some(*instance) {
                             it if it == main_seat => seat.set_bar(networks::bar(), cx),
-                            it if it == notices_seat => {}
+                            it if it == notices_seat || it == card => {}
                             it if it == over_all => {}
                             _ => seat.set_row_ends(&controls, cx),
                         }
@@ -3145,6 +3277,7 @@ impl Root {
     ) -> Option<AnyElement> {
         if self.drawn_sheet.is_none() {
             self.sheet_height.set(None);
+            self.card_left = None;
         }
         let sheet = motion::idiom().sheet;
         let comes_and_goes = (sheet, sheet);
@@ -3174,7 +3307,44 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let t = Tongue::of(cx);
+        let mut header = None;
         let (name, content): (Words, AnyElement) = match sheet {
+            Sheet::Card => {
+                let (names, seat) = match at.leaving {
+                    true => self.card_left.clone()?,
+                    false => {
+                        let (_, instance) = self.stack.read(cx).card()?;
+                        let names = self.card_names.as_ref()?.read(cx).get().clone();
+                        (names, self.shared.seats.read(cx).seat(instance))
+                    }
+                };
+                let name = names.title();
+                let program_line = palette
+                    .text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                    .says("sheet/card/owner", names.program)
+                    .truncate();
+                let network_line = palette
+                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .says("sheet/card/network", names.network)
+                    .truncate();
+                let owner = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(program_line)
+                    .child(network_line);
+                let close = look::hit(
+                    "sheet/card/close",
+                    say!(t, close),
+                    "icons/x.svg",
+                    cx.listener(|this, _, _, cx| this.close_sheet(cx)),
+                    palette,
+                );
+                header = Some(look::bar(palette).child(owner).child(close));
+                let body = seat.map(|seat| runtime::Seat::fitted(&seat, cx));
+                (name, div().w_full().children(body).into_any_element())
+            }
             Sheet::Program(program) => (say!(t, more), self.program_sheet(program, palette, cx)),
             Sheet::Notifications(program) => (
                 say!(t, notifications),
@@ -3216,6 +3386,7 @@ impl Root {
             .flex()
             .flex_col()
             .min_h_0()
+            .children(header)
             .child(content)
             .child(look::brings_the_typed_field_into_sight(&self.sheet_scroll));
         let told = ("sheet", name);
@@ -6151,6 +6322,87 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_card_is_not_a_page_and_returns_to_the_seat_that_opened_it(cx: &mut TestAppContext) {
+        const LINKED: &str = "phone-link-card-target";
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        runtime::seat_compiled_for_test(&shared.net.network, LINKED, "Draft", "");
+        shared
+            .rail
+            .update(cx, |rail, cx| rail.read_off(Roster::listing(&[LINKED]), cx));
+        run_out(cx);
+        let first = root.update(cx, |root, cx| root.open(LINKED, cx));
+        run_out(cx);
+        let asked = SeatsEvent::OpenCard(LINKED, first, format!("duck://{LINKED}/draft"));
+        let mut previous = first;
+        for closes in [None, Some(Navigation::Back), Some(Navigation::Done)] {
+            runtime::seat_compiled_for_test(&shared.net.network, LINKED, "Draft", "");
+            cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
+            run_out(cx);
+            assert_eq!(sheet_up(&root, cx).0, Some(Sheet::Card));
+            let (program, card) = stack
+                .read_with(cx, |stack, _| stack.card())
+                .expect("a card");
+            assert_eq!(program, LINKED);
+            assert_ne!(card, previous);
+            previous = card;
+            assert_eq!(
+                runtime::take_route(&shared.net.network, LINKED, card).as_deref(),
+                Some("draft")
+            );
+            assert_eq!(
+                stack.read_with(cx, |stack, _| stack.top_seat()),
+                Some((LINKED, first))
+            );
+            root.update(cx, |root, cx| {
+                root.navigated(card, &Navigation::Visit(b"draft/next".to_vec()), cx);
+                match &closes {
+                    None => {
+                        root.back(cx);
+                    }
+                    Some(step) => root.navigated(card, step, cx),
+                }
+            });
+            run_out(cx);
+            assert_eq!(sheet_up(&root, cx).0, None);
+            assert_eq!(stack.read_with(cx, |stack, _| stack.card()), None);
+            assert_eq!(
+                stack.read_with(cx, |stack, _| stack.top_seat()),
+                Some((LINKED, first))
+            );
+            assert!(
+                shared
+                    .seats
+                    .read_with(cx, |seats, _| seats.seat(card).is_none())
+            );
+        }
+        runtime::seat_compiled_for_test(&shared.net.network, LINKED, "Draft", "");
+        cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
+        run_out(cx);
+        let (_, card) = stack.read_with(cx, |stack, _| stack.card().unwrap());
+        let follow = |link: &str, cx: &mut VisualTestContext| {
+            let event = SeatsEvent::OpenCard(LINKED, card, link.to_owned());
+            cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&event, window, cx)));
+            run_out(cx);
+        };
+        follow("not a link", cx);
+        assert_eq!(sheet_up(&root, cx).0, Some(Sheet::Card));
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.card()),
+            Some((LINKED, card))
+        );
+        let page = "https://example.org/visit";
+        follow(page, cx);
+        assert_eq!(cx.opened_url().as_deref(), Some(page));
+        assert_eq!(stack.read_with(cx, |stack, _| stack.card()), None);
+        assert_eq!(sheet_up(&root, cx).0, None);
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.top_seat()),
+            Some((LINKED, first))
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_calls_link_goes_to_the_call_it_is_in_not_to_a_second_seat(cx: &mut TestAppContext) {
         const HUDDLE: &str = "phone-link-live-target";
         const ASKER: &str = "phone-link-live-asker";
@@ -6177,6 +6429,7 @@ mod tests {
         run_out(cx);
         let link = format!("duck://{HUDDLE}/call/7");
         for asked in [
+            SeatsEvent::OpenCard(ASKER, asker, link.clone()),
             SeatsEvent::OpenPane(ASKER, asker, link.clone()),
             SeatsEvent::OpenAside(ASKER, asker, link.clone()),
             SeatsEvent::OpenWindow(ASKER, asker, link.clone()),

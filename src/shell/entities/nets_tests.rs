@@ -613,7 +613,7 @@ fn another_networks_only_key_opens_where_its_other_notices_do(cx: &mut TestAppCo
             panic!("the only key is told in {} rows", rows.len());
         };
         (two.app.windows).update(cx, |windows, cx| {
-            windows.open_notice(&windows.home().clone(), row, opens_in, cx)
+            windows.open_notice(&windows.home().clone(), row, opens_in, None, cx)
         });
         cx.run_until_parked();
     };

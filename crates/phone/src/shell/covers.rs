@@ -39,6 +39,10 @@ pub(super) struct Hold {
 }
 
 impl Hold {
+    pub(super) fn home(&self) -> KeysHome {
+        self.within.clone().into()
+    }
+
     fn new(cx: &App) -> Self {
         Self {
             within: cx.focus_handle(),

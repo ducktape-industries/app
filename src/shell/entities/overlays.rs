@@ -15,6 +15,7 @@ pub(crate) enum Overlay {
     Spotlight,
     Approve,
     Consent(u64),
+    Card(u64),
     Settings(SettingsPage),
     Network,
     Menu(Popover),
@@ -25,6 +26,7 @@ impl Overlay {
         match self {
             Self::Settings(_) => Self::Settings(SettingsPage::default()),
             Self::Consent(_) => Self::Consent(0),
+            Self::Card(_) => Self::Card(0),
             other => other,
         }
     }
@@ -38,6 +40,7 @@ impl Overlay {
             Self::Settings(_) => say!(t, settings),
             Self::Approve => say!(t, add_device),
             Self::Consent(_) => say!(t, confirm),
+            Self::Card(_) => say!(t, link),
             Self::Network => say!(t, networks),
             _ => ducktape_host::locale::Words::as_is("Ducktape"),
         }
@@ -350,6 +353,7 @@ impl Forgets {
 
 pub(crate) struct Overlays {
     open: Option<Overlay>,
+    card: Option<Hosted>,
     page: SettingsPage,
     devices_opened: bool,
     network: Option<NetworkShown>,
@@ -374,10 +378,12 @@ impl Overlays {
             let (connected, network, chain) = std::mem::replace(&mut was, now.clone());
             let left = (connected && !now.0) || network != now.1 || chain != now.2;
             if left {
+                this.card = None;
                 this.set(None, cx);
             }
         });
         Self {
+            card: None,
             open: None,
             page: SettingsPage::default(),
             devices_opened: false,
@@ -391,6 +397,7 @@ impl Overlays {
 
     pub(crate) fn of_the_app() -> Self {
         Self {
+            card: None,
             open: None,
             page: SettingsPage::default(),
             devices_opened: false,
@@ -399,6 +406,48 @@ impl Overlays {
             asked_in_the_launcher: None,
             left_by_keys: false,
             _session: None,
+        }
+    }
+
+    pub(crate) fn card(&self) -> Option<Hosted> {
+        self.card
+    }
+
+    pub(crate) fn open_card(
+        &mut self,
+        program: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        if self.waits_on_a_yes() {
+            return None;
+        }
+        let instance = crate::ui::layout::fresh_instance();
+        let card = Hosted {
+            program,
+            instance,
+            body: None,
+        };
+        self.host_card(card, cx);
+        Some(instance)
+    }
+
+    pub(super) fn host_card(&mut self, card: Hosted, cx: &mut Context<Self>) {
+        self.card = Some(card);
+        self.set(Some(Overlay::Card(card.instance)), cx);
+    }
+
+    pub(super) fn leave_card(&mut self, cx: &mut Context<Self>) {
+        self.card = None;
+        self.set(None, cx);
+    }
+
+    pub(crate) fn measure_card(&mut self, instance: u64, body: (f32, f32), cx: &mut Context<Self>) {
+        let Some(card) = self.card.as_mut().filter(|card| card.instance == instance) else {
+            return;
+        };
+        if card.body != Some(body) {
+            card.body = Some(body);
+            cx.notify();
         }
     }
 
@@ -418,6 +467,14 @@ impl Overlays {
     /// Takes `open`; notifies when it moved. Anything opening forgets that
     /// the keys left the last menu.
     fn set(&mut self, open: Option<Overlay>, cx: &mut Context<Self>) {
+        let open = match (self.open, open) {
+            (Some(Overlay::Consent(_)), None) => self.card.map(|card| Overlay::Card(card.instance)),
+            (_, Some(Overlay::Card(_) | Overlay::Consent(_))) => open,
+            _ => {
+                self.card = None;
+                open
+            }
+        };
         if open.is_some() {
             self.left_by_keys = false;
         }
@@ -508,7 +565,7 @@ impl Overlays {
     pub(crate) fn follow_consent(&mut self, card: Option<u64>, cx: &mut Context<Self>) {
         let _timed = timed();
         match (self.open, card) {
-            (None | Some(Overlay::Consent(_)), Some(ask)) => {
+            (None | Some(Overlay::Card(_) | Overlay::Consent(_)), Some(ask)) => {
                 self.set(Some(Overlay::Consent(ask)), cx)
             }
             (Some(Overlay::Consent(_)), None) => self.set(None, cx),
@@ -590,7 +647,11 @@ impl Overlays {
     /// How many screens stand here over the window's own: what covers it, a network's page in it, and its question.
     pub(crate) fn steps_back(&self) -> usize {
         match self.open.is_some_and(Overlay::covers) {
-            true => 1 + usize::from(self.network.is_some()) + usize::from(self.asks_to_forget()),
+            true => {
+                1 + usize::from(self.card.is_some() && self.asking().is_some())
+                    + usize::from(self.network.is_some())
+                    + usize::from(self.asks_to_forget())
+            }
             false => 0,
         }
     }
@@ -735,6 +796,32 @@ mod tests {
         );
         overlays.update(cx, |it, cx| it.open(networks, cx));
         assert_eq!(stands(cx), (1, None), "Settings opened again still asks");
+    }
+
+    #[gpui_kit::test]
+    fn a_real_question_takes_the_card_out_of_reach_until_it_is_answered(cx: &mut TestAppContext) {
+        let (_, overlays) = overlays(cx);
+        overlays.update(cx, |it, cx| {
+            let id = it.open_card("calendar", cx).unwrap();
+            it.follow_consent(Some(53), cx);
+            assert_eq!(it.steps_back(), 2);
+            assert_eq!(it.open_card("shop", cx), None);
+            it.close(Overlay::Card(id), cx);
+            assert_eq!(it.asking(), Some(53));
+            it.follow_consent(None, cx);
+            assert_eq!(*it.get(), Some(Overlay::Card(id)));
+            assert_eq!(it.card().unwrap().program, "calendar");
+            assert!(it.step_back(cx));
+            assert_eq!(it.card(), None);
+            let fresh = it.open_card("calendar", cx).unwrap();
+            it.close(Overlay::Card(id), cx);
+            assert_eq!(*it.get(), Some(Overlay::Card(fresh)));
+            it.follow_consent(Some(54), cx);
+            assert!(it.step_back(cx));
+            assert_eq!(*it.get(), Some(Overlay::Card(fresh)));
+            it.close(Overlay::Card(fresh), cx);
+            assert_eq!(it.card(), None);
+        });
     }
 
     #[gpui_kit::test]

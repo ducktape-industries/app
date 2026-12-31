@@ -36,6 +36,8 @@ use view_wire::methods::Haptic;
 /// A sheet the shell has open over the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
+    /// The link opened over the page, in the stack's transient seat.
+    Card,
     /// The menu of `program`, from the `···` in its title row.
     Program(&'static str),
     /// The three words for `program`'s notices.
@@ -113,6 +115,7 @@ fn handle(
 }
 
 const BAND: f32 = 20.;
+pub(super) const CARD_TOP: f32 = 1. + BAND + look::HEADER;
 
 /// A sheet over the window, `id` its element's and `name` its words: the scrim over everything,
 /// `content` docked to its bottom under the handle, at most `at.room`

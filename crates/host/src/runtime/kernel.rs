@@ -852,6 +852,7 @@ fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }
     let intent = match (held.secondary, place, origin) {
+        (false, methods::LinkPlace::Card, _) => Intent::OpenCard(link),
         (false, methods::LinkPlace::Beside, _) => Intent::OpenPane(link),
         (false, methods::LinkPlace::Window, _) => Intent::OpenWindow(link),
         (false, methods::LinkPlace::Here, Some(origin)) => Intent::OpenLinkFrom(link, origin),

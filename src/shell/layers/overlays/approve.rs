@@ -256,11 +256,14 @@ impl OverlayLayer {
 
     fn leaves_for(&self, page: Page) -> impl Fn(&mut App) + 'static {
         let (windows, net) = (self.app.windows.clone(), self.net.clone());
+        let key = self.key;
         let closes = self.closes_approve();
         move |cx: &mut App| {
             closes(cx);
             windows.update(cx, |windows, cx| {
-                windows.open_place(page.program, Some(page.route), &net, cx)
+                if !windows.open_menu_card(key, &net, page.program, Some(page.route), cx) {
+                    windows.open_place(page.program, Some(page.route), &net, cx)
+                }
             })
         }
     }

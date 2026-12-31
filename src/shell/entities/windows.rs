@@ -213,7 +213,8 @@ struct Floated {
 enum Opens {
     Desk(Option<(&'static str, u64)>),
     Tagged(Option<(&'static str, u64)>, u64),
-    Window,
+    Card(u64),
+    Window(Option<u64>),
     Pane(Option<(&'static str, u64)>),
     /// To the right of what the person reads, which stays.
     Aside(Option<(&'static str, u64)>),
@@ -222,8 +223,19 @@ enum Opens {
 }
 
 impl Opens {
+    fn source(self) -> Option<u64> {
+        match self {
+            Self::Card(instance) => Some(instance),
+            Self::Window(from) => from,
+            Self::Desk(from) | Self::Tagged(from, _) | Self::Pane(from) | Self::Aside(from) => {
+                from.map(|(_, instance)| instance)
+            }
+            Self::At(..) => None,
+        }
+    }
+
     fn turns_to_what_is_open(&self) -> bool {
-        !matches!(self, Self::Aside(_) | Self::At(..))
+        !matches!(self, Self::Aside(_) | Self::At(..) | Self::Card(_))
     }
 }
 
@@ -326,7 +338,11 @@ impl Seating {
     fn hosted(&self, cx: &App) -> impl Iterator<Item = u64> + use<> {
         let slots = [&self.sidebar, &self.bell, &self.over_all];
         let hosted = slots.map(|slot| slot.read(cx).hosted());
-        hosted.into_iter().flatten().map(|hosted| hosted.instance)
+        hosted
+            .into_iter()
+            .flatten()
+            .chain(self.overlays.read(cx).card())
+            .map(|hosted| hosted.instance)
     }
 
     /// Whether the view `instance` stands here, on the desk or in the chrome, or framed in one that
@@ -835,17 +851,21 @@ impl Windows {
         self.form_of(net, cx) == Form::ControlCenter
     }
 
-    fn in_dialog_on(&mut self, net: &Net, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
+    fn dialog_on(&mut self, net: &Net, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
         let kind = WindowKind::Dialog(overlay.sort());
         let open = (self.by_window.iter())
             .find_map(|(key, own)| (own.kind == kind && own.net == *net).then_some(*key));
-        let key = match open {
+        match open {
             Some(key) => {
                 self.raise(key, cx);
                 key
             }
             None => self.open_at(net, kind, None, None, cx),
-        };
+        }
+    }
+
+    fn in_dialog_on(&mut self, net: &Net, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
+        let key = self.dialog_on(net, overlay, cx);
         self.by_window[&key]
             .overlays
             .update(cx, |overlays, cx| overlays.open(overlay, cx));
@@ -875,10 +895,17 @@ impl Windows {
             return key;
         }
         let dialog = self.consent_dialog(&net, ask, cx);
-        if float.is_some_and(|float| self.stands_above(float)) && !self.stands_above(dialog) {
-            self.set_on_top(dialog, true, cx);
+        if let Some(float) = float {
+            self.above_float(float, dialog, cx);
         }
         Some(dialog)
+    }
+
+    fn above_float(&mut self, from: WindowKey, dialog: WindowKey, cx: &mut Context<Self>) {
+        let above = self.floats.contains_key(&from) && self.stands_above(from);
+        if above & !self.stands_above(dialog) {
+            self.set_on_top(dialog, true, cx);
+        }
     }
 
     fn consent_dialog(&mut self, net: &Net, ask: u64, cx: &mut Context<Self>) -> WindowKey {
@@ -942,6 +969,14 @@ impl Windows {
         }
     }
 
+    fn holds_a_card(&self, key: WindowKey, on: &Net, cx: &App) -> bool {
+        match self.by_window[&key].kind {
+            WindowKind::Console => !self.has_a_control_center(on, cx),
+            WindowKind::View(_) => !self.floats.contains_key(&key),
+            WindowKind::Dialog(overlay) => matches!(overlay, Overlay::Card(_)),
+        }
+    }
+
     fn overlay_moves_out(
         &mut self,
         key: WindowKey,
@@ -956,6 +991,20 @@ impl Windows {
         let dialog = matches!(kind, WindowKind::Dialog(_));
         let is_of_a_view = matches!(kind, WindowKind::View(_));
         let the_live_program = is_of_a_view && self.is_console(key);
+        if let Some(card) = overlays.read(cx).card() {
+            if !self.holds_a_card(key, on, cx) {
+                let kind = WindowKind::Dialog(Overlay::Card(0));
+                let to = self.open_at(on, kind, None, None, cx);
+                self.above_float(key, to, cx);
+                self.moved_out.insert(key);
+                overlays.update(cx, |it, cx| it.leave_card(cx));
+                self.by_window[&to]
+                    .overlays
+                    .update(cx, |it, cx| it.host_card(card, cx));
+                self.sync_consent(cx);
+            }
+            return;
+        }
         let stays = match (dialog, open) {
             (true, _) => WindowKind::Dialog(open.sort()) == kind,
             (false, Overlay::Menu(_)) => true,
@@ -1590,7 +1639,8 @@ impl Windows {
                 _ => {}
             }
             let cleared = open.is_none() && !dialog;
-            if cleared {
+            let card_came = before != open && matches!(open, Some(Overlay::Card(_)));
+            if cleared | card_came {
                 this.sync_consent(cx);
             }
             if let Some(open) = open {
@@ -1820,8 +1870,13 @@ impl Windows {
         if let Some(on) = self.pending_on_top.remove(&key) {
             self.set_on_top(key, on, cx);
         }
-        let asks = WindowKind::Dialog(Overlay::Consent(0));
-        if (self.by_window.get(&key)).is_some_and(|own| own.kind == asks) {
+        let asks = |own: &WindowEntities| {
+            matches!(
+                own.kind,
+                WindowKind::Dialog(Overlay::Consent(_) | Overlay::Card(_))
+            )
+        };
+        if self.by_window.get(&key).is_some_and(asks) {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| windows::join_all_spaces(window));
             });
@@ -2378,7 +2433,28 @@ impl Windows {
         layout: &Entity<super::Derived<DrawnLayout>>,
         cx: &mut Context<Self>,
     ) -> Entity<super::Derived<super::OverlayDrawn>> {
+        let card_names = {
+            let (rail, session) = (net.rail.clone(), net.session.clone());
+            let (known, overlays) = (self.common.known.clone(), overlays.clone());
+            cx.new(|cx| {
+                super::Derived::new(
+                    move |reads| {
+                        let card = reads.read(&overlays).card()?;
+                        let names = reads.read(&rail).card_names(
+                            card.program,
+                            reads.read(&session).get(),
+                            reads.read(&known).get(),
+                            ducktape_host::locale::read(reads),
+                        );
+                        Some((card.instance, names))
+                    },
+                    cx,
+                )
+            })
+        };
         super::OverlaySources {
+            card_names,
+            seats: net.seats.clone(),
             windows: cx.weak_entity(),
             front_console: self.front_console_window.clone(),
             questions: self.questions.clone(),
@@ -2805,10 +2881,9 @@ impl Windows {
     /// ([`Self::consent_window`]), whichever is in front, and waits while that window shows another
     /// network. Each window shows the oldest ask of those that stand in it; one withdrawn (its
     /// request gone), its card closes and the next opens as a new card (`Overlays::follow_consent`), and one whose view moved to another
-    /// window goes there unanswered. An ask with nowhere to stand is refused at once. A view's ask
-    /// never replaces a dialog the person has open: its card is the same frame as "Add a device…"'s
-    /// second screen, Approve in the same spot, and a view could land it under a press meant for
-    /// that. It opens over a bare desk, or once the open dialog closes (`make_own`'s observer), and
+    /// window goes there unanswered. An ask with nowhere to stand is refused at once. It opens over
+    /// the desk or a link card, which keeps its seat and comes back when the question goes. Other
+    /// dialogs, in particular Add a device with Approve in the same spot, must close first. The ask
     /// raises no window: a view takes no keys from another by asking.
     pub(crate) fn sync_consent(&mut self, cx: &mut Context<Self>) {
         use crate::runtime::consent;
@@ -2942,7 +3017,11 @@ impl Windows {
         }
         let left = self.by_window.get(&key).and_then(|own| {
             let open = (*own.overlays.read(cx).get())?;
-            (own.kind == WindowKind::Dialog(open.sort())).then_some(open)
+            let over_card = matches!(
+                (own.kind, open),
+                (WindowKind::Dialog(Overlay::Card(_)), Overlay::Consent(_))
+            );
+            (over_card || own.kind == WindowKind::Dialog(open.sort())).then_some(open)
         });
         match left {
             Some(Overlay::Consent(asked)) => {
@@ -3564,6 +3643,82 @@ impl Windows {
         }
     }
 
+    pub(crate) fn open_menu_card(
+        &mut self,
+        key: WindowKey,
+        on: &Net,
+        program: &'static str,
+        route: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !on.rail.read(cx).placed().opens_as_card(program, route) {
+            return false;
+        }
+        let live = self.pane_in_a_live_room(on, program, cx);
+        match live.zip(route) {
+            Some((pane, route)) => self.raise_pane(on, program, pane, route.to_owned(), cx),
+            None => self.open_card(key, on, program, route.map(str::to_owned), cx),
+        }
+        true
+    }
+
+    fn open_card(
+        &mut self,
+        key: WindowKey,
+        on: &Net,
+        program: &'static str,
+        route: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(own) = self.by_window.get(&key).filter(|own| own.net == *on) else {
+            return;
+        };
+        if own.overlays.read(cx).waits_on_a_yes() {
+            return;
+        }
+        let target = match self.holds_a_card(key, on, cx) {
+            true => key,
+            false => self.dialog_on(on, Overlay::Card(0), cx),
+        };
+        self.above_float(key, target, cx);
+        let instance = self.by_window[&target]
+            .overlays
+            .update(cx, |it, cx| it.open_card(program, cx));
+        if let Some((instance, route)) = instance.zip(route) {
+            self.send_pane_to(on, (program, instance), route, cx);
+        }
+    }
+
+    pub(crate) fn close_card(&self, instance: u64, cx: &mut App) -> bool {
+        let card = Overlay::Card(instance);
+        let owner = self
+            .by_window
+            .values()
+            .find(|own| *own.overlays.read(cx).get() == Some(card));
+        let Some(owner) = owner else {
+            return false;
+        };
+        owner.overlays.update(cx, |it, cx| it.close(card, cx));
+        true
+    }
+
+    fn card_source(&self, on: &Net, instance: u64, cx: &App) -> Option<WindowKey> {
+        self.seatings()
+            .into_iter()
+            .find(|s| s.net == *on && !s.covered && s.seats_the_view(instance, cx))
+            .map(|s| s.key)
+    }
+
+    pub(crate) fn open_link_card(
+        &mut self,
+        on: &Net,
+        instance: u64,
+        link: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_link_into(on, link, Opens::Card(instance), cx);
+    }
+
     pub(crate) fn open_view(
         &mut self,
         on: &Net,
@@ -3678,7 +3833,7 @@ impl Windows {
         let web = matches!(on.rail.read(cx).parse_link(link), Link::Web(_));
         let opens = match web {
             true => Opens::Desk(from),
-            false => Opens::Window,
+            false => Opens::Window(from.map(|(_, instance)| instance)),
         };
         self.open_link_into(on, link, opens, cx);
     }
@@ -3706,7 +3861,7 @@ impl Windows {
         let has_a_desk = !self.headless() & seen_in.is_none_or(|key| self.is_console(key));
         let opens = match has_a_desk {
             true => Opens::Aside(from),
-            false => Opens::Window,
+            false => Opens::Window(from.map(|(_, instance)| instance)),
         };
         self.open_link_into(on, link, opens, cx);
     }
@@ -3864,12 +4019,15 @@ impl Windows {
             .partition(|held| ready(held.on.as_ref().unwrap_or(&home), cx));
         self.held = later;
         for held in now {
-            self.open_link_into(
-                held.on.as_ref().unwrap_or(&home),
-                &held.link,
-                held.opens,
-                cx,
-            );
+            let on = held.on.as_ref().unwrap_or(&home);
+            let left = match held.opens {
+                Opens::Card(from) => self.card_source(on, from, cx).is_none(),
+                _ => false,
+            };
+            if left {
+                continue;
+            }
+            self.open_link_into(on, &held.link, held.opens, cx);
         }
         if !ready(&home, cx) {
             return;
@@ -3985,16 +4143,23 @@ impl Windows {
                 }
             }
             Opening::Elsewhere { program, chain } => {
-                self.open_elsewhere(on, &program, &chain, link, opens, cx)
+                if !self.open_elsewhere(on, &program, &chain, link, opens, cx) {
+                    return;
+                }
             }
             Opening::Invite => self.join_by(link.to_owned(), cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
-            Opening::Nothing(said) => self.refused(said, cx),
-            Opening::Waiting => self.held.push(HeldLink {
-                on: Some(on.clone()),
-                link: link.to_owned(),
-                opens,
-            }),
+            Opening::Nothing(said) => return self.refused(said, cx),
+            Opening::Waiting => {
+                return self.held.push(HeldLink {
+                    on: Some(on.clone()),
+                    link: link.to_owned(),
+                    opens,
+                });
+            }
+        }
+        if let Some(instance) = opens.source() {
+            self.close_card(instance, cx);
         }
     }
 
@@ -4006,25 +4171,27 @@ impl Windows {
         link: &str,
         opens: Opens,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let there = chain.to_string();
         if self.net_of_chain(&there, cx).is_some() {
             self.open_in(Some(there), link, Some(OpensIn::NewWindow), cx);
-            return;
+            return true;
         }
         if self.visit_as_guest(on, link, &there, cx) {
-            return;
+            return true;
         }
         if self.opens_first(chain, link, cx) {
-            return;
+            return true;
         }
         let label = &chain.label;
         if !on.rail.read(cx).lists(program) {
-            return self.refused(phrase!(that_link_is_to_label, label), cx);
+            self.refused(phrase!(that_link_is_to_label, label), cx);
+            return false;
         }
         let name = crate::shell::screens::program_name(on.rail.read(cx).rows(), program);
         self.seat_opens(on, crate::runtime::intern(program), None, opens, cx);
         self.refused(phrase!(that_link_is_to_label_not, label, name), cx);
+        true
     }
 
     fn visit_as_guest(
@@ -4096,20 +4263,34 @@ impl Windows {
         });
     }
 
+    fn asking_card(&self, instance: u64, cx: &App) -> Option<(&'static str, u64)> {
+        self.by_window.values().find_map(|own| {
+            let card = own.overlays.read(cx).card()?;
+            (card.instance == instance).then_some((card.program, instance))
+        })
+    }
+
     /// A notice picked in a list of them, read by now, opened where the press asked.
     pub(crate) fn open_listed(
         &mut self,
         on: &Net,
+        instance: u64,
         notice: &Entry,
         place: LinkPlace,
         cx: &mut Context<Self>,
     ) {
+        let from = self.asking_card(instance, cx);
         match place {
-            LinkPlace::Beside if !notice.link.is_empty() => {
-                self.open_link_pane(on, &notice.link, None, cx)
+            LinkPlace::Card if !notice.link.is_empty() => {
+                self.open_link_card(on, instance, &notice.link, cx)
             }
-            LinkPlace::Window => self.open_notice(on, notice, Some(OpensIn::NewWindow), cx),
-            LinkPlace::Here | LinkPlace::Beside => self.open_notice(on, notice, None, cx),
+            LinkPlace::Beside if !notice.link.is_empty() => {
+                self.open_link_pane(on, &notice.link, from, cx)
+            }
+            _ => {
+                let apart = (place == LinkPlace::Window).then_some(OpensIn::NewWindow);
+                self.open_notice(on, notice, apart, from, cx);
+            }
         }
     }
 
@@ -4146,21 +4327,25 @@ impl Windows {
         on: &Net,
         entry: &Entry,
         opens_in: Option<OpensIn>,
+        from: Option<(&'static str, u64)>,
         cx: &mut Context<Self>,
     ) {
         if entry.host() {
             let opened = crate::runtime::notify::row_opens(String::new(), entry.clone(), opens_in);
             if let Some(opened) = opened {
                 self.open_opened(opened, cx);
+                if let Some((_, instance)) = from {
+                    self.close_card(instance, cx);
+                }
             }
             return;
         }
         let listed = on.rail.read(cx).lists(&entry.program);
         let apart = opens_in == Some(OpensIn::NewWindow);
         match (apart, entry.link.is_empty()) {
-            (false, false) => self.open_link(on, &entry.link, None, cx),
-            (true, false) => self.open_link_window(on, &entry.link, None, cx),
-            (_, true) if !listed => {}
+            (false, false) => return self.open_link(on, &entry.link, from, cx),
+            (true, false) => return self.open_link_window(on, &entry.link, from, cx),
+            (_, true) if !listed => return,
             (false, true) => self.open_seat(
                 crate::runtime::intern(&entry.program),
                 (None, None),
@@ -4171,6 +4356,9 @@ impl Windows {
             (true, true) => {
                 self.open_window_seat(on, crate::runtime::intern(&entry.program), None, cx)
             }
+        }
+        if let Some((_, instance)) = from {
+            self.close_card(instance, cx);
         }
     }
 
@@ -4264,6 +4452,14 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         self.open_the_link_that_waits(cx);
+        let pane = |&(_, instance): &(&'static str, u64)| self.asking_card(instance, cx).is_none();
+        let opens = match opens {
+            Opens::Desk(from) => Opens::Desk(from.filter(pane)),
+            Opens::Tagged(from, origin) => Opens::Tagged(from.filter(pane), origin),
+            Opens::Pane(from) => Opens::Pane(from.filter(pane)),
+            Opens::Aside(from) => Opens::Aside(from.filter(pane)),
+            other => other,
+        };
         let row = self.row_window(&opens, cx);
         let pressed = Pressed { opens, row };
         let live = self.pane_in_a_live_room(on, program, cx);
@@ -4274,7 +4470,8 @@ impl Windows {
             Opens::Desk(from) | Opens::Tagged(from, _) => {
                 from.is_none_or(|(from, _)| from != program)
             }
-            Opens::Window | Opens::Aside(_) | Opens::At(..) | Opens::Pane(_) => true,
+            Opens::Window(_) | Opens::Aside(_) | Opens::At(..) | Opens::Pane(_) => true,
+            Opens::Card(_) => false,
         };
         let route = match route {
             Some(route) if by_item => route,
@@ -4665,7 +4862,12 @@ impl Windows {
             Opens::Desk(from) | Opens::Tagged(from, _) => {
                 self.open_seat(program, (item, route), from, on, cx)
             }
-            Opens::Window => self.open_window_seat(on, program, route, cx),
+            Opens::Card(instance) => {
+                if let Some(key) = self.card_source(on, instance, cx) {
+                    self.open_card(key, on, program, route, cx);
+                }
+            }
+            Opens::Window(_) => self.open_window_seat(on, program, route, cx),
             Opens::At(landing, key) => {
                 self.open_where_let_go(on, key, landing, (program, item, route), cx)
             }
@@ -5243,11 +5445,12 @@ impl Windows {
     fn moved_on_from(&mut self, left: &Net, cx: &mut Context<Self>) {
         let beside = self.shows(left);
         let stays = |on: &Net, opens: &Opens| match opens {
-            Opens::Window => true,
+            Opens::Window(_) => true,
             Opens::Desk(None) => on != left,
             Opens::Desk(Some(_))
             | Opens::Tagged(..)
             | Opens::Pane(_)
+            | Opens::Card(_)
             | Opens::Aside(_)
             | Opens::At(..) => beside | (on != left),
         };

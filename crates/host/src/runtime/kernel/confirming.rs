@@ -31,6 +31,6 @@ pub(super) async fn words(node: &Node, target: &str, op: Vec<u8>, by: Option<u64
         .and_then(|answer| abi::decode(&answer).ok())
     {
         Some(Reply::Words(said)) => said,
-        None => Vec::new(),
+        Some(Reply::Sheet(_)) | None => Vec::new(),
     }
 }

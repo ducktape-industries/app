@@ -46,7 +46,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::ops::Range;
-use view_wire::methods::FrameLayout;
 
 mod kept;
 mod menus;
@@ -545,34 +544,9 @@ fn counts_a_draw(seat: &Seat) {
     crate::perf::count(view, "draws", 1);
 }
 
-/// What a seat's tree is drawn in: the keys bound to its view are, and a reader finds it by its mark.
-fn viewed(seat: &Seat) -> Stateful<Div> {
-    let mut context = KeyContext::default();
-    context.set("ducktape_view", format!("view{}", seat.instance()));
-    div().id(seat.ax_mark()).key_context(context)
-}
-
-/// As [`seat_element`], for a view as tall as what it holds (`FrameLayout::Fit`).
 pub(in crate::shell) fn fitted_seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElement {
-    let seat = entity.read(cx);
-    counts_a_draw(seat);
-    match (seat.standin(), seat.tree()) {
-        (Some(standin), _) if standin.loads() => standin.in_its_frame(FrameLayout::Fit, seat, cx),
-        (Some(standin), _) => standin.element(entity.clone(), cx),
-        (None, Some(tree)) => {
-            let program = seat.program();
-            let tree = viewed(seat)
-                .debug_selector(move || format!("seat/{program}"))
-                .w_full()
-                .child(AnyView::from(tree).retained());
-            div()
-                .w_full()
-                .children(seat.notice().element(entity.clone(), cx))
-                .child(tree)
-                .into_any_element()
-        }
-        (None, None) => div().into_any_element(),
-    }
+    counts_a_draw(entity.read(cx));
+    Seat::fitted(entity, cx)
 }
 
 /// As [`seat_element`], for the view that stays over every screen: nothing stands in for one on its
@@ -582,7 +556,8 @@ pub(in crate::shell) fn seat_over_all(entity: &Entity<Seat>, cx: &App) -> Option
     counts_a_draw(seat);
     let tree = seat.tree().filter(|_| seat.standin().is_none())?;
     let program = seat.program();
-    let view = viewed(seat)
+    let view = seat
+        .viewed()
         .debug_selector(move || format!("seat/{program}"))
         .size_full()
         .child(AnyView::from(tree).cached(StyleRefinement::default().size_full()));
@@ -596,7 +571,8 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
             let program = seat.program();
-            let drawn = viewed(seat)
+            let drawn = seat
+                .viewed()
                 .w_full()
                 .flex_1()
                 .min_h_0()

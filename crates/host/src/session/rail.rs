@@ -52,6 +52,18 @@ impl ProgramList {
     }
 }
 
+#[derive(Clone, PartialEq)]
+pub struct CardNames {
+    pub program: Words,
+    pub network: Words,
+}
+
+impl CardNames {
+    pub fn title(&self) -> Words {
+        Words::joined([self.program.clone(), self.network.clone()], " · ")
+    }
+}
+
 pub struct Rail {
     rows: Vec<RailRow>,
     spotlights: Vec<SpotlightOffer>,
@@ -150,6 +162,26 @@ impl Rail {
     /// A link read against the programs the node lists (`Roster::parse_link`).
     pub fn parse_link(&self, link: &str) -> Link {
         self.network.parse_link(&self.roster, link)
+    }
+
+    pub fn card_names(
+        &self,
+        program: &str,
+        session: &super::SessionState,
+        known: &super::KnownState,
+        t: Tongue,
+    ) -> CardNames {
+        let program = self.network.called([program])[program].said(t).clone();
+        let use_id = session.network.is_empty() || known.shares_its_name(&session.chain);
+        let network = if use_id {
+            &session.chain
+        } else {
+            &session.network
+        };
+        CardNames {
+            program,
+            network: Words::as_is(network.clone()),
+        }
     }
 
     /// Where `link` goes, read against the programs the node lists and

@@ -14,9 +14,8 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::{KeysHome, Risen, RowEnd, RowEnds, ViewTree, at_home};
 use ducktape_host::runtime::{Network, Seat, Standin};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, KeyContext, ParentElement as _, Stateful, Styled as _, WeakEntity, Window, div,
-    px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement as _,
+    Stateful, Styled as _, WeakEntity, Window, div, px,
 };
 use std::rc::Rc;
 
@@ -49,12 +48,8 @@ pub fn body(
 }
 
 fn viewed(seat: &Seat, tree: Entity<ViewTree>) -> Stateful<Div> {
-    let mut context = KeyContext::default();
-    context.set("ducktape_view", format!("view{}", seat.instance()));
     let whole = gpui_kit::StyleRefinement::default().size_full();
-    div()
-        .id(seat.ax_mark())
-        .key_context(context)
+    seat.viewed()
         .child(gpui_kit::AnyView::from(tree).cached(whole))
 }
 

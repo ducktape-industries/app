@@ -1055,6 +1055,8 @@ fn programs_env(height: u64, origin: ::program::Origin) -> ::program::Env {
     }
 }
 
+/// The programs program with one change of `program` scheduled at `at`, beside validators that voted no protocol
+/// version, where a change is listed from its height on.
 fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobId, abi::BlobId) {
     use ::program::{HashKind, MockHost, Origin, Program as _, Sibling};
     use programs_program::{CODE_KIND, Change, Entry, Genesis, Op, Programs, Scheduled};
@@ -1115,6 +1117,27 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
         .borrow_mut()
         .siblings
         .insert(MockHost::role(abi::role::ACCESS), readable);
+    let unvoted: Sibling = Box::new(|_, _| {
+        let settings = ::validators::Settings {
+            queries: ::validators::QueryPolicy::Signed,
+            limits: None,
+            next_limits: None,
+            block_time: None,
+            next_block_time: None,
+            start: None,
+            web: None,
+            protocol: None,
+            core: None,
+            turns: None,
+            decisions: None,
+        };
+        let reply = ::validators::Reply::Settings(::validators::Open::of(&settings));
+        Ok(abi::encode(&reply))
+    });
+    store
+        .borrow_mut()
+        .siblings
+        .insert(MockHost::role(abi::role::VALIDATORS), unvoted);
     let swap = Op::ScheduleOver {
         scheduled: Scheduled {
             height: at,

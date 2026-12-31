@@ -62,7 +62,8 @@ impl Address {
             Overlay::Settings(page) => Self::Settings(Some(page)),
             Overlay::Menu(Popover::Account) => Self::Account,
             Overlay::Menu(Popover::Notifications) => Self::Notifications,
-            Overlay::Network
+            Overlay::Card(_)
+            | Overlay::Network
             | Overlay::Menu(
                 Popover::Node
                 | Popover::Group(_)

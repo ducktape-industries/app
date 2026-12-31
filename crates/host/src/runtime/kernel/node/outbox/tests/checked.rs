@@ -37,7 +37,9 @@ impl Drop for Stand {
 
 /// What the program an op goes to says of it, as the card asks it for the account the op would go as.
 fn worded(called: &program::implements::Called) -> confirming_trait::Reply {
-    let confirming_trait::Query::Words(sending) = abi::decode(&called.asked).unwrap();
+    let confirming_trait::Query::Words(sending) = abi::decode(&called.asked).unwrap() else {
+        panic!("expected a request for the words of the op");
+    };
     assert_eq!((&*called.of, sending.by), ("confirming", Some(ACCOUNT)));
     let words = confirming_trait::Words {
         title: format!("Op {} counts", sending.op[0]),

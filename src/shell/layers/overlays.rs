@@ -38,6 +38,7 @@ use std::collections::HashMap;
 
 mod approve;
 mod consent;
+mod link_card;
 mod open_at_login;
 mod settings;
 mod spotlight;
@@ -88,6 +89,7 @@ pub(in crate::shell) struct OverlayLayer {
     entering: Option<FocusHandle>,
     pub(in crate::shell) modal: FocusHandle,
     menu: FocusHandle,
+    link_seat: Option<Entity<crate::runtime::Seat>>,
     card: FocusHandle,
     alone: bool,
     field_mode: SpotlightMode,
@@ -193,6 +195,7 @@ impl OverlayLayer {
                 this.mode_shown(window, cx)
             }),
             cx.observe_in(&own.overlay, window, |this, _, window, cx| {
+                this.card_keys_follow(cx);
                 this.list_moved(window, cx)
             }),
             cx.observe(&spotlight_view, |this, _, cx| this.laid_out(cx)),
@@ -245,6 +248,7 @@ impl OverlayLayer {
             entering: None,
             modal: cx.focus_handle(),
             menu,
+            link_seat: None,
             card: cx.focus_handle(),
             alone: false,
             field_mode: SpotlightMode::Search,
@@ -494,6 +498,7 @@ impl Render for OverlayLayer {
             Some(Overlay::Spotlight) => Some(self.spotlight(window, cx)),
             Some(Overlay::Settings(page)) => Some(self.settings(page, window, cx)),
             Some(Overlay::Approve) => Some(self.approve(window, cx)),
+            Some(Overlay::Card(id)) => Some(self.link_card(id, window, cx)),
             Some(Overlay::Consent(ask)) => Some(self.consent(ask, window, cx)),
             None if login_ask => Some(self.open_at_login(cx)),
             _ => None,
@@ -525,6 +530,10 @@ pub(in crate::shell) fn dialog_size(overlay: Overlay) -> (f32, f32) {
         Overlay::Settings(_) => settings::SIZE,
         Overlay::Approve => approve::SIZE,
         Overlay::Consent(_) => consent::SIZE,
+        Overlay::Card(_) => (
+            link_card::SIZE.0.max(consent::SIZE.0),
+            link_card::SIZE.1.max(consent::SIZE.1),
+        ),
         Overlay::Network | Overlay::Menu(_) => super::chrome::MENU_SIZE,
     }
 }

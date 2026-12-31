@@ -23,6 +23,15 @@ pub fn theme_event(dark: bool, look: design::Look, level: u32) -> wire::Event {
 }
 
 impl View {
+    pub fn in_card(&mut self) {
+        if std::mem::replace(&mut self.in_card, true) {
+            return;
+        }
+        if super::level(&self.listing.wire) >= wire::CARD_LEVEL {
+            self.pending.push(wire::Event::InCard);
+        }
+    }
+
     pub fn sync_theme(&mut self, dark: bool, look: design::Look) {
         if self.theme_sent != Some((dark, look)) {
             self.theme_sent = Some((dark, look));

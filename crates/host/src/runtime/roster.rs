@@ -792,7 +792,7 @@ impl Network {
     }
 
     /// What a card calls each of `programs` ([`super::consent::called`]).
-    pub(super) fn called<'a>(
+    pub(crate) fn called<'a>(
         &self,
         programs: impl IntoIterator<Item = &'a str>,
     ) -> std::collections::BTreeMap<String, ducktape_locale::InEach<Words>> {

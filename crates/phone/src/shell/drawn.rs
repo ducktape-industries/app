@@ -7,7 +7,7 @@ use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::runtime::menus::Placed;
 use ducktape_host::runtime::{ProgramList, RailRow};
 use ducktape_host::session::{
-    Adding, Derived, KnownState, Link, Reads, SessionState, Shared, Standing,
+    Adding, CardNames, Derived, KnownState, Link, Reads, SessionState, Shared, Standing,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
@@ -145,6 +145,27 @@ fn derive<T: PartialEq + 'static>(
 ) -> Entity<Derived<T>> {
     let shared = shared.clone();
     cx.new(|cx| Derived::new(move |reads| drawn(&shared, reads), cx))
+}
+
+pub(super) fn card_names(
+    shared: &Shared,
+    program: &'static str,
+    cx: &mut App,
+) -> Entity<Derived<CardNames>> {
+    let shared = shared.clone();
+    cx.new(|cx| {
+        Derived::new(
+            move |reads| {
+                reads.read(&shared.rail).card_names(
+                    program,
+                    reads.read(&shared.session).get(),
+                    reads.read(&shared.known).get(),
+                    ducktape_host::locale::read(reads),
+                )
+            },
+            cx,
+        )
+    })
 }
 
 /// What "Add a device" draws, for as long as its sheet is up.

@@ -912,6 +912,23 @@ splits again. The app does the same for what it draws, a program's name in the b
 A pop-out has no desk to share, so there it is another window (`Windows::open_link_aside`), and a phone
 shows its page as it does any other.
 
+A link a view opens with `LinkPlace::Card` on a press or key, or a menu route marked `card`,
+opens over what the person is doing. The window (`Overlays`) or the phone (`Stack` and its sheet)
+keeps a fresh seat, outside the desk, tabs and saved history. A link to a call already in progress
+still goes to that call. A control center and a floating window are too small: `Windows` opens a
+separate dialog, kept above a pinned float. The shell names the program and network above the
+view (`Rail::card_names`): the same name and, where ambiguous, id as on a consent question,
+and the network's name unless it needs its id to tell it apart. The shell keeps native web pages
+out of the way and gives the card the keys only while it is in front. A consent question stands
+above the card without discarding it. Closing the dialog window refuses the question. The view
+gets the body of the frame, with its height fitted to what it
+draws, and from wire level 140 `InCard` before it first draws. It gets no handle on what is under
+it and sends no result back. Closing the frame, Escape, Back and the view's `Done` leave the
+original screen in place. A new card replaces this one. A link out of a card opens without a
+source pane, even for the card's own program. Following the link closes the source card; a
+refused link leaves it in place. A menu, Settings or Spotlight replacing the card discards what
+was typed there too.
+
 On a Mac the app draws the strip at the top of its windows, under the system's three buttons
 (`OsFacts::draws_the_title_bar`), and has asked the system to leave that strip to it
 (`app_owns_titlebar_drag`), which else takes the window along before a tab under the pointer is
