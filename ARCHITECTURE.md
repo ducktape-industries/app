@@ -398,7 +398,11 @@ programs and then moves the pin here.
   adding this device to one, signing in with a passkey) asks that and nothing
   else. An account is made there by invite alone, and the step that would ask
   for its name says so in place of it (`Account::uninvited`,
-  `crates/host/src/session/account.rs`). The network may make an account before
+  `crates/host/src/session/account.rs`). If the invite ends while the name is
+  being typed, the same step offers to open a new one. On submission identity's
+  client looks up the account first and checks the policy only for a new account
+  without an invite, so a lost answer can still lead to the account it made.
+  The network may make an account before
   any answer reaches the device, and an invite is used up by it, so the call
   that makes one belongs to no step: no way off the step drops it, and its
   answer is noted for that network whatever is in hand by then

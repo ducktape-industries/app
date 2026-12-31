@@ -390,7 +390,7 @@ pub async fn by_invite_alone(
     client: &Client,
     network: &str,
     signer: &dyn Signer,
-) -> Result<bool, Phrase> {
+) -> Result<bool, Missed> {
     use abi::kernel::validators::QueryPolicy;
     let read = abi::encode(&carrier::Read::Valset(valset::Read::QueryPolicy));
     let (layer, on) = (Layer::Confirmed, network.as_bytes());
@@ -401,13 +401,13 @@ pub async fn by_invite_alone(
         Err(Asked::Node(Error::Refused(refusal))) if refusal.reason == abi::reason::UNSUPPORTED => {
             return Ok(false);
         }
-        reply => reply.map_err(Asked::said)?,
+        reply => reply?,
     };
     match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
         carrier::Answer::Valset(valset::Answer::QueryPolicy(policy)) => {
             Ok(policy == QueryPolicy::Closed)
         }
-        _ => Err(words::misanswered("valset", network)),
+        _ => Err(words::misanswered("valset", network).into()),
     }
 }
 
@@ -607,6 +607,12 @@ pub fn invited(op: Op, invite: Option<Invited>) -> Op {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Signup {
+    Account((u64, String)),
+    NeedsInvite,
+}
+
 /// The account the signer's key holds, named as asked, by its number and name; made, with the
 /// invite the device came to the node by, where the key holds none.
 pub async fn account(
@@ -615,10 +621,10 @@ pub async fn account(
     signer: &dyn Signer,
     name: &str,
     invite: Option<Invited>,
-) -> Result<(u64, String), Missed> {
+) -> Result<Signup, Missed> {
     let name = name.trim();
     match account_of_key(client, network, signer.public_key(), signer).await? {
-        Some((number, held)) if held == name => return Ok((number, held)),
+        Some((number, held)) if held == name => return Ok(Signup::Account((number, held))),
         Some((number, _)) => {
             let rename = Op::SetName {
                 account: number,
@@ -627,9 +633,13 @@ pub async fn account(
             settled(client, network, signer, &rename)
                 .await
                 .map_err(Unlanded::said)?;
-            return Ok((number, name.to_owned()));
+            return Ok(Signup::Account((number, name.to_owned())));
         }
         None => {}
+    }
+    let needs_invite = invite.is_none() && by_invite_alone(client, network, signer).await?;
+    if needs_invite {
+        return Ok(Signup::NeedsInvite);
     }
     let create = Op::Create {
         name: name.to_owned(),
@@ -639,7 +649,7 @@ pub async fn account(
         .await
         .map_err(Unlanded::said)?;
     let number = abi::decode::<u64>(&output).map_err(|refusal| words::unread(&refusal.sentence))?;
-    Ok((number, name.to_owned()))
+    Ok(Signup::Account((number, name.to_owned())))
 }
 
 /// Why an op is not known to have applied.

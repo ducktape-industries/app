@@ -25,7 +25,7 @@ use crate::backend::{self, identity::Holds, join::Next};
 use crate::contract;
 use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
-use noded_client::identity::Missed;
+use noded_client::identity::{Missed, Signup};
 use noded_client::join::{self, Joining, Landed, Request, Unjoined};
 use view_wire::methods::Haptic;
 
@@ -2261,7 +2261,7 @@ impl Account {
                         this.edit(|state| state.busy = false, cx);
                     }
                 }
-                if let Ok(account) = made
+                if let Ok(Signup::Account(account)) = made
                     && !visits
                 {
                     this.notes_account_at(&node, key, Some(account), cx);
@@ -2270,11 +2270,23 @@ impl Account {
             }
             if passkey && this.state.passkey_waiting {
                 match made {
-                    Ok(account) => return this.put_passkey_on(account, cx),
-                    Err(_) => this.end_passkey(cx),
+                    Ok(Signup::Account(account)) => return this.put_passkey_on(account, cx),
+                    Ok(Signup::NeedsInvite) | Err(_) => this.end_passkey(cx),
                 }
             }
-            this.account_created(made, cx)
+            match made {
+                Ok(Signup::NeedsInvite) => {
+                    this.edit(
+                        |state| {
+                            state.busy = false;
+                            state.uninvited = true;
+                        },
+                        cx,
+                    );
+                }
+                Ok(Signup::Account(account)) => this.account_created(Ok(account), cx),
+                Err(error) => this.account_created(Err(error), cx),
+            }
         })
         .detach();
     }
@@ -2512,7 +2524,12 @@ impl Account {
     /// The node and network a test's account is on.
     #[cfg(any(test, feature = "test-support"))]
     pub fn seed_network(&mut self, node: &str, network: &str, keyring: &str) {
-        self.client = backend::rpc_client(node);
+        self.seed_client(backend::rpc_client(node), network, keyring);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn seed_client(&mut self, client: backend::RpcClient, network: &str, keyring: &str) {
+        self.client = client;
         self.seat = self.keys.of(network, network);
         self.keyring = keyring.into();
     }
@@ -2828,6 +2845,90 @@ mod tests {
 
     fn ada() -> Option<Option<(u64, String)>> {
         Some(Some((7, "ada".to_owned())))
+    }
+
+    #[gpui_kit::test]
+    async fn an_invite_that_ends_while_naming_an_account_leads_back_to_opening_one(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::super::node_tests::on_no_account_where_people_come_by_invite;
+        use super::super::tests::{a_query_answered, a_query_answered_by};
+        use futures::StreamExt as _;
+        cx.executor().allow_parking();
+        crate::contract::testing::passkeys_for_test(Some(Ok(())));
+        for passkey in [false, true] {
+            let node = on_runtime(tokio::net::TcpListener::bind("127.0.0.1:0"))
+                .await
+                .unwrap();
+            let (account, screen, origin) = at_the_account_step(&node, cx).await;
+            #[cfg(feature = "reach")]
+            assert!(backend::note_access(
+                &origin,
+                super::super::node_tests::access_to(8)
+            ));
+            account.update(cx, |account, cx| {
+                assert!(account.uninvited(Tongue::ENGLISH).is_none());
+                if passkey {
+                    account.passkey_create("ada".into(), cx);
+                } else {
+                    account.create_submit("ada".into(), cx);
+                }
+            });
+            let (told, mut ended) = futures::channel::mpsc::unbounded();
+            let _observing = cx.update(|cx| {
+                cx.observe(&account, move |account, cx| {
+                    let state = account.read(cx).get();
+                    if !state.busy {
+                        let _ = told.unbounded_send(state.uninvited);
+                    }
+                })
+            });
+            on_runtime(async {
+                #[cfg(feature = "reach")]
+                a_query_answered(&node, &identity::Reply::Number(None)).await;
+                a_query_answered(&node, &identity::Reply::Number(None)).await;
+                a_query_answered_by(&node, on_no_account_where_people_come_by_invite).await;
+            })
+            .await;
+            assert_eq!(ended.next().await, Some(true));
+            account.read_with(cx, |account, cx| {
+                assert!(matches!(
+                    screen.read(cx).get(),
+                    Screen::Account {
+                        step: AccountStep::Name
+                    }
+                ));
+                assert!(!account.get().passkey_waiting);
+                assert!(account.get().error.is_empty());
+                assert_eq!(account.known.read(cx).get().account_at(&origin), None);
+                let en = account.uninvited(Tongue::ENGLISH).unwrap();
+                let ko = account.uninvited(Tongue::brought("ko")).unwrap();
+                assert_eq!(en.opens_here, backend::READS_ACCESS);
+                if en.opens_here {
+                    assert!(en.about.as_str().contains("new invite link"));
+                    assert!(ko.about.as_str().contains("새 초대 링크"));
+                } else {
+                    assert!(en.about.as_str().contains("Ducktape app"));
+                    assert!(ko.about.as_str().contains("Ducktape 앱"));
+                }
+            });
+            #[cfg(feature = "reach")]
+            {
+                let held = backend::held_access().into_iter().find(|a| a.url == origin);
+                assert!(held.unwrap().pass.invite.is_none());
+                let mut fresh = super::super::node_tests::access_to(8);
+                fresh.invite = Some([6; 32]);
+                assert!(backend::note_access(&origin, fresh));
+                account.update(cx, |account, cx| account.ask_invite(cx));
+                on_runtime(async {
+                    a_query_answered_by(&node, on_no_account_where_people_come_by_invite).await;
+                    a_query_answered(&node, &identity::Reply::Number(Some(2))).await;
+                })
+                .await;
+                assert_eq!(ended.next().await, Some(false));
+            }
+        }
+        crate::contract::testing::passkeys_for_test(None);
     }
 
     #[gpui_kit::test]

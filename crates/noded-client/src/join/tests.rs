@@ -300,6 +300,14 @@ impl Node {
                     panic!("an unsigned query");
                 };
                 let frame: Frame = abi::decode(&frame).unwrap();
+                if frame.body.target == abi::carrier::PROGRAM {
+                    use abi::carrier::{Answer, Read, valset};
+                    use abi::kernel::validators::QueryPolicy;
+                    let read: Read = abi::decode(&frame.body.payload).unwrap();
+                    assert_eq!(read, Read::Valset(valset::Read::QueryPolicy));
+                    let policy = valset::Answer::QueryPolicy(QueryPolicy::Open);
+                    return Ok(abi::encode(&abi::encode(&Answer::Valset(policy))));
+                }
                 let reply = chain.told(abi::decode(&frame.body.payload).unwrap())?;
                 Ok(abi::encode(&abi::encode(&reply)))
             }
@@ -502,5 +510,6 @@ async fn an_account_has_the_number_its_block_gave_and_not_the_one_the_node_fores
     let node = Node::new().await;
     node.chain.lock().unwrap().overtaken = true;
     let made = crate::identity::account(&node.client(), NET, &NEW, "ada", None).await;
-    assert_eq!(made, Ok((ACCOUNT + 2, "ada".into())));
+    let account = crate::identity::Signup::Account((ACCOUNT + 2, "ada".into()));
+    assert_eq!(made, Ok(account));
 }

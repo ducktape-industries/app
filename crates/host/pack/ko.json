@@ -128,8 +128,8 @@
     "{device}에 승인 요청"
   ],
   "ask_someone_on_network_for": [
-    "Ask someone on {network} for one, then open its link on this device.",
-    "{network}에 있는 사람에게 초대를 부탁하고, 받은 링크를 이 기기에서 여세요."
+    "Ask someone on {network} for a new invite link, then open it on this device.",
+    "{network}에 있는 사람에게 새 초대 링크를 받아 이 기기에서 여세요."
   ],
   "ask_someone_on_network_for_one": [
     "Ask someone on {network} for one, then open its link in the Ducktape app.",

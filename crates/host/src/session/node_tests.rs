@@ -2526,7 +2526,7 @@ async fn an_identity_updated_under_the_account_step_is_asked_of_codes_again(
     assert_eq!(takes.next().await, Some(()), "it still offers no code");
 }
 
-fn on_no_account_where_people_come_by_invite(asked: &[u8]) -> Vec<u8> {
+pub(super) fn on_no_account_where_people_come_by_invite(asked: &[u8]) -> Vec<u8> {
     use abi::carrier::{Answer, PROGRAM, valset};
     use abi::kernel::validators::QueryPolicy;
     let of_the_carrier = |part: &[u8]| part == PROGRAM.as_bytes();
@@ -2547,13 +2547,13 @@ pub(super) async fn a_key_opened_at(
 ) {
     use commonware_cryptography::{Signer as _, ed25519};
     let seat = account.update(cx, |account, _| {
-        account.seed_network(origin, "session-test", "");
-        let client = account.client();
+        let client = crate::backend::address_client(origin);
         client.heard_roles(&abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]));
         client.heard(noded_client::wire::Tip {
             height: 7,
             id: [3; 32],
         });
+        account.seed_client(client, "session-test", "");
         account.seat().clone()
     });
     let key = ed25519::PrivateKey::from_seed(41);

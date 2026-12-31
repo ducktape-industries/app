@@ -9,7 +9,7 @@ use ducktape_locale::Phrase;
 use identity::Op;
 use noded_client::hex::hex_encode;
 pub use noded_client::identity::Holds;
-use noded_client::identity::{Invited, Missed, Unlanded, settled};
+use noded_client::identity::{Invited, Missed, Signup, Unlanded, settled};
 
 use super::{NetworkSeat, RpcClient};
 
@@ -22,7 +22,7 @@ pub async fn create_plain_account(
     client: &RpcClient,
     seat: &NetworkSeat,
     name: &str,
-) -> Result<(u64, String), Missed> {
+) -> Result<Signup, Missed> {
     let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let invite = standing_invite(client, seat, scheme).await;
     let spends = invite.is_some();
