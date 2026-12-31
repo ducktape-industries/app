@@ -740,7 +740,9 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn only_a_started_view_can_say_that_it_has_no_item_reader(cx: &mut TestAppContext) {
+fn a_route_is_the_item_before_and_after_a_view_without_an_item_reader_starts(
+    cx: &mut TestAppContext,
+) {
     const PROGRAM: &str = "without-an-item-reader";
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
@@ -755,14 +757,25 @@ fn only_a_started_view_can_say_that_it_has_no_item_reader(cx: &mut TestAppContex
         });
         cx.run_until_parked();
     };
+    let desk = desk_of(&app, console, cx);
+    let front = |cx: &TestAppContext| {
+        desk.read_with(cx, |desk, _| desk.get().front_pane().unwrap().clone())
+    };
     open("first", cx);
+    let first = front(cx).instance;
     open("second", cx);
     open("first", cx);
+    assert_eq!(front(cx).instance, first);
     assert_eq!(programs(&app, console, cx), ["chat", PROGRAM, PROGRAM]);
     crate::runtime::seat_for_test(&app.net.network, PROGRAM, 320);
     open("third", cx);
-    assert_eq!(programs(&app, console, cx), ["chat", PROGRAM, PROGRAM]);
-    assert_eq!(routed(&app, console, PROGRAM, cx).as_deref(), Some("third"));
+    assert!(front(cx).holds(PROGRAM, "third"));
+    open("first", cx);
+    assert_eq!(front(cx).instance, first);
+    assert_eq!(
+        programs(&app, console, cx),
+        ["chat", PROGRAM, PROGRAM, PROGRAM]
+    );
 }
 
 #[gpui_kit::test]

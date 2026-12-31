@@ -3537,6 +3537,65 @@ fn a_views_field(name: &str) -> view_wire::Node {
     }
 }
 
+#[gpui_kit::test]
+fn a_file_picked_in_search_leaves_the_file_being_read_open(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+
+    const FILES: &str = "ducktape-industries/files";
+    let (app, _, view, mut native) = console_listing(&[FILES], cx);
+    let prepare = || crate::runtime::seat_compiled_for_test(&app.net.network, FILES, "Files", "");
+    prepare();
+    select_view(&app, FILES, &mut native);
+    settle(&mut native);
+    let layout = |native: &VisualTestContext| view.read_with(native, |view, cx| view.layout(cx));
+    let showing = |instance, route: &str, native: &mut VisualTestContext| {
+        app.seats.update(native, |_, cx| {
+            cx.emit(SeatsEvent::Showing(instance, route.into()));
+            cx.emit(SeatsEvent::Turned(instance));
+        });
+        settle(native);
+    };
+    let pick = |file: &str, native: &mut VisualTestContext| {
+        let link = ducklink::mint(&chain(), FILES, &["shared", file]).unwrap();
+        key(native, "secondary-k");
+        settle(native);
+        assert_eq!(open_now(&view, native), Some(Overlay::Spotlight));
+        run_spot(&view, Spot::Link(link), native);
+        settle(native);
+        layout(native)
+    };
+    let first = layout(&native).front_pane().unwrap().instance;
+    showing(first, "shared/first.md", &mut native);
+    assert!(crate::runtime::item_asks_for_test(&app.net.network, FILES, first).is_empty());
+    prepare();
+    let both = pick("second.md", &mut native);
+    assert_eq!(both.front_tabs(), [0, 1]);
+    assert_eq!(both.panes[0].instance, first);
+    assert!(both.panes[0].holds(FILES, "shared/first.md"));
+    let second = both.front_pane().unwrap();
+    assert!(second.holds(FILES, "shared/second.md"));
+    let sent = |instance| crate::runtime::take_route(&app.net.network, FILES, instance);
+    assert_eq!(sent(first), None);
+    assert_eq!(sent(second.instance).as_deref(), Some("shared/second.md"));
+    let again = pick("first.md", &mut native);
+    assert_eq!(again.front_pane().unwrap().instance, first);
+    assert_eq!(again.panes.len(), 2);
+
+    showing(second.instance, "shared/renamed.md", &mut native);
+    let renamed = pick("renamed.md", &mut native);
+    assert_eq!(renamed.front_pane().unwrap().instance, second.instance);
+    prepare();
+    let reopened = pick("second.md", &mut native);
+    assert_eq!(reopened.panes.len(), 3);
+    assert!(reopened.panes[1].holds(FILES, "shared/renamed.md"));
+    assert!(
+        reopened
+            .front_pane()
+            .unwrap()
+            .holds(FILES, "shared/second.md")
+    );
+}
+
 /// A pane picked in Spotlight hands the keys by its view's first frame, as
 /// the draw that showed that frame did while the view ticked on the draw
 /// path: a view whose first frame has no control keeps them on the pane's

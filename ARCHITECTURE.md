@@ -322,9 +322,10 @@ programs and then moves the pin here.
   them, so a press inside a field counts and one on a floating window does not. `Layout::open`
   fills a focused empty tab, takes a free root of the program in that panel or opens a tab there.
   A root in another panel or a pop-out stays put. `Beside` opens a new tab next to the asker.
-  The pane holds the item until its view reports what it shows. While no view has started, the route
-  stands for the item. A running view that names no item can still take an ordinary link in
-  its existing pane. A live call stays in its own view. A press with the secondary key held
+  The pane holds the item until its view reports what it shows. If no view has started or the
+  view does not follow `host.items`, the route itself stands for the item. Once the view reports
+  a different route, that route takes its place. Only the view can say two routes name the same
+  item. A live call stays in its own view. A press with the secondary key held
   keeps the reader in front and opens to the right instead. A page the app itself leads to, such
   as a menu's row, is no link to an item: it takes the program's pane (`Windows::seat_page`).
 - **Sidebar rows open even while a view is busy.** A row opens by route ahead of a busy

@@ -246,12 +246,9 @@ struct Pressed {
     row: Option<WindowKey>,
 }
 
-/// A view can be busy, have no item reader, or not yet have started.
-#[derive(Clone, Copy)]
-enum ItemAsk {
-    Asked { ask: u64, is_answered_next: bool },
-    NoItems,
-    Loading,
+struct ItemAsk {
+    ask: u64,
+    is_answered_next: bool,
 }
 
 /// A link into `program` whose item a view of it was asked, by the number of that ask.
@@ -268,8 +265,10 @@ struct OpenedAhead {
     pane: u64,
 }
 
-/// A pending link needs a pane of its own: a late answer can give that pane up, never an existing one.
 enum LinkItem {
+    /// No view took the question. The route itself is the item, already looked up at the press.
+    Route,
+    /// A pending link needs a pane of its own: a late answer can give that pane up, never an existing one.
     Pending,
     Named(String),
     None,
@@ -4551,20 +4550,12 @@ impl Windows {
         if self.raise_item(on, program, &route, &route, opens, cx) {
             return;
         }
-        let asked = self.ask_item_of(on, program, &route, cx);
-        let ItemAsk::Asked {
+        let Some(ItemAsk {
             ask,
             is_answered_next,
-        } = asked
+        }) = self.ask_item_of(on, program, &route, cx)
         else {
-            let takes_its_program = matches!(asked, ItemAsk::NoItems)
-                && matches!(opens, Opens::Desk(_) | Opens::Tagged(..))
-                && row.is_none();
-            let item = match takes_its_program {
-                true => LinkItem::None,
-                false => LinkItem::Named(route.clone()),
-            };
-            _ = self.seat_opens_at(on, program, item, Some(route), pressed, cx);
+            _ = self.seat_opens_at(on, program, LinkItem::Route, Some(route), pressed, cx);
             return;
         };
         let link = LinkAsking {
@@ -4654,7 +4645,7 @@ impl Windows {
         program: &'static str,
         route: &str,
         cx: &mut Context<Self>,
-    ) -> ItemAsk {
+    ) -> Option<ItemAsk> {
         let seats = (self.by_window.values())
             .filter(|own| own.net == *on)
             .flat_map(|own| {
@@ -4668,20 +4659,16 @@ impl Windows {
         let (busy, free): (Vec<_>, Vec<_>) = seats.partition(|seat| seat.read(cx).in_flight());
         let free = free.into_iter().map(|seat| (seat, true));
         let busy = busy.into_iter().map(|seat| (seat, false));
-        let mut answer = ItemAsk::Loading;
         for (seat, is_answered_next) in free.chain(busy) {
-            match seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)) {
-                ItemAsked::Asked(ask) => {
-                    return ItemAsk::Asked {
-                        ask,
-                        is_answered_next,
-                    };
-                }
-                ItemAsked::NoAsker => answer = ItemAsk::NoItems,
-                ItemAsked::NotReady => {}
+            let asked = seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx));
+            if let ItemAsked::Asked(ask) = asked {
+                return Some(ItemAsk {
+                    ask,
+                    is_answered_next,
+                });
             }
         }
-        answer
+        None
     }
 
     fn seat_opens_at(
@@ -4694,14 +4681,16 @@ impl Windows {
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let pending = matches!(item, LinkItem::Pending);
+        let asked = matches!(item, LinkItem::Pending | LinkItem::Named(_));
         let item = match item {
-            LinkItem::Pending => route.clone(),
+            LinkItem::Route | LinkItem::Pending => route.clone(),
             LinkItem::Named(item) => (!item.is_empty()).then_some(item),
             LinkItem::None => None,
         };
         let open = item.as_deref().zip(route.as_deref());
-        let raised =
-            open.is_some_and(|(item, route)| self.raise_item(on, program, item, route, opens, cx));
+        let raised = asked
+            && open
+                .is_some_and(|(item, route)| self.raise_item(on, program, item, route, opens, cx));
         let origin = match opens {
             Opens::Tagged(_, origin) => Some(origin),
             _ => None,
