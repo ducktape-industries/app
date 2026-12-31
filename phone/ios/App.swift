@@ -986,11 +986,8 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     top.present(share, animated: true)
   }
 
-  /// A link for the person to send where they choose; nothing waits on what came of it. As a URL, since AirDrop opens
-  /// one on the device it lands on.
-  func share(link: String) {
+  func share(item: Any) {
     guard let top = Files.top() else { return }
-    let item: Any = URL(string: link).map { $0 as Any } ?? link
     let share = UIActivityViewController(activityItems: [item], applicationActivities: nil)
     Files.centred(share, over: top)
     top.present(share, animated: true)
@@ -1076,7 +1073,16 @@ public func ducktapePhoneKeep(_ path: UnsafePointer<CChar>, _ ticket: UInt64) {
 @_cdecl("ducktape_phone_share")
 public func ducktapePhoneShare(_ link: UnsafePointer<CChar>) {
   let link = String(cString: link)
-  DispatchQueue.main.async { Files.shared.share(link: link) }
+  DispatchQueue.main.async {
+    let item: Any = URL(string: link).map { $0 as Any } ?? link
+    Files.shared.share(item: item)
+  }
+}
+
+@_cdecl("ducktape_phone_share_text")
+public func ducktapePhoneShareText(_ bytes: UnsafePointer<UInt8>, _ count: Int) {
+  let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+  DispatchQueue.main.async { Files.shared.share(item: text) }
 }
 
 @_cdecl("ducktape_phone_preview")

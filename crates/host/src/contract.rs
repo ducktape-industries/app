@@ -232,6 +232,10 @@ pub trait OsServices: Send + Sync + 'static {
     fn login_item(&self) -> Option<&dyn LoginItem> {
         None
     }
+    /// Hands plain text to the system share sheet, never a URL or file. Only the person chooses a destination.
+    fn share_text(&self) -> Option<fn(&str)> {
+        None
+    }
     /// The cards on this device's lock screen; `None`, the default, where it keeps none (a computer,
     /// a browser).
     fn cards(&self) -> Option<&dyn Cards> {
@@ -2189,9 +2193,15 @@ pub mod testing {
 
     thread_local! {
         static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
+        static SHARE_TEXT: std::cell::Cell<Option<fn(&str)>> = const { std::cell::Cell::new(None) };
         static TEST_CARDS: std::cell::Cell<Option<&'static TestCards>> = const { std::cell::Cell::new(None) };
         static TEST_TAB: std::cell::Cell<Option<&'static TestTab>> = const { std::cell::Cell::new(None) };
         static TEST_FRAMES: std::cell::Cell<Option<&'static TestFrames>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The callback that plays the system share sheet for this test thread.
+    pub fn share_text_with(share: fn(&str)) {
+        SHARE_TEXT.set(Some(share));
     }
 
     type Lies = Arc<std::sync::Mutex<Option<FramedAt>>>;
@@ -2517,6 +2527,10 @@ pub mod testing {
         fn computer(&self) -> Option<&dyn Computer> {
             let computer: &dyn Computer = TEST_COMPUTER.with(std::cell::Cell::get)?;
             Some(computer)
+        }
+
+        fn share_text(&self) -> Option<fn(&str)> {
+            SHARE_TEXT.get()
         }
 
         fn cards(&self) -> Option<&dyn Cards> {

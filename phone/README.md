@@ -542,6 +542,11 @@ gpui hears one finger, so the launcher reads two with the platform's own recogni
 (`swipe::pinches`), and `Signal::Pinch` goes to the window as gpui's own `PinchEvent`. The touches a
 pinch takes are cancelled for what is under it, as a swipe's are.
 
+On iOS `host.share_text` hands a view's plain text to the share sheet. Each handoff takes a fresh
+press or key in the open view. The presenter receives the whole string, including any zero bytes,
+never a file or URL. Only the app's own link goes to that sheet as a URL so AirDrop can open it.
+The system takes the person's choice; neither the app nor the view asks what they did with it.
+
 `file.save` on iOS opens the share sheet for a picture as for any file. Save Image there needs
 `NSPhotoLibraryAddUsageDescription`; without it the system ends the app.
 

@@ -1269,6 +1269,11 @@ impl OsServices for PhoneOs {
     }
 
     #[cfg(target_os = "ios")]
+    fn share_text(&self) -> Option<fn(&str)> {
+        Some(ios::ffi::share_text)
+    }
+
+    #[cfg(target_os = "ios")]
     fn cards(&self) -> Option<&dyn ducktape_host::contract::Cards> {
         Some(ios::cards::kept()?)
     }

@@ -327,12 +327,16 @@ impl View {
             );
             return;
         }
-        if kernel::is_for_its_pane(capability, operation) {
-            if self.pane_closed {
+        match kernel::pane_use(capability, operation) {
+            kernel::PaneUse::Independent => {}
+            _ if self.pane_closed => {
                 let gone = format!("`{kind}` is for an open pane, and this view's closed");
                 return self.refuse(id, refusal::REQUEST_CLOSED, gone);
             }
-            self.asked_for_its_pane.insert(id);
+            kernel::PaneUse::AtHandoff => {}
+            kernel::PaneUse::UntilClose => {
+                self.asked_for_its_pane.insert(id);
+            }
         }
         if kernel::answer(self, capability, operation, id, &payload, props) {
             return;

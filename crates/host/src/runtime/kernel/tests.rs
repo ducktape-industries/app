@@ -5,6 +5,7 @@ mod door;
 mod filing;
 mod finding;
 mod node_methods;
+mod sharing;
 mod tells;
 
 /// The network a test's views stand on: its own, as each test runs on a
@@ -280,6 +281,7 @@ pub(in crate::runtime) fn refusal_code(view: &mut View) -> Option<String> {
 /// only one declared.
 #[test]
 fn a_method_is_reached_only_through_its_declared_capability() {
+    crate::contract::testing::share_text_with(|_| {});
     crate::contract::testing::TestCards::kept();
     let network = own_network();
     let _serial = roles_serial();
@@ -403,6 +405,24 @@ fn a_method_is_reached_only_through_its_declared_capability() {
     );
 }
 
+fn what_it_answers(view: &mut View) -> methods::Hosted {
+    let asked = wire::Request {
+        id: 1,
+        kind: "host.methods".into(),
+        payload: methods::HostMethods::encode_request(&()),
+    };
+    view.answer(asked, &None);
+    let Some(wire::Event::Response {
+        result: Ok(bytes),
+        done: true,
+        ..
+    }) = view.pending.pop()
+    else {
+        panic!("host.methods answers once");
+    };
+    methods::HostMethods::decode_reply(&bytes).unwrap()
+}
+
 // `host.methods` says what this host answers, to a view that declares
 // nothing: every method but those this build or platform has none of
 // (J-085).
@@ -412,21 +432,7 @@ fn every_view_asks_what_this_host_answers() {
         let mut view = view();
         view.listing.capabilities = Vec::new();
         view.floats = floats;
-        let asked = wire::Request {
-            id: 1,
-            kind: "host.methods".into(),
-            payload: methods::HostMethods::encode_request(&()),
-        };
-        view.answer(asked, &None);
-        let Some(wire::Event::Response {
-            result: Ok(bytes),
-            done: true,
-            ..
-        }) = view.pending.pop()
-        else {
-            panic!("host.methods answers once");
-        };
-        let hosted = methods::HostMethods::decode_reply(&bytes).unwrap();
+        let hosted = what_it_answers(&mut view);
         assert_eq!(hosted.level, wire::WIRE_LEVEL);
         assert!(hosted.has("link.visit") && hosted.has("host.methods"));
         assert!(hosted.has("link.open"), "what a view built before asks for");

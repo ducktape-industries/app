@@ -413,7 +413,9 @@ newest Linux archive of each channel.
   second on one another program shares, heard straight from that computer once this device is linked to it:
   `crates/host/src/runtime/kernel/node/lane.rs`), and the app's own
   (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), with
-  `host.random`, `spotlight.found` (what every network found for the text typed in Spotlight, or,
+  `host.random`, `host.share_text` (one plain string for the system share sheet, on a fresh press
+  or key in that open view; listed only where the OS offers it, today on iOS),
+  `spotlight.found` (what every network found for the text typed in Spotlight, or,
   marked `earlier` until it answers that text, for the one before it; told only to the view that
   lays it out; ARCHITECTURE.md, What lays Spotlight out), `spotlight.ask` (whom the person can ask
   there and where their question stands, never what they type; told to the view that lays it out),

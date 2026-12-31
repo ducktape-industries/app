@@ -345,7 +345,6 @@ pub(super) struct View {
     pub floats: bool,
     /// What the view asked the app to do this redraw.
     pub intents: Vec<Intent>,
-    /// No pane shows it any more, though it may go on: what is for a pane alone ([`kernel::is_for_its_pane`]) is refused.
     pub pane_closed: bool,
     pub(super) asked_for_its_pane: std::collections::BTreeSet<u64>,
     /// The loopback ports its `link.catch` calls hold, one catch each, ended with the view.

@@ -990,9 +990,11 @@ closes is gone from its desk at once, and its seat goes on, drawn nowhere and he
 by `Seats` (`leaving`), until nothing is under way in its view or in one framed in it
 (`Seat::is_unfinished`): then it leaves its state and ends (`Seat::end`). An ask is
 under way until its answer, however much it says on the way there (a file goes up).
-What a view asks for its pane alone (a file the person picks, a sound that plays, a
-call: `kernel::is_for_its_pane`) ends as that pane closes, and none begins from there
-on: the view is told `request_closed`. Two things more end with the pane: the wait for
+`kernel::pane_use` says which requests need that pane. A file the person picks, a sound
+that plays or a call ends when the pane closes. Sharing text needs the pane only when
+the app hands the text to the system sheet: the view has nothing to cancel after that.
+Once the pane closes, both kinds are refused with `request_closed`.
+Two things more end with the pane: the wait for
 a turn another view has, which lasts as long as that view likes (`spawn_turn`), and a
 call into the view that does not return, which only its close ends (`View::stop`). An
 app that ends, and a phone's app behind another, do cut what is under way, and the view

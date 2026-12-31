@@ -46,6 +46,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let carded = ["host.card", "host.card_lower", "host.cards"];
     let keeps_cards = crate::contract::os().cards().is_some();
+    let shares_text = crate::contract::os().share_text().is_some();
     let is_lent = crate::contract::os().lending().is_some();
     let captures = [
         "camera.devices",
@@ -84,6 +85,7 @@ pub(super) fn hosted(standing: Standing) -> Vec<String> {
     (methods::ALL.iter())
         .chain(methods::former::ALL)
         .filter(|kind| floats || !floating.contains(kind))
+        .filter(|kind| shares_text || **kind != methods::ShareText::KIND)
         .filter(|kind| keeps_cards || !carded.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))

@@ -189,22 +189,26 @@ fn queues() -> std::sync::MutexGuard<'static, Queues> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// What a view asks for its pane alone: what the person picks or makes for it meanwhile, and what plays, listens or stands
-/// open for them there. It ends as that pane closes, and from there on none begins ([`View::leaves_its_pane`]). All else a
-/// view asks goes on.
-pub(super) fn is_for_its_pane(capability: Capability, operation: &str) -> bool {
-    matches!(
-        (capability, operation),
+pub(super) enum PaneUse {
+    Independent,
+    AtHandoff,
+    UntilClose,
+}
+
+pub(super) fn pane_use(capability: Capability, operation: &str) -> PaneUse {
+    match (capability, operation) {
+        (Capability::Host, "share_text") => PaneUse::AtHandoff,
         (Capability::File, "pick")
-            | (Capability::Slot, "create")
-            | (Capability::Host, "card")
-            | (Capability::Link, "catch")
-            | (Capability::Sound, "play")
-            | (Capability::Microphone, "chime")
-            | (Capability::Live, "publish" | "subscribe" | "tracks")
-            | (Capability::Session, "watch")
-            | (Capability::Voice, "open" | "join" | "lend")
-    )
+        | (Capability::Slot, "create")
+        | (Capability::Host, "card")
+        | (Capability::Link, "catch")
+        | (Capability::Sound, "play")
+        | (Capability::Microphone, "chime")
+        | (Capability::Live, "publish" | "subscribe" | "tracks")
+        | (Capability::Session, "watch")
+        | (Capability::Voice, "open" | "join" | "lend") => PaneUse::UntilClose,
+        _ => PaneUse::Independent,
+    }
 }
 
 pub(super) fn is_connected(view: &mut View, id: u64) -> bool {
@@ -616,6 +620,23 @@ pub(super) fn answer(
                 "`host.badge` carries no count",
             ),
         },
+        (Capability::Host, "share_text") => {
+            let Some(share) = crate::contract::os().share_text() else {
+                return false;
+            };
+            match methods::ShareText::decode_request(payload) {
+                Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+                Ok(_) if !view.take_activation() => view.refuse(
+                    id,
+                    refusal::NEEDS_GESTURE,
+                    "`host.share_text` needs a press or key",
+                ),
+                Ok(text) => {
+                    share(&text);
+                    view.done(id);
+                }
+            }
+        }
         (Capability::Host, "card") => return cards::raise(view, id, payload),
         (Capability::Host, "card_lower") => return cards::lower(view, id, payload),
         (Capability::Host, "cards") => return cards::follow(view, id, payload),
