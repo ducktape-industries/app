@@ -41,8 +41,11 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   `crates/host/src/runtime/seat/keys_wait.rs`). A phone's keyboard stays up
   and types on in the field it was typing in until then too: the answer to a
   finger's press may give that field its keys back, and letters go on coming
-  after a key (`Window::still_types`, `vendor/gpui/README.ducktape.md`). A key
-  it only hears keeps nothing. What one touch of the keyboard writes reaches the view in one
+  after a key (`Window::still_types`, `vendor/gpui/README.ducktape.md`). An
+  answer that has a place measured before it gives a field the keys, as a list
+  does that opens over its control, goes on until the view has answered the
+  measure (`render::MeasuredFirst`). A key it only hears keeps nothing.
+  What one touch of the keyboard writes reaches the view in one
   tick, however many edits the system makes of it: iOS takes a Hangul
   syllable out and puts a fuller one in, and a view told of each would draw
   an empty field between them (`Seat::turn_once_written`,

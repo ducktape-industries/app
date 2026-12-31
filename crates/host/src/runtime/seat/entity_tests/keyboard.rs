@@ -343,6 +343,184 @@ fn a_fingers_press_that_says_nothing_of_the_keys_ends_the_typing_once_it_is_answ
     assert!(!has_the_keys_after_a_press("keyboard-put-down", None, cx));
 }
 
+fn measured(name: &str) -> wire::Node {
+    wire::Node::Sensor {
+        id: wire::ElementIdWire::Name(name.to_owned().into()),
+        on_bounds: Some(5),
+        style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        child: Box::new(wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(div().size_full().style().clone()),
+            interactivity: Default::default(),
+            children: Vec::new(),
+        })),
+    }
+}
+
+fn keys_and_text(
+    name: &str,
+    seat: &Entity<Seat>,
+    native: &mut VisualTestContext,
+) -> Option<(bool, String)> {
+    native.update(|window, cx| {
+        let tree = seat.read(cx).tree().expect("the page is drawn");
+        let line = tree.read(cx).line_for_test(name)?;
+        let line = line.read(cx);
+        let has_keys = gpui_kit::Focusable::focus_handle(line, cx).is_focused(window);
+        Some((has_keys, line.value().to_string()))
+    })
+}
+
+/// A view that opens a list over its button: the answer to the press has the button's place measured, and
+/// the list, whose search takes the keys, comes in the answer to that, or to the last of several `places`.
+/// The first of these answers is drawn, and the second is out.
+fn a_press_that_is_measured_first(
+    program: &'static str,
+    places: &[&str],
+    press: impl Fn(Point<Pixels>, &mut VisualTestContext),
+    cx: &mut TestAppContext,
+) -> (Entity<Seat>, VisualTestContext, Pump) {
+    let network = crate::runtime::Network::new();
+    let shut = || vec![line("old", "", 11), button()];
+    let opening = || {
+        let places = places.iter().map(|name| measured(name));
+        shut().into_iter().chain(places).collect::<Vec<_>>()
+    };
+    let open = opening().into_iter().chain([line("new", "", 12)]).collect();
+    let answers = places.iter().skip(1).map(|_| page(opening()));
+    let frames: Vec<_> = [page(shut()), page(opening())]
+        .into_iter()
+        .chain(answers)
+        .chain([page(open)])
+        .collect();
+    let (seat, _, mut native, pump) = deferred(&network, cx, program, &frames);
+    seat.update(&mut native, |seat, cx| seat.set_keys_free(true, cx));
+    native.update(|window, _| window.activate_window());
+    draw_now(&mut native);
+    let old = native.update(|_, cx| {
+        let tree = seat.read(cx).tree().expect("the page is drawn");
+        let line = tree.read(cx).line_for_test("old").expect("a line");
+        line.read(cx).input_bounds().center()
+    });
+    press(old, &mut native);
+    let keys = keys_and_text("old", &seat, &mut native);
+    assert_eq!(keys, Some((true, String::new())));
+    pump.hold();
+    press(old + gpui_kit::point(px(0.), px(24.)), &mut native);
+    assert!(in_flight(&seat, &native), "the press's answer is still out");
+    assert!(pump.release_next());
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert!(
+        in_flight(&seat, &native),
+        "the view is told where its button is"
+    );
+    assert_eq!(keys_and_text("new", &seat, &mut native), None);
+    (seat, native, pump)
+}
+
+fn has_the_keys_once_it_is_measured(
+    program: &'static str,
+    places: &[&str],
+    opens: bool,
+    cx: &mut TestAppContext,
+) -> bool {
+    use crate::contract::testing::{soft_keyboard_asked_for_test, touch_first_for_test};
+    touch_first_for_test(true);
+    let (seat, mut native, pump) =
+        a_press_that_is_measured_first(program, places, a_finger_presses, cx);
+    for _ in places.iter().skip(1) {
+        assert!(native.update(|window, _| window.still_types()));
+        assert!(pump.release_next());
+        native.run_until_parked();
+        draw_now(&mut native);
+        assert!(in_flight(&seat, &native), "the view is told the next place");
+    }
+    assert!(native.update(|window, _| window.still_types()));
+    if opens {
+        moves_the_focus_to("new", &seat, &native);
+    }
+    everything_lands(&pump, &mut native);
+    touch_first_for_test(false);
+    assert!(!soft_keyboard_asked_for_test().contains(&"hide"));
+    assert!(!native.update(|window, _| window.still_types()));
+    let (has_keys, _) = keys_and_text("new", &seat, &mut native).expect("the list is drawn");
+    has_keys
+}
+
+#[gpui_kit::test]
+fn a_keyboard_stays_up_for_a_list_that_opens_once_its_button_is_measured(cx: &mut TestAppContext) {
+    let program = "keyboard-measured";
+    assert!(has_the_keys_once_it_is_measured(
+        program,
+        &["list"],
+        true,
+        cx
+    ));
+}
+
+#[gpui_kit::test]
+fn a_keyboard_stays_up_until_the_last_of_the_places_measured_is_answered(cx: &mut TestAppContext) {
+    let program = "keyboard-measured-twice";
+    let places = ["button", "list"];
+    assert!(has_the_keys_once_it_is_measured(program, &places, true, cx));
+}
+
+#[gpui_kit::test]
+fn a_measure_that_gives_nothing_the_keys_ends_the_typing(cx: &mut TestAppContext) {
+    let program = "keyboard-only-measured";
+    assert!(!has_the_keys_once_it_is_measured(
+        program,
+        &["list"],
+        false,
+        cx
+    ));
+}
+
+#[gpui_kit::test]
+fn what_is_typed_before_a_list_has_its_place_goes_to_its_search(cx: &mut TestAppContext) {
+    let click = |at, native: &mut VisualTestContext| {
+        native.simulate_click(at, Default::default());
+    };
+    let (seat, mut native, pump) =
+        a_press_that_is_measured_first("keyboard-placed", &["list"], click, cx);
+    native.simulate_input("Bo");
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    let keys = keys_and_text("new", &seat, &mut native);
+    assert_eq!(keys, Some((true, "Bo".to_owned())));
+    assert!(!is_waiting(&mut native));
+}
+
+#[gpui_kit::test]
+fn letters_wait_for_no_measure_once_a_line_has_the_keys(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let frames = [
+        page(vec![line("old", "", 11), line("new", "", 12)]),
+        page(vec![
+            line("old", "", 11),
+            line("new", "", 12),
+            measured("line"),
+        ]),
+    ];
+    let (seat, _, mut native, pump) = deferred(&network, cx, "keyboard-line-measured", &frames);
+    let [old, _] = middles(&seat, &mut native);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    native.simulate_keystrokes("enter");
+    moves_the_focus_to("new", &seat, &native);
+    assert!(pump.release_next());
+    native.run_until_parked();
+    two_frames(&mut native);
+    assert!(
+        in_flight(&seat, &native),
+        "the view is told of what came with the line"
+    );
+    assert!(!is_waiting(&mut native));
+    native.simulate_input("a");
+    assert_eq!(reads(&seat, &mut native), ["", "a"]);
+}
+
 #[gpui_kit::test]
 fn a_letter_after_no_key_the_view_took_waits_for_no_answer(cx: &mut TestAppContext) {
     let (seat, mut native, pump, [old, _]) = page_of("keyboard-letters", "", cx);

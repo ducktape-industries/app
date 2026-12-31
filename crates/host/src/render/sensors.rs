@@ -327,7 +327,11 @@ impl ViewTree {
                         sensor.told = None;
                         return;
                     };
-                    if sensor.told.replace(bounds) != Some(bounds) {
+                    let told = sensor.told.replace(bounds);
+                    if told.is_none() && !this.is_typed_in(window, cx) {
+                        cx.emit(super::MeasuredFirst);
+                    }
+                    if told != Some(bounds) {
                         cx.emit(wire::Event::Bounds {
                             handler,
                             x: f32::from(bounds.origin.x),

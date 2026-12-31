@@ -232,6 +232,7 @@ pub struct Seat {
     tree: Option<Entity<crate::render::ViewTree>>,
     _tree_events: Option<Subscription>,
     _tree_input_taken: Option<Subscription>,
+    _tree_measured: Option<Subscription>,
     _tree_drawn: Option<Subscription>,
     _tree_opened: Option<Subscription>,
     _tree_drops: Option<Subscription>,
@@ -423,6 +424,7 @@ impl Seat {
             tree: None,
             _tree_events: None,
             _tree_input_taken: None,
+            _tree_measured: None,
             _tree_drawn: None,
             _tree_opened: None,
             _tree_drops: None,
@@ -1981,7 +1983,18 @@ impl Seat {
 
     fn let_go_of_the_draw(&mut self) {
         self.holding = false;
-        self.keys_wait.drawn();
+        self.keys_wait.end_undrawn();
+    }
+
+    /// The tree says that it draws before it says what the draw measures, all in one flush.
+    fn was_drawn(&mut self, cx: &mut Context<Self>) {
+        self.holding = false;
+        if self.keys_wait.drawn() {
+            let this = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |this, _| this.keys_wait.told_of_the_draw());
+            });
+        }
     }
 
     fn keep_keys_waiting(&mut self, hold: gpui_kit::KeyboardHold, cx: &mut Context<Self>) {
@@ -2858,10 +2871,15 @@ impl Seat {
                 this.keep_keys_waiting(hold.clone(), cx)
             },
         ));
+        self._tree_measured = Some(
+            cx.subscribe(&tree, |this, _, _: &crate::render::MeasuredFirst, _| {
+                this.keys_wait.wait_for_the_measure()
+            }),
+        );
         self._tree_drawn = Some(
             cx.subscribe(&tree, |this, _, _: &crate::render::Drawn, cx| {
                 this.tell_the_view_it_was_drawn();
-                this.let_go_of_the_draw();
+                this.was_drawn(cx);
                 if this.owed {
                     this.turn(cx);
                 }

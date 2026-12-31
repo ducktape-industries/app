@@ -592,6 +592,12 @@ pub struct InputTaken(pub gpui_kit::KeyboardHold);
 
 impl EventEmitter<InputTaken> for ViewTree {}
 
+/// What is drawn has something the view hears the place of for the first time, by the event emitted next,
+/// and no field has the keys: a list that opens over its control gives its search the keys only then.
+pub struct MeasuredFirst;
+
+impl EventEmitter<MeasuredFirst> for ViewTree {}
+
 impl ViewTree {
     pub fn new(tree: impl Into<Tree>) -> Self {
         let Tree {
