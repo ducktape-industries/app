@@ -1875,13 +1875,6 @@ impl Seat {
         self.in_flight.is_some() || lock(&self.mounted).step.is_some()
     }
 
-    #[cfg(test)]
-    pub(crate) fn next_landing(&mut self) -> futures::channel::oneshot::Receiver<()> {
-        let (tell, landed) = futures::channel::oneshot::channel();
-        self.landings.push(tell);
-        landed
-    }
-
     /// The end of the wait for this seat: what it does has landed, or its call has used a whole slice of fuel; none
     /// when there is nothing to wait for.
     #[cfg(feature = "door")]

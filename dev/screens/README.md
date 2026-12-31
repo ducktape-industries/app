@@ -21,42 +21,26 @@ that height. In the view test, `cx.simulate_resize(390., 2400.)` before `cx.whol
 `dev/screens/png.sh frame.json shot.png 390x2400`. One tall image shows the whole page, with no
 scrolling.
 
-## A picture of a running view
+## Pictures of many frames
 
-On Linux, to draw an element that needs the network's data, use `render::tests::look::look`
-(`crates/host/src/render/tests/look.rs`). It opens the routes in order in one
-seat. The host gets the view from the node at `DUCKTAPE_NODE`, runs it in
-Wasmtime and answers its reads. Use a node that allows these reads without a
-person signing in. The tool has no person's keys. Its test host offers
-one-shot reads, not standing queries or block notices: the workspace reader
-can sign an HTTP question as the computer, but not open a signed feed.
-
-Pass one JSON object on standard input. Give the program's full name, its routes
-and the element id the view gives its drawing. For instance, for a view named
-`studio/plans` that shows its map at `map`:
+On Linux, `render::tests::look::look` (`crates/host/src/render/tests/look.rs`)
+draws any number of frames with one start of the renderer, which is most of
+what a picture costs. It takes them from standard input as they are made: first
+a line of JSON, then each frame as four bytes that say how long it is, the least
+first, and the frame as `view_wire::encode` writes it.
 
 ```sh
-mkdir -p crates/host/shots crates/host/compiled
-cargo test --locked -p ducktape-host --lib -- \
-    render::tests::look::look --exact --ignored --nocapture <<'END'
-{"program":"studio/plans","element":"map",
- "routes":[{"route":"ground","required":"room:reception"},
-           {"route":"first","required":"room:cafe"}],
- "size":[390,844],"scale":3,"touch":true,"dark":true,
- "cache":"compiled","out":"shots"}
-END
+{ echo '{"size":[390,844],"scale":3,"dark":false,"out":"shots"}'; cat frames; } |
+    cargo test --locked -p ducktape-host --lib -- render::tests::look::look --exact --ignored
 ```
 
-Cargo runs the test in `crates/host`. There `shots/0.png` and `shots/1.png`
-each hold a 390 by 844 point map at three pixels per point. `touch` requests
-the touch layout. `dark` selects the dark or light app theme, without changing
-colours set by the document. Motion is reduced. Keep `cache` between calls
-to reuse the compiled view code.
+`shots/0.png`, `shots/1.png` and so on are 390 by 844 points at three pixels a
+point. Cargo runs the test in `crates/host`, so `out` counts from there. `dark`
+is the app's theme. With `--nocapture` it says each picture's path once that is
+written, so whoever waits for them can take each as it comes.
 
-The host draws each frame and answers the view's requests until the seat has
-finished its turns and no next-frame callback ran on the last draw. Even a
-turn with no visible change wakes the host. It measures how much room the
-rest of the view takes, then enlarges the window by that much. The command
-fails if the map doesn't fill the requested space or the route's `required`
-element isn't there, for instance if the view shows a read error instead of
-the floor plan.
+Each frame is a whole one, as a view test's `TestAppContext::whole_frame` gives
+it: one that only says what moved since the last has nothing to draw. It asks no
+network for anything, so a picture the frame names by its blobs is not drawn, and
+a view brings the bytes of those it shows. A view writes such a stream from a
+test of its own, built for the same machine.

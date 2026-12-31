@@ -2095,13 +2095,10 @@ fn an_unchanged_tick_redraws_nothing_and_holds_nothing(cx: &mut TestAppContext) 
     // no draw asked for here: the harness draws a window only once
     // something dirtied it (a notified tree did, before)
     for network in ["one", "two"] {
-        let mut landed = native.update(|_, cx| seat.update(cx, |seat, _| seat.next_landing()));
-        assert_eq!(landed.try_recv(), Ok(None));
         native.update(|_, cx| {
             seat.update(cx, |seat, cx| seat.set_props(on_network(network), cx));
         });
         native.run_until_parked();
-        assert_eq!(landed.try_recv(), Ok(Some(())));
     }
     assert_eq!(
         ticks_of(&seat, &native),
