@@ -177,7 +177,7 @@ mod tests {
     fn a_stop_says_what_stopped_it_and_how_to_start_again() {
         assert_eq!(
             super::stop_note(&tags(&["ko"]), "boom"),
-            "페이지가 멈추었습니다: boom\n새로 고침하면 다시 시작합니다."
+            "페이지가 중단됐습니다: boom\n새로 고침하면 다시 시작합니다."
         );
     }
 }

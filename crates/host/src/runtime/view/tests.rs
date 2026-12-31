@@ -558,7 +558,7 @@ fn a_view_past_its_memory_stops_as_that_whatever_wire_it_was_built_at() {
     assert_eq!(failure.said().english(), &*fault);
     assert_eq!(
         failure.said().said(Tongue::brought("ko")),
-        "이 화면이 이 기기의 프로그램 메모리 설정을 넘었습니다"
+        "이 화면의 메모리 사용량이 이 기기에 설정된 프로그램 한도를 초과했습니다"
     );
 }
 

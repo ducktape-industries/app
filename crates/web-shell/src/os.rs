@@ -353,7 +353,7 @@ mod tests {
         let outdated = said(&idb::outdated());
         assert_eq!(
             outdated.said(Tongue::brought("ko")),
-            "다른 탭에 더 새로운 Ducktape가 열려 있습니다. 이 탭을 새로 고치면 이어집니다."
+            "다른 탭에서 이보다 새 버전의 Ducktape를 사용 중입니다. 계속하려면 이 탭을 새로 고치세요."
         );
         let ungranted = said(&named(UNGRANTED).unwrap());
         assert_ne!(ungranted.said(Tongue::brought("ko")), "commit");

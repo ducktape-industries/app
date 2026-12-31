@@ -1,7 +1,7 @@
 {
   "account_did_not_take_this_device": [
     "Account {account} did not take this device: {why} Approve it there again.",
-    "계정 {account}번이 이 기기를 받지 않았습니다: {why} 그 기기에서 다시 승인하세요."
+    "계정 {account}번에 이 기기를 추가하지 못했습니다: {why} 해당 계정에서 다시 승인하세요."
   ],
   "another_networks_keys_are_in": [
     "Another network's keys are in {dir} on this device.",
@@ -25,7 +25,7 @@
   ],
   "code_typed_on_other_device": [
     "The code typed on the other device doesn't match. Check it and type it there again.",
-    "다른 기기에 입력한 코드가 맞지 않습니다. 확인하고 그 기기에 다시 입력하세요."
+    "다른 기기에 입력한 코드가 일치하지 않습니다. 코드를 확인하고 해당 기기에 다시 입력하세요."
   ],
   "computer": [
     "computer",
@@ -33,15 +33,15 @@
   ],
   "disks_work_ended_unanswered": [
     "the disk's work ended unanswered",
-    "디스크 작업이 답 없이 끝났습니다"
+    "디스크 작업이 응답 없이 종료됐습니다"
   ],
   "identity_on_network_answered_get": [
     "identity on {network} answered Get with another reply",
-    "{network}의 identity가 Get에 다른 답을 보냈습니다"
+    "{network}에서 계정 조회 요청과 일치하지 않는 응답을 보냈습니다"
   ],
   "identity_on_network_did_not": [
     "identity on {network} did not say how it shows account {number}",
-    "{network}의 identity가 계정 {number}의 모습을 알려 주지 않았습니다"
+    "{network}에서 계정 {number}번의 표시 정보를 제공하지 않았습니다"
   ],
   "it_did_not_answer_in": [
     "it did not answer in time",
@@ -69,27 +69,27 @@
   ],
   "network_took_it_but_its": [
     "The network took it, but its node keeps no record of what came of it.",
-    "네트워크에는 들어갔지만, 어떻게 됐는지 노드에 기록이 없습니다."
+    "네트워크에서 요청을 받았지만 노드에 처리 결과가 남아 있지 않습니다."
   ],
   "networks_answer_went_missing_so": [
     "The network's answer went missing, so this may already be done. Look before you try it again.",
-    "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요."
+    "네트워크 응답이 누락됐습니다. 이미 처리됐을 수 있으니 다시 시도하기 전에 결과를 확인하세요."
   ],
   "new_device_joined_account_account": [
     "The new device joined account {account}, not yours.",
-    "새 기기가 내 계정이 아니라 계정 {account}번에 들어갔습니다."
+    "새 기기가 내 계정이 아닌 계정 {account}번에 추가됐습니다."
   ],
   "new_device_stopped_waiting_before": [
     "The new device stopped waiting before it joined. Type the code it shows now.",
-    "새 기기가 계정에 들어오기 전에 기다리기를 멈췄습니다. 새 기기에 지금 나온 코드를 입력하세요."
+    "새 기기에서 더 이상 승인을 기다리지 않아 추가하지 못했습니다. 새 기기에 현재 표시된 코드를 입력하세요."
   ],
   "new_devices_key_is_of": [
     "The new device's key is of a kind this app doesn't know. Update this app, then try again.",
-    "새 기기의 키는 이 앱이 모르는 종류입니다. 이 앱을 업데이트한 뒤 다시 시도하세요."
+    "새 기기의 키 형식을 지원하지 않습니다. 이 앱을 업데이트한 뒤 다시 시도하세요."
   ],
   "no_device_on_network_is": [
     "No device on {network} is waiting on that code. Check it, and that the app on the new device is up to date.",
-    "{network}에 그 코드로 기다리는 기기가 없습니다. 코드를 확인하고, 새 기기의 앱이 최신인지도 확인하세요."
+    "{network}에 해당 코드로 대기 중인 기기가 없습니다. 코드가 맞는지, 새 기기의 앱이 최신 버전인지 확인하세요."
   ],
   "no_file_name": [
     "no file name",
@@ -109,7 +109,7 @@
   ],
   "node_address_is_host_and": [
     "A node address is a host and an optional port (127.0.0.1:8844), with http:// or https:// in front if you like, and nothing else.",
-    "노드 주소는 호스트와 선택적인 포트(127.0.0.1:8844)입니다. 앞에 http://나 https://를 붙일 수 있고, 다른 것은 넣을 수 없습니다."
+    "호스트 이름이나 IP 주소를 입력하세요. 포트 번호는 생략할 수 있습니다(예: 127.0.0.1:8844). 앞에 http://나 https://만 붙일 수 있습니다."
   ],
   "node_answered_status_sentence": [
     "The node answered {status}: {sentence}",
@@ -133,11 +133,11 @@
   ],
   "node_did_not_take_changes": [
     "the node did not take the changes socket",
-    "노드가 변경을 받을 연결을 열어 주지 않았습니다"
+    "변경 사항을 받을 수 있도록 노드에 연결하지 못했습니다"
   ],
   "node_ended_follow": [
     "the node ended the follow",
-    "노드가 따라가기를 끝냈습니다"
+    "노드에서 변경 사항 전송을 종료했습니다"
   ],
   "node_named_no_network": [
     "The node named no network.",
@@ -153,11 +153,11 @@
   ],
   "nothing_answered_at_host_check": [
     "Nothing answered at {host}. Check the address, and that the node is up and reachable from this {device}'s network.",
-    "{host}에서 아무 응답이 없습니다. 주소가 맞는지, 노드가 켜져 있고 이 {device}의 네트워크에서 닿을 수 있는지 확인하세요."
+    "{host}에서 응답이 없습니다. 주소가 맞는지, 노드가 켜져 있는지, 이 {device}의 네트워크에서 연결할 수 있는지 확인하세요."
   ],
   "nothing_came_from_node_for": [
     "nothing came from the node for {idle}",
-    "{idle} 동안 노드에서 아무것도 오지 않았습니다"
+    "{idle} 동안 노드에서 데이터를 받지 못했습니다"
   ],
   "phone": [
     "phone",
@@ -165,7 +165,7 @@
   ],
   "program_on_network_answered_in": [
     "{program} on {network} answered in a shape this app does not read.",
-    "{network}의 {program, particle, 이/가} 이 앱이 읽지 못하는 형태로 답했습니다."
+    "{network}의 {program, particle, 이/가} 이 앱에서 읽을 수 없는 형식으로 응답했습니다."
   ],
   "sent_but_there_was_no": [
     "Sent, but there was no word on whether it went through.",
@@ -173,7 +173,7 @@
   ],
   "session_goes_on_elsewhere": [
     "the session goes on over another way to the node",
-    "노드로 가는 다른 길로 옮겨 갔습니다"
+    "다른 경로로 노드에 연결해 세션을 계속합니다"
   ],
   "something_answered_at_host_but": [
     "Something answered at {host}, but not a ducktape node. Check the address.",
@@ -197,7 +197,7 @@
   ],
   "this_isnt_network_this_device": [
     "This isn't the network this device knows, so nothing was signed. If all of its computers were replaced, forget the network on this device, then open a new invite link from someone on it.",
-    "이 기기가 알던 네트워크가 아니어서 아무것도 서명하지 않았습니다. 네트워크의 컴퓨터가 모두 바뀐 것이라면, 이 기기에서 네트워크를 잊은 다음 네트워크에 있는 사람에게 새 초대 링크를 받아 여세요."
+    "이 기기에 등록된 네트워크와 달라 아무것도 서명하지 않았습니다. 운영 컴퓨터가 모두 교체됐다면 이 기기의 목록에서 네트워크를 지운 뒤 구성원에게 새 초대 링크를 받아 여세요."
   ],
   "this_names_account_network_does": [
     "This names an account {network} does not have.",
@@ -205,11 +205,11 @@
   ],
   "this_network_has_to_update": [
     "This network has to update before a device can be added to an account by a code.",
-    "이 네트워크가 먼저 업데이트되어야 코드로 기기를 계정에 추가할 수 있습니다."
+    "코드로 계정에 기기를 추가하려면 먼저 네트워크를 업데이트해야 합니다."
   ],
   "this_node_hasnt_caught_up": [
     "This node hasn't caught up with the network yet. Try again in a moment.",
-    "이 노드가 아직 네트워크를 다 따라잡지 못했습니다. 잠시 뒤 다시 시도하세요."
+    "노드가 아직 네트워크와 동기화되지 않았습니다. 잠시 후 다시 시도하세요."
   ],
   "too_many_wrong_approvals_came": [
     "Too many wrong approvals came for this code. Make a new one.",
@@ -225,10 +225,10 @@
   ],
   "what_answered_is_not_ducktape": [
     "What answered is not a ducktape node. Check the address.",
-    "응답한 것이 ducktape 노드가 아닙니다. 주소를 확인하세요."
+    "응답한 서버가 ducktape 노드가 아닙니다. 주소를 확인하세요."
   ],
   "what_answers_at_base_is": [
     "what answers at {base} is not the node, and no other way to the node opened",
-    "{base}에서 응답한 것은 이 노드가 아니고, 노드로 가는 다른 길도 열리지 않았습니다"
+    "{base}에서 응답한 서버가 해당 노드가 아니며 다른 경로로도 연결하지 못했습니다"
   ]
 }

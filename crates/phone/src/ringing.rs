@@ -296,11 +296,11 @@ mod tests {
         let without_words = [
             (
                 letter(43, What::Notice),
-                "새 소식이 있지만 내용이 함께 오지 않았고, 네트워크에서도 아직 받지 못했습니다.",
+                "새 알림에 내용이 빠져 있고 네트워크에서도 아직 내용을 받지 못했습니다.",
             ),
             (
                 carried(&[250, 1]),
-                "새 소식이 있지만 지금 쓰는 Ducktape 버전으로는 내용을 보여 드릴 수 없습니다. 앱을 업데이트해 주세요.",
+                "현재 버전에서는 새 알림의 내용을 표시할 수 없습니다. Ducktape를 업데이트하세요.",
             ),
         ];
         for (unread, why) in without_words {
@@ -361,7 +361,7 @@ mod tests {
         let items = enrolled();
         for chain in ["net#00000001", "gone#00000002"] {
             let unsent = pressed(&items, (chain, "org/work", "0701"), "ko-KR,en").unwrap();
-            assert_eq!(unsent.title, "누르신 답을 보내지 못했습니다");
+            assert_eq!(unsent.title, "선택한 답변을 보내지 못했습니다");
             assert!(!unsent.why.is_empty());
         }
     }

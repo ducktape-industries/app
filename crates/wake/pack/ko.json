@@ -9,7 +9,7 @@
   ],
   "network_answered_notice_in_shape": [
     "the network answered a notice in a shape this app does not read",
-    "네트워크가 이 앱이 읽지 못하는 형태로 알림에 답했습니다"
+    "이 앱에서 네트워크의 알림 응답을 읽을 수 없습니다"
   ],
   "network_says_nothing_of_this": [
     "the network says nothing of this ring",
@@ -17,7 +17,7 @@
   ],
   "networks_node_has_not_come": [
     "the network's node has not come to this notice yet",
-    "네트워크의 노드가 아직 이 알림까지 따라오지 못했습니다"
+    "네트워크 노드에 아직 이 알림이 동기화되지 않았습니다"
   ],
   "notice_came_but_keys_kept": [
     "A notice came, but the keys kept on this device could not be read. Open Ducktape to see it.",
@@ -33,7 +33,7 @@
   ],
   "something_new_but_it_came": [
     "Something new, but it came without its words and the network hasn't given them yet.",
-    "새 소식이 있지만 내용이 함께 오지 않았고, 네트워크에서도 아직 받지 못했습니다."
+    "새 알림에 내용이 빠져 있고 네트워크에서도 아직 내용을 받지 못했습니다."
   ],
   "something_new_but_its_words": [
     "Something new, but its words could not be read: {why}",
@@ -41,19 +41,19 @@
   ],
   "something_new_but_this_device": [
     "Something new, but this device got no answer from the network when it asked what.",
-    "새 소식이 있지만 이 기기가 내용을 물었을 때 네트워크에서 답이 오지 않았습니다."
+    "새 알림의 내용을 요청했지만 네트워크에서 응답이 없습니다."
   ],
   "something_new_in_form_this": [
     "Something new, in a form this version of Ducktape can't show. Update the app to read it.",
-    "새 소식이 있지만 지금 쓰는 Ducktape 버전으로는 내용을 보여 드릴 수 없습니다. 앱을 업데이트해 주세요."
+    "현재 버전에서는 새 알림의 내용을 표시할 수 없습니다. Ducktape를 업데이트하세요."
   ],
   "this_device_cannot_tell_which": [
     "this device cannot tell which notice it was",
-    "이 기기는 어느 알림인지 알 수 없습니다"
+    "이 기기에서 알림을 식별할 수 없습니다"
   ],
   "this_devices_store_made_no": [
     "this device's store made no change it was asked for",
-    "이 기기의 저장소가 요청한 변경을 하지 않았습니다"
+    "기기 저장소에 요청한 변경 사항이 반영되지 않았습니다"
   ],
   "this_devices_store_refused_why": [
     "this device's store refused: {why}",
@@ -73,6 +73,6 @@
   ],
   "what_this_device_keeps_for": [
     "what this device keeps for pushes could not be written: {error}",
-    "이 기기가 푸시를 위해 보관하는 정보를 쓰지 못했습니다: {error}"
+    "이 기기에 푸시 알림 정보를 저장하지 못했습니다: {error}"
   ]
 }

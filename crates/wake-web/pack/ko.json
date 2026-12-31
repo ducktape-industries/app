@@ -1,6 +1,6 @@
 {
   "this_browser_did_not_read": [
     "this browser did not read or keep what it holds for pushes: {error}",
-    "이 브라우저가 푸시를 위해 보관하는 정보를 읽거나 쓰지 못했습니다: {error}"
+    "브라우저에 저장된 푸시 알림 정보를 읽거나 쓰지 못했습니다: {error}"
   ]
 }

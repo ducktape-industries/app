@@ -174,11 +174,14 @@ mod tests {
             why.unwrap().to_string()
         };
         let open = why(Some(OnRouter::Open { port: 40_001 }));
-        assert!(open.starts_with("노드 쪽 문은 열려 있었습니다."), "{open}");
+        assert!(
+            open.starts_with("노드 쪽 공유기에서 외부 접속을 허용했지만"),
+            "{open}"
+        );
         for shut in [refused(), OnRouter::Behind] {
             let shut = why(Some(shut));
             assert!(
-                shut.starts_with("노드의 공유기가 문을 열어 주지 않았고"),
+                shut.starts_with("노드 쪽 공유기에서 외부 접속을 허용하지 않았고"),
                 "{shut}"
             );
         }
@@ -186,7 +189,7 @@ mod tests {
         assert!(unneeded.contains("방화벽에서 UDP 50060번"), "{unneeded}");
         for unknown in [unneeded, why(Some(OnRouter::Unasked)), why(None)] {
             assert!(
-                unknown.starts_with("이 휴대폰의 네트워크나 노드"),
+                unknown.starts_with("휴대폰이 사용하는 네트워크나 노드"),
                 "{unknown}"
             );
         }
@@ -195,7 +198,7 @@ mod tests {
             absent
                 .unwrap()
                 .to_string()
-                .starts_with("그 컴퓨터가 잠들었거나")
+                .starts_with("컴퓨터가 절전 모드이거나")
         );
     }
 

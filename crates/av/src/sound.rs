@@ -304,7 +304,7 @@ mod tests {
         );
         let korean = why.said(Tongue::brought("ko"));
         assert!(
-            korean.starts_with("notes.wav는 이 앱이 재생하는 소리 파일이 아닙니다: "),
+            korean.starts_with("notes.wav는 이 앱에서 재생할 수 없는 오디오 파일입니다: "),
             "{korean}"
         );
     }

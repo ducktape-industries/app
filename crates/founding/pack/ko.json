@@ -17,27 +17,27 @@
   ],
   "node_answered_something_other_than": [
     "The node answered something other than its founding's state.",
-    "노드가 네트워크를 만드는 상태가 아닌 다른 것으로 응답했습니다."
+    "노드에서 네트워크 생성 상태 대신 다른 응답을 보냈습니다."
   ],
   "node_asked_this_device_to_sign": [
     "The node asked this device to sign something not a frame.",
-    "노드가 이 기기에 프레임이 아닌 것의 서명을 요청했습니다."
+    "노드가 이 기기에 서명을 요청한 데이터가 프레임이 아닙니다."
   ],
   "node_asked_this_device_to_sign_for": [
     "The node asked this device to sign for {named}, not for {network}.",
-    "노드가 {network, particle, 이/가} 아니라 {named}의 서명을 이 기기에 요청했습니다."
+    "노드가 이 기기에 {network, particle, 이/가} 아닌 {named} 네트워크의 서명을 요청했습니다."
   ],
   "node_asked_this_device_to_sign_for_network": [
     "The node asked this device to sign for {network} with a key other than its founder's.",
-    "노드가 {network}의 창립자 키가 아닌 다른 키로 서명하라고 이 기기에 요청했습니다."
+    "노드가 이 기기에 {network} 창립자 키가 아닌 다른 키로 서명하도록 요청했습니다."
   ],
   "node_did_not_take_it": [
     "The node did not take it: {why}",
-    "노드가 받아들이지 않았습니다: {why}"
+    "노드가 요청을 거부했습니다: {why}"
   ],
   "node_started_again_while_it": [
     "The node started again while it was asked. Try again.",
-    "묻는 사이에 노드가 다시 시작됐습니다. 다시 시도하세요."
+    "요청 처리 중 노드가 다시 시작됐습니다. 다시 시도하세요."
   ],
   "setup_code_is_32_letters": [
     "A setup code is 32 letters and digits, as the node printed it.",
@@ -53,7 +53,7 @@
   ],
   "this_network_was_started_on": [
     "This network was started on another device or in another browser. Finish it there.",
-    "다른 기기나 다른 브라우저에서 만들기 시작한 네트워크입니다. 그곳에서 이어서 만드세요."
+    "다른 기기나 브라우저에서 만들기 시작한 네트워크입니다. 처음 사용한 기기나 브라우저에서 계속하세요."
   ],
   "this_node_and_app_are": [
     "This node and the app are different versions. Update the node, then try again.",

@@ -182,7 +182,7 @@ fn the_code_screen_says_why_no_device_joined_in_the_readers_language(cx: &mut Te
         (
             Linking::Waiting(code(), Some(Unjoined::Unopened)),
             "The code typed on the other device doesn't match. Check it and type it there again.",
-            "다른 기기에 입력한 코드가 맞지 않습니다. 확인하고 그 기기에 다시 입력하세요.",
+            "다른 기기에 입력한 코드가 일치하지 않습니다. 코드를 확인하고 해당 기기에 다시 입력하세요.",
             false,
         ),
         (

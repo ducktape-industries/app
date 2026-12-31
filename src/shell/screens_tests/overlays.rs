@@ -1021,8 +1021,8 @@ fn stops() -> InEach<consent::Card> {
         (
             "ko",
             vec![
-                say![scout(), " 계정이 영구히 멈춥니다"],
-                say!["되돌릴 수 없습니다."],
+                say![scout(), " 계정을 영구 정지할까요?"],
+                say!["계정의 키가 모두 삭제됩니다. 영구 정지는 취소할 수 없습니다."],
             ],
         ),
     ]));
@@ -1085,11 +1085,26 @@ fn a_card_says_the_same_on_every_device_and_in_the_apps_language(cx: &mut TestAp
         let opens = shows(&mut native, "Sent to: identity");
         assert!(opens, "touch {touch}: a press opens the exact values");
         assert!(consent::front().is_some(), "and answers nothing");
+        let expanded = bar_button(&mut native, "consent-exact");
+        native.simulate_click(expanded, gpui_kit::Modifiers::none());
+        native.run_until_parked();
         native.update(|_, cx| ducktape_host::locale::choose(Some("ko"), cx));
         native.run_until_parked();
-        for said in ["scout 계정이 영구히 멈춥니다", "요청한 앱: chat", "확인"] {
+        for said in [
+            "scout 계정을 영구 정지할까요?",
+            "identity에서 제공한 설명",
+            "요청한 앱: chat",
+            "요청 상세 정보",
+            "확인",
+        ] {
             assert!(shows(&mut native, said), "touch {touch}: {said}");
         }
+        assert!(!shows(&mut native, "요청 대상: identity"));
+        let folded = bar_button(&mut native, "consent-exact");
+        native.simulate_click(folded, gpui_kit::Modifiers::none());
+        native.run_until_parked();
+        assert!(shows(&mut native, "요청 대상: identity"));
+        assert!(consent::front().is_some(), "and answers nothing");
         drop(told);
         sync(&view, &mut native);
     }

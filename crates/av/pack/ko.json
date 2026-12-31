@@ -25,11 +25,11 @@
   ],
   "call_another_app_or_background": [
     "A call, another app or the background took the microphone.",
-    "통화나 다른 앱이 마이크를 가져갔거나, 앱이 백그라운드로 가서 마이크가 꺼졌습니다."
+    "통화나 다른 앱에서 마이크를 사용하거나 앱이 백그라운드로 전환돼 마이크가 꺼졌습니다."
   ],
   "call_or_another_app_took": [
     "A call or another app took the sound.",
-    "통화나 다른 앱이 소리를 가져갔습니다."
+    "통화나 다른 앱에서 오디오를 사용 중입니다."
   ],
   "called_by_number": [
     "{called} {number}",
@@ -41,11 +41,11 @@
   ],
   "camera_cant_be_opened_with": [
     "The camera can't be opened with the others in use.",
-    "쓰고 있는 다른 카메라와 함께 이 카메라를 열 수 없습니다."
+    "현재 사용 중인 카메라와 이 카메라를 동시에 사용할 수 없습니다."
   ],
   "camera_gave_no_room_for": [
     "The camera gave no room for its pictures.",
-    "카메라가 영상을 담을 버퍼를 주지 않았습니다."
+    "카메라에서 영상 버퍼를 받지 못했습니다."
   ],
   "camera_sends_neither_yuyv_nor": [
     "The camera sends neither YUYV nor MJPEG pictures.",
@@ -69,7 +69,7 @@
   ],
   "ciscos_openh264_which_decodes_its": [
     "Cisco's OpenH264, which decodes its pictures, can't be used: {why}",
-    "화면을 푸는 Cisco의 OpenH264를 쓸 수 없습니다: {why}"
+    "영상 디코더인 Cisco OpenH264를 사용할 수 없습니다: {why}"
   ],
   "device_was_disconnected": [
     "The {device} was disconnected.",
@@ -81,7 +81,7 @@
   ],
   "fewer_bytes_of_it_came": [
     "fewer bytes of it came than its file holds",
-    "파일에 있는 것보다 적은 바이트가 왔습니다"
+    "받은 데이터가 원본 파일보다 작습니다"
   ],
   "headset_didnt_switch_to_its": [
     "The headset didn't switch to its microphone: {error}",
@@ -105,7 +105,7 @@
   ],
   "its_file_stopped_being_read": [
     "its file stopped being read: {error}",
-    "파일을 읽던 중에 멈췄습니다: {error}"
+    "파일 읽기가 중단됐습니다: {error}"
   ],
   "microphone": [
     "Microphone",
@@ -117,15 +117,15 @@
   ],
   "microphone_sends_only_other_sound": [
     "The microphone sends only {other} sound, which the app does not read.",
-    "마이크가 앱이 읽지 못하는 {other} 형식의 소리만 보냅니다."
+    "마이크에서 이 앱이 지원하지 않는 {other} 형식의 오디오만 제공합니다."
   ],
   "microphone_you_picked_is_no": [
     "The microphone you picked is no longer in use.",
-    "고르신 마이크를 더 이상 쓰고 있지 않습니다."
+    "선택한 마이크를 더 이상 사용하지 않습니다."
   ],
   "movies_file_stopped_being_read": [
     "The movie's file stopped being read.",
-    "동영상 파일을 읽던 중에 멈췄습니다."
+    "동영상 파일 읽기가 중단됐습니다."
   ],
   "name_holds_no_sound": [
     "{name} holds no sound",
@@ -133,11 +133,11 @@
   ],
   "name_is_no_sound_this": [
     "{name} is no sound this app plays: {error}",
-    "{name, particle, 은/는} 이 앱이 재생하는 소리 파일이 아닙니다: {error}"
+    "{name, particle, 은/는} 이 앱에서 재생할 수 없는 오디오 파일입니다: {error}"
   ],
   "name_names_no_sample_rate": [
     "{name} names no sample rate",
-    "{name}에 샘플링 속도가 적혀 있지 않습니다"
+    "{name}에 샘플링 주파수 정보가 없습니다"
   ],
   "no_speaker_found": [
     "No speaker found.",
@@ -145,7 +145,7 @@
   ],
   "on_systems_speaker_one_you": [
     "On the system's speaker: the one you picked isn't there.",
-    "고르신 스피커가 없어 시스템 스피커로 듣고 있습니다."
+    "선택한 스피커를 찾을 수 없어 시스템 스피커로 재생 중입니다."
   ],
   "open_settings_turn_camera_on": [
     "Open Settings, turn Camera on, then try again.",
@@ -177,15 +177,15 @@
   ],
   "phone_stopped_camera_to_cool": [
     "The phone stopped the camera to cool down.",
-    "휴대폰이 열을 식히려고 카메라를 껐습니다."
+    "휴대폰 온도가 높아 카메라가 꺼졌습니다."
   ],
   "phone_stops_camera_while_another": [
     "The phone stops the camera while another app's video or window is on the screen. Close it. If there is none, restart the phone.",
-    "다른 앱의 영상이나 창이 화면에 떠 있으면 휴대폰이 카메라를 끕니다. 떠 있는 것을 닫으세요. 아무것도 없으면 휴대폰을 껐다 켜세요."
+    "다른 앱의 영상이나 창이 화면 위에 떠 있으면 카메라가 꺼집니다. 해당 영상이나 창을 닫으세요. 떠 있는 창이 없다면 휴대폰을 껐다 켜세요."
   ],
   "phones_audio_stopped": [
     "The phone's audio stopped.",
-    "휴대폰의 소리 기능이 멈췄습니다."
+    "휴대폰의 오디오 기능이 중단됐습니다."
   ],
   "phones_sound_is_taken_by": [
     "The phone's sound is taken by something else.",
@@ -197,7 +197,7 @@
   ],
   "picture_in_it_could_not": [
     "a picture in it could not be decoded: {why}",
-    "화면을 풀지 못했습니다: {why}"
+    "영상 프레임을 디코딩하지 못했습니다: {why}"
   ],
   "pipewire_could_not_open_shared": [
     "PipeWire could not open the shared screen.",
@@ -241,7 +241,7 @@
   ],
   "speaker_takes_only_other_sound": [
     "The speaker takes only {other} sound, which the app does not make.",
-    "스피커가 앱이 만들지 못하는 {other} 형식의 소리만 받습니다."
+    "스피커에서 이 앱이 출력할 수 없는 {other} 형식의 오디오만 지원합니다."
   ],
   "speaker_was_disconnected": [
     "The speaker was disconnected.",
@@ -273,7 +273,7 @@
   ],
   "this_app_cant_decode_format": [
     "this app can't decode the format its pictures are in",
-    "이 앱은 이 동영상의 화면 형식을 풀지 못합니다"
+    "이 앱은 해당 동영상의 영상 형식을 지원하지 않습니다"
   ],
   "this_app_cant_read_its": [
     "this app can't read its file as an mp4: {why}",
@@ -285,7 +285,7 @@
   ],
   "this_app_plays_no_sound": [
     "this app plays no sound coded as {name} is: {error}",
-    "이 앱은 {name}에 담긴 소리의 형식을 재생하지 못합니다: {error}"
+    "{name}의 오디오 형식은 이 앱에서 재생할 수 없습니다: {error}"
   ],
   "this_browser_cant_play_this": [
     "This browser can't play this video.",
@@ -301,7 +301,7 @@
   ],
   "this_computer_runs_no_sound": [
     "This computer runs no sound server.",
-    "이 컴퓨터에 소리 서버가 없습니다."
+    "이 컴퓨터에서 오디오 서버가 실행 중이 아닙니다."
   ],
   "this_device_cant_play_format": [
     "This device can't play {format} videos.",

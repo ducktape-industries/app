@@ -60,7 +60,7 @@ fn goes_back(is_whole: bool) -> Read {
     };
     let version = "2026-12-28, 5c0d1e7";
     let english = "Pages goes back to an earlier version";
-    let korean = "Pages가 전에 돌던 버전으로 돌아갑니다";
+    let korean = "Pages 앱을 이전 버전으로 되돌릴까요?";
     Read {
         words: vec![
             said(
@@ -72,8 +72,8 @@ fn goes_back(is_whole: bool) -> Read {
             said(
                 "ko",
                 korean,
-                "ada님이 승인하면 바뀝니다.",
-                ("바뀔 버전", version),
+                "ada의 승인이 필요합니다.",
+                ("적용할 버전", version),
             ),
         ],
         description: Some(Description {
@@ -101,8 +101,8 @@ fn stops(account: u64) -> Takes {
         (
             "ko",
             vec![
-                say![account(), " 계정이 영구히 멈춥니다"],
-                say!["되돌릴 수 없습니다."],
+                say![account(), " 계정을 영구 정지할까요?"],
+                say!["계정의 키가 모두 삭제됩니다. 영구 정지는 취소할 수 없습니다."],
             ],
         ),
     ]))
@@ -161,10 +161,13 @@ fn what_an_op_takes_away_leads_the_card_in_its_programs_words() {
     );
     assert_eq!((english.verb.as_str(), english.danger), ("Confirm", true));
     let korean = words.said(Tongue::brought("ko")).clone();
-    assert_eq!(korean.head, "scout 계정이 영구히 멈춥니다");
-    assert_eq!(korean.body, "되돌릴 수 없습니다.");
+    assert_eq!(korean.head, "scout 계정을 영구 정지할까요?");
+    assert_eq!(
+        korean.body,
+        "계정의 키가 모두 삭제됩니다. 영구 정지는 취소할 수 없습니다."
+    );
     let source = korean.source.as_deref();
-    assert_eq!(source, Some("identity의 설명입니다"));
+    assert_eq!(source, Some("identity에서 제공한 설명"));
     assert_eq!(facts(&korean), [("요청한 앱", "kanban"), ("계정", "ada")]);
     assert_eq!((korean.verb.as_str(), korean.danger), ("확인", true));
 }
@@ -205,9 +208,9 @@ fn what_an_op_changes_leads_the_card_in_the_words_of_the_program_it_goes_to() {
     assert_eq!(shown(&english.exact), behind);
     assert_eq!(english.verb, "Confirm");
     let korean = words.said(Tongue::brought("ko"));
-    assert_eq!(korean.head, "Pages가 전에 돌던 버전으로 돌아갑니다");
-    assert_eq!(korean.body, "ada님이 승인하면 바뀝니다.");
-    assert_eq!(facts(korean)[0], ("바뀔 버전", "2026-12-28, 5c0d1e7"));
+    assert_eq!(korean.head, "Pages 앱을 이전 버전으로 되돌릴까요?");
+    assert_eq!(korean.body, "ada의 승인이 필요합니다.");
+    assert_eq!(facts(korean)[0], ("적용할 버전", "2026-12-28, 5c0d1e7"));
 
     let in_part = undo.words(undo.role(), &goes_back(false), &names);
     let in_part = facts(in_part.said(Tongue::ENGLISH)).len();
@@ -649,7 +652,7 @@ fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
     assert_eq!(own.said(Tongue::ENGLISH).body, before_it_happens);
     let own = own.said(Tongue::brought("ko")).clone();
     assert_eq!(own.verb, "제거");
-    assert_eq!(own.head, "내 계정에서 이 기기의 키가 빠집니다");
+    assert_eq!(own.head, "계정에서 이 기기의 키를 제거할까요?");
     assert_eq!(own.body, "이 기기는 로그아웃됩니다.");
 
     let with_no_such_rule = |removed: &[u8]| {

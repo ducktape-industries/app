@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(
             tab.shown(Tongue::brought("ko"))
                 .expect("a screen share is asked each time"),
-            "meet.example에서 화면 사용을 요청합니다"
+            "meet.example에서 화면 사용을 허용할까요?"
         );
     }
 

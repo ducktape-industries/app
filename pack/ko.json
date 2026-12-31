@@ -65,7 +65,7 @@
   ],
   "add_again": [
     "Add again",
-    "다시 넣기"
+    "다시 추가"
   ],
   "add_device": [
     "Add a device",
@@ -77,7 +77,7 @@
   ],
   "add_device_signs_another_device": [
     "Add a device… signs another device in to this account: type the code it shows, and approve only if both show the same fingerprint.",
-    "기기 추가…는 다른 기기를 이 계정에 로그인시킵니다. 그 기기가 보여 주는 코드를 입력하고, 양쪽에 같은 지문이 보일 때만 승인하세요."
+    "다른 기기에서도 이 계정을 쓰려면 ‘기기 추가…’를 선택하고 새 기기에 표시된 코드를 입력하세요. 두 기기에 같은 지문이 표시될 때만 승인하세요."
   ],
   "add_leave_order": [
     "add, leave, order",
@@ -89,7 +89,7 @@
   ],
   "add_this_computer_again": [
     "Add this computer again",
-    "이 컴퓨터 다시 넣기"
+    "이 컴퓨터 다시 추가"
   ],
   "add_this_device": [
     "Add this device",
@@ -125,7 +125,7 @@
   ],
   "agent_or_script_on_this": [
     "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can open and manage this app's windows, find by name what is on your networks and run Spotlight's actions through the app's gateway. It asks first, and you allow it on a card. To act on a network, an agent connects to that network as an account of its own.",
-    "Claude Code, Codex 또는 직접 만든 것처럼 이 컴퓨터의 에이전트나 스크립트가 앱의 게이트웨이를 거쳐 이 앱의 창을 열고 관리하고, 내 네트워크에 있는 것을 이름으로 찾고, Spotlight 동작을 실행할 수 있습니다. 먼저 요청하고, 카드에서 내가 허용합니다. 네트워크에서 일하려면 에이전트가 그 네트워크에 자기 계정으로 연결합니다."
+    "이 컴퓨터에서 실행하는 에이전트나 스크립트(Claude Code, Codex 등)는 앱의 게이트웨이를 통해 창을 관리하고, 네트워크에서 이름으로 검색하고, Spotlight 동작을 실행할 수 있습니다. 요청 카드에서 먼저 허용해야 합니다. 네트워크에서 작업하려면 에이전트가 별도 계정으로 연결해야 합니다."
   ],
   "agents": [
     "Agents",
@@ -185,11 +185,11 @@
   ],
   "another_running_ducktape_updates_this": [
     "Another running Ducktape updates this install",
-    "실행 중인 다른 Ducktape가 이 설치본을 업데이트합니다"
+    "실행 중인 다른 Ducktape에서 이 앱을 업데이트합니다"
   ],
   "another_version_was_installed_while": [
     "Another version was installed while this one ran: open Ducktape again to use it",
-    "실행하는 동안 다른 버전이 설치됐습니다. Ducktape를 다시 열면 그 버전이 됩니다"
+    "실행 중에 다른 버전이 설치됐습니다. 새로 설치된 버전을 쓰려면 Ducktape를 다시 여세요"
   ],
   "answer": [
     "Answer",
@@ -209,7 +209,7 @@
   ],
   "app_is_connected_to_other": [
     "The app is connected to {other}. Pick this network in Search first, so its links can close.",
-    "앱이 지금 {other}에 연결되어 있습니다. 먼저 검색에서 이 네트워크를 골라야 연결을 닫을 수 있습니다."
+    "현재 {other}에 연결돼 있습니다. 연결을 종료할 네트워크를 먼저 검색에서 선택하세요."
   ],
   "app_windows": [
     "App windows",
@@ -229,7 +229,7 @@
   ],
   "approve_only_if_new_device": [
     "Approve only if the new device shows these same characters. It can then write as your account.",
-    "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다."
+    "새 기기에도 같은 문자가 표시될 때만 승인하세요. 승인하면 새 기기에서도 이 계정으로 변경 사항을 기록할 수 있습니다."
   ],
   "approve_this_device": [
     "Approve this device",
@@ -237,11 +237,11 @@
   ],
   "approved_new_device_joins_by": [
     "Approved. The new device joins by itself. If it says the code does not match, type the code again.",
-    "승인했습니다. 새 기기는 저절로 들어옵니다. 새 기기에 코드가 맞지 않는다고 나오면 코드를 다시 입력하세요."
+    "승인했습니다. 새 기기에서 자동으로 로그인됩니다. 코드가 일치하지 않는다는 메시지가 나오면 코드를 다시 입력하세요."
   ],
   "apps_log_says_why_settings": [
     "The app's log says why. Settings, About shows where it is.",
-    "까닭은 앱 로그에 있습니다. 로그가 있는 곳은 설정의 정보에 나옵니다."
+    "앱 로그에서 원인을 확인하세요. 로그 위치는 설정 › 정보에 표시됩니다."
   ],
   "arrows_tab_enter": [
     "Arrows, Tab, Enter",
@@ -249,7 +249,7 @@
   ],
   "as_os_counts_it": [
     "AS THE OS COUNTS IT",
-    "OS가 센 값"
+    "운영체제 기준"
   ],
   "ask": [
     "Ask",
@@ -269,15 +269,15 @@
   ],
   "ask_sends_here": [
     "Ask sends here",
-    "여기로 보냄"
+    "질문을 받을 에이전트로 선택됨"
   ],
   "asking_your_router_for_way": [
     "Asking your router for a way in",
-    "공유기에 문을 열어 달라고 묻는 중"
+    "공유기에 외부 접속 허용을 요청하는 중"
   ],
   "at_top_networks_name_and": [
     "At the top: the network's name, and Search. Along the foot: {tail} {rail}",
-    "위쪽: 네트워크 이름과 검색. 아래쪽: {tail} {rail}"
+    "위에는 네트워크 이름과 검색 기능이 있습니다. 아래에는 {tail} {rail}"
   ],
   "back": [
     "Back",
@@ -313,7 +313,7 @@
   ],
   "bell_for_notifications_dot_for": [
     "the bell, for notifications; the dot, for how your node is doing;",
-    "알림을 보는 종; 노드 상태를 보는 점;"
+    "알림을 여는 종 아이콘, 노드 상태를 나타내는 점,"
   ],
   "below": [
     "Below",
@@ -329,7 +329,7 @@
   ],
   "browser_keeps_key_for_itself": [
     "The browser keeps {key} for itself.",
-    "{key}: 브라우저가 쓰는 키라 여기까지 오지 않습니다."
+    "{key}: 브라우저에서 사용하는 키입니다."
   ],
   "browsers_console": [
     "the browser's console",
@@ -341,7 +341,7 @@
   ],
   "built_into_app_when_network": [
     "Built into the app. When a network you are in offers a Spotlight of its own, you can pick it here.",
-    "앱에 들어 있습니다. 들어가 있는 네트워크가 Spotlight를 따로 제공하면 여기서 고를 수 있습니다."
+    "앱에 기본으로 포함됩니다. 참여 중인 네트워크에서 별도의 Spotlight를 제공하면 여기에서 선택할 수 있습니다."
   ],
   "bundled_fonts_not_in_footprint": [
     "BUNDLED FONTS · NOT IN THE FOOTPRINT",
@@ -377,7 +377,7 @@
   ],
   "cant_read_this_networks_links": [
     "Can't read this network's links. They stay open.",
-    "이 네트워크의 연결을 읽을 수 없습니다. 연결은 열린 채로 남습니다."
+    "이 네트워크의 연결 목록을 불러오지 못했습니다. 기존 연결은 유지됩니다."
   ],
   "cant_remove_key_for_name": [
     "Can't remove the key for {name}",
@@ -389,7 +389,7 @@
   ],
   "cant_tell_whether_your_account": [
     "Can't tell whether your account on {name} has another key. If it has none, nobody can use it again.",
-    "{name}의 내 계정에 다른 키가 있는지 알 수 없습니다. 다른 키가 없다면 그 계정은 누구도 다시 쓸 수 없습니다."
+    "{name}의 이 계정에 다른 키가 있는지 확인하지 못했습니다. 마지막 키를 지우면 누구도 이 계정을 다시 사용할 수 없습니다."
   ],
   "chain_is_not_network_this": [
     "{chain} is not a network this device keeps.",
@@ -409,7 +409,7 @@
   ],
   "channel_has_nothing_newer": [
     "{channel} has nothing newer than this version yet: this one stays until it does",
-    "{channel} 채널에 아직 이 버전보다 새 것이 없습니다. 나올 때까지 이 버전을 씁니다"
+    "{channel} 채널에 다음 버전이 나올 때까지 현재 버전을 사용합니다"
   ],
   "check_now": [
     "Check now",
@@ -457,7 +457,7 @@
   ],
   "click_programs_name_in": [
     "Click a program's name in {names_in}. It opens as a tab next to the window you are in. If it is open already, you go there.",
-    "{names_in}에서 프로그램 이름을 누르세요. 지금 창 바로 옆에 탭으로 열립니다. 이미 열려 있으면 그 창으로 갑니다."
+    "{names_in}에서 프로그램 이름을 누르면 현재 창 옆에 새 탭으로 열립니다. 이미 열려 있으면 해당 창으로 이동합니다."
   ],
   "close": [
     "Close",
@@ -521,7 +521,7 @@
   ],
   "column_in_text": [
     "the column",
-    "옆 목록"
+    "사이드바"
   ],
   "come_by_themselves": [
     "Come by themselves",
@@ -593,7 +593,7 @@
   ],
   "control_center_is_one_small": [
     "The control center is one small window with the sidebar, and what you open from it comes up in a window of its own. {column} Closed, it comes back with Open Ducktape in the tray icon's menu. At the top of every other window: the network's name, to switch networks; {marks} and your name.",
-    "컨트롤 센터는 사이드바가 든 작은 창 하나이고, 거기서 연 것은 제 창으로 뜹니다. {column} 닫아도 트레이 아이콘 메뉴의 Ducktape 열기로 다시 나옵니다. 다른 창마다 위쪽에: 네트워크를 전환하는 네트워크 이름; {marks} 내 이름."
+    "컨트롤 센터는 사이드바가 있는 작은 창입니다. 여기서 프로그램을 열면 별도 창이 뜹니다. {column} 컨트롤 센터를 닫았다면 트레이 아이콘 메뉴에서 ‘Ducktape 열기’를 선택하세요. 다른 창 위에는 네트워크를 전환할 수 있는 네트워크 이름, {marks} 내 이름이 표시됩니다."
   ],
   "cool": [
     "Cool",
@@ -721,7 +721,7 @@
   ],
   "current_network": [
     "current network",
-    "지금 네트워크"
+    "현재 네트워크"
   ],
   "current_through": [
     "Current · {through}",
@@ -765,7 +765,7 @@
   ],
   "default_is_used_for_now": [
     "The default is used for now.",
-    "지금은 기본을 씁니다."
+    "현재는 기본값을 사용합니다."
   ],
   "default_spotlight": [
     "Default Spotlight",
@@ -781,11 +781,11 @@
   ],
   "delete_it_anyway_network_may": [
     "Delete it anyway; the network may stop for everyone",
-    "그래도 지웁니다. 네트워크가 모두에게 멈출 수 있습니다"
+    "그래도 삭제합니다. 네트워크 전체가 중단될 수 있습니다"
   ],
   "delete_it_anyway_network_may_go": [
     "Delete it anyway; the network may go on listing this computer",
-    "그래도 지웁니다. 네트워크 목록에 이 컴퓨터가 계속 남을 수 있습니다"
+    "그래도 삭제합니다. 네트워크 목록에는 이 컴퓨터가 남을 수 있습니다"
   ],
   "delete_it_here_anyway": [
     "Delete it here anyway",
@@ -797,11 +797,11 @@
   ],
   "delete_shown_too_network_this": [
     "Delete {shown} too. The network this node ran may stop for everyone, for good.",
-    "{shown}도 지웁니다. 이 노드로 돌아가던 네트워크는 모두에게 영영 멈출 수 있습니다."
+    "{shown}도 삭제합니다. 이 노드에서 운영하던 네트워크가 영구적으로 중단될 수 있습니다."
   ],
   "deletes_key_this_computer_signs": [
     "Deletes the key this computer signs with on {name}. An account with no other device or recovery key can't be used again by anyone. {next}",
-    "이 컴퓨터가 {name}에서 서명할 때 쓰는 키를 지웁니다. 다른 기기나 복구 키가 없는 계정은 누구도 다시 쓸 수 없습니다. {next}"
+    "이 컴퓨터에서 {name}에 서명할 때 쓰는 키를 삭제합니다. 다른 기기나 복구 키가 없으면 누구도 이 계정을 다시 사용할 수 없습니다. {next}"
   ],
   "desk": [
     "Desk",
@@ -833,7 +833,7 @@
   ],
   "display_came_down_in_part": [
     "{display} came down in part: the next check goes on with it",
-    "{display, particle, 을/를} 받다가 멈췄습니다. 다음에 확인할 때 이어서 받습니다"
+    "{display, particle, 을/를} 일부만 내려받았습니다. 다음 확인 때 이어서 받습니다"
   ],
   "display_is_available_it_is": [
     "{display} is available: it is not installed",
@@ -841,11 +841,11 @@
   ],
   "display_is_ready_it_takes": [
     "{display} is ready: it takes over at the next start",
-    "{display, particle, 이/가} 준비됐습니다. 다음에 시작할 때 바뀝니다"
+    "{display, particle, 이/가} 준비됐습니다. 다음에 앱을 시작할 때 적용됩니다"
   ],
   "display_was_not_installed_reason": [
     "{display} was not installed ({reason}): this one keeps running",
-    "{display, particle, 을/를} 설치하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다"
+    "{display, particle, 을/를} 설치하지 못했습니다({reason}). 현재 버전으로 계속 실행합니다"
   ],
   "do_not_disturb": [
     "Do Not Disturb",
@@ -865,7 +865,7 @@
   ],
   "double_click_on_title_bar": [
     "A double-click on a title bar shows only that window; again brings the others back beside it.",
-    "제목 막대를 두 번 누르면 그 창만 보이고, 한 번 더 하면 나머지가 옆에 돌아옵니다."
+    "제목 막대를 두 번 누르면 해당 창만 보입니다. 다시 두 번 누르면 다른 창도 함께 보입니다."
   ],
   "down": [
     "Down",
@@ -889,11 +889,11 @@
   ],
   "drag_programs_name_row_or": [
     "Drag a program's name, a row or a link onto a side of a window: it opens there, beside what is open, in the place drawn as you drag. Let go on a window's title bar or in its middle and it opens as a tab there.",
-    "프로그램 이름이나 목록의 줄, 링크를 끌어 창의 한쪽에 놓으면, 끄는 동안 그려지는 그 자리에 나란히 열립니다. 창의 제목 막대나 가운데에 놓으면 그 자리에 탭으로 열립니다."
+    "프로그램 이름이나 목록 항목, 링크를 창 가장자리로 끌면 나란히 열릴 위치가 표시됩니다. 그 자리에 놓으면 새 창으로, 제목 막대나 창 가운데에 놓으면 탭으로 열립니다."
   ],
   "drag_title_bar_to_move": [
     "Drag a title bar to move its window to another side, and the line between two windows to size them. Double-click the line to make them even.",
-    "제목 막대를 끌면 창이 다른 자리로 옮겨지고, 창 사이의 선을 끌면 크기가 바뀝니다. 선을 두 번 누르면 크기가 같아집니다."
+    "제목 막대를 끌어 창을 옮기세요. 창 사이의 선을 끌면 크기를 조절할 수 있고, 두 번 누르면 두 창의 크기가 같아집니다."
   ],
   "ducktape_could_not_be_placed": [
     "ducktape could not be put in its place: {error}",
@@ -901,7 +901,7 @@
   ],
   "ducktape_couldnt_restart_itself_why": [
     "Ducktape couldn't restart itself: {why}. Quit it and open it again to update.",
-    "Ducktape가 스스로 다시 시작하지 못했습니다: {why}. 직접 종료했다가 다시 열면 업데이트됩니다."
+    "Ducktape를 자동으로 다시 시작하지 못했습니다: {why}. 업데이트하려면 앱을 종료했다가 다시 여세요."
   ],
   "ducktape_display_is_ready": [
     "Ducktape {display} is ready.",
@@ -925,11 +925,11 @@
   ],
   "ducktape_is_shared_workspace_where": [
     "Ducktape is a shared workspace where people and agents work together on one network. Everyone there works under the same rules, the programs the network runs, and what is said, written and decided stays on the network your team runs.",
-    "Ducktape는 사람과 에이전트가 한 네트워크에서 함께 일하는 공유 작업 공간입니다. 그곳의 모두가 네트워크가 돌리는 프로그램이라는 같은 규칙 아래에서 일하고, 말하고 쓰고 정한 것은 팀이 돌리는 네트워크에 남습니다."
+    "Ducktape는 사람과 에이전트가 함께 일하는 공간입니다. 네트워크에서 실행하는 프로그램의 규칙은 모두에게 똑같이 적용됩니다. 대화와 글, 결정 사항은 팀이 운영하는 네트워크에 남습니다."
   ],
   "ducktape_of_its_own_could": [
     "A ducktape of its own could not be fetched: {why}. Opening Networks again tries once more.",
-    "전용 ducktape를 받지 못했습니다: {why}. 네트워크 설정을 다시 열면 한 번 더 받습니다."
+    "전용 ducktape를 내려받지 못했습니다: {why}. 네트워크 설정을 다시 열면 다운로드를 재시도합니다."
   ],
   "ducktape_settings": [
     "Ducktape settings",
@@ -945,7 +945,7 @@
   ],
   "each_program_opens_window_of": [
     "Each program opens a window of its own. One small window beside them, the control center, has the sidebar.",
-    "프로그램마다 제 창이 열립니다. 그 옆의 작은 창 하나, 컨트롤 센터에 사이드바가 있습니다."
+    "프로그램마다 별도 창이 열립니다. 사이드바는 옆에 있는 작은 창인 컨트롤 센터에 표시됩니다."
   ],
   "each_step_runs_in_this": [
     "Each step runs in this order.",
@@ -973,7 +973,7 @@
   ],
   "end_it_anyway_other_networks": [
     "End it anyway; the other networks keep showing their link to it",
-    "그래도 끝냅니다. 다른 네트워크에는 이 네트워크와의 연결이 계속 보입니다"
+    "그래도 끝냅니다. 다른 네트워크에는 기존 연결이 계속 표시됩니다"
   ],
   "end_name": [
     "End {name}",
@@ -997,7 +997,7 @@
   ],
   "error_until_ducktape_is_opened": [
     "{error}. Until Ducktape is opened again, the halo's lines go to the app's log. Settings, About shows where that is.",
-    "{error}. Ducktape를 다시 열 때까지 halo의 기록은 앱 로그에 남습니다. 앱 로그가 있는 곳은 설정의 정보에 나옵니다."
+    "{error}. Ducktape를 다시 열 때까지 halo 로그는 앱 로그에 기록됩니다. 로그 위치는 설정 › 정보에서 확인하세요."
   ],
   "errors": [
     "Errors",
@@ -1021,7 +1021,7 @@
   ],
   "every_key_you_chose_goes": [
     "Every key you chose goes back to the one it came with.",
-    "내가 바꾼 키가 모두 처음 키로 돌아갑니다."
+    "변경한 단축키를 모두 기본값으로 되돌립니다."
   ],
   "every_network": [
     "Every network",
@@ -1029,7 +1029,7 @@
   ],
   "every_other_computer_that_keeps": [
     "Every other computer that keeps this network has left, so the network would end with this one.",
-    "이 네트워크를 지키던 다른 컴퓨터가 모두 빠져서, 이 컴퓨터가 없어지면 네트워크도 끝납니다."
+    "이 네트워크를 운영하는 컴퓨터가 한 대만 남았습니다. 이 컴퓨터까지 나가면 네트워크가 종료됩니다."
   ],
   "every_shortcut_is_reset": [
     "Every shortcut is reset",
@@ -1037,19 +1037,19 @@
   ],
   "everything_below_goes_from_this": [
     "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes.",
-    "아래 항목이 이 컴퓨터에서 이 순서대로 모두 사라집니다. 네트워크에서는 아무것도 바뀌지 않고, 네트워크는 자기 노드에서 계속 돌아갑니다."
+    "아래 항목을 순서대로 이 컴퓨터에서 삭제합니다. 네트워크에는 변경 사항이 없으며 기존 노드에서 계속 실행됩니다."
   ],
   "everything_below_goes_in_this": [
     "Everything below goes, in this order. Nothing changes until you press End network.",
-    "아래 항목이 이 순서대로 모두 사라집니다. 네트워크 끝내기를 누르기 전에는 아무것도 바뀌지 않습니다."
+    "‘네트워크 끝내기’를 누르면 아래 항목을 순서대로 삭제합니다. 그전에는 아무것도 바뀌지 않습니다."
   ],
   "everything_below_goes_in_this_order": [
     "Everything below goes, in this order. The node you ticked goes without telling its network first.",
-    "아래 항목이 이 순서대로 모두 사라집니다. 고른 노드는 네트워크에 먼저 알리지 못하고 지웁니다."
+    "아래 항목을 순서대로 삭제합니다. 선택한 노드는 네트워크에 미리 알리지 않고 삭제합니다."
   ],
   "everything_below_is_gone": [
     "Everything below is gone.",
-    "아래 항목이 모두 사라졌습니다."
+    "아래 항목을 모두 삭제했습니다."
   ],
   "failed": [
     "Failed",
@@ -1061,7 +1061,7 @@
   ],
   "find_in_lines_words_epoch": [
     "Find in the lines: words, epoch=5167, halo::light",
-    "줄에서 찾기: 말, epoch=5167, halo::light"
+    "로그 검색: 단어, epoch=5167, halo::light"
   ],
   "find_in_log": [
     "Find in the log",
@@ -1145,7 +1145,7 @@
   ],
   "gets_newest_node_and_starts": [
     "Gets the newest node and starts it.",
-    "최신 노드를 받아 켭니다."
+    "최신 노드를 내려받아 실행합니다."
   ],
   "getting_code": [
     "Getting a code",
@@ -1209,7 +1209,7 @@
   ],
   "goes_to_window_on_that": [
     "{go} goes to the window on that side, and {carry} takes the one you are in one step there: into the window it meets, as a tab, or where there is none, to a place of its own.",
-    "{go, particle, 은/는} 그쪽에 있는 창으로 갑니다. {carry, particle, 은/는} 지금 창을 그쪽으로 한 걸음 옮깁니다. 그쪽에 창이 있으면 그 창의 탭이 되고, 없으면 그쪽에 따로 놓입니다."
+    "{go, particle, 은/는} 해당 방향의 창으로 이동합니다. {carry, particle, 은/는} 현재 창을 그 방향으로 한 칸 옮깁니다. 옮길 곳에 창이 있으면 탭으로 합치고, 없으면 별도 창으로 둡니다."
   ],
   "gone": [
     "Gone",
@@ -1217,7 +1217,7 @@
   ],
   "graphics_oss_ledger": [
     "Graphics (the OS's ledger)",
-    "그래픽 (OS의 장부)"
+    "그래픽 메모리(운영체제 기준)"
   ],
   "green": [
     "Green",
@@ -1257,11 +1257,11 @@
   ],
   "heap_in_use_allocators_figure": [
     "Heap in use (the allocator's figure)",
-    "쓰는 힙 (할당기의 수치)"
+    "힙 사용량(할당기 기준)"
   ],
   "heard_and_only_calls_pop_up": [
     "{heard} · only calls pop up until you choose",
-    "{heard} · 고르기 전에는 전화만 팝업으로 뜸"
+    "{heard} · 선택 전에는 전화만 팝업으로 표시"
   ],
   "heard_this_week": [
     "{week} this week",
@@ -1297,7 +1297,7 @@
   ],
   "how_node_ended_could_not": [
     "How the node ended could not be read: {why}",
-    "노드가 어떻게 꺼졌는지 읽지 못했습니다: {why}"
+    "노드 종료 원인을 확인하지 못했습니다: {why}"
   ],
   "how_should_ducktape_sit_on": [
     "How should Ducktape sit on your screen?",
@@ -1337,7 +1337,7 @@
   ],
   "in_title_bar_dots_copies_windows": [
     "In a title bar, ⋯ copies the window's link, opens the same program once more in a new tab, shows the window alone, moves it out into one of its own (its arrow brings it back), or closes all of the bar's tabs at once, and × closes the window you see.",
-    "제목 막대의 ⋯에서는 창의 링크를 복사하고, 같은 프로그램을 새 탭에 하나 더 열고, 그 창만 보거나, 창을 따로 떼어 내거나(떼어 낸 창의 화살표로 되돌립니다), 그 막대의 탭을 한 번에 모두 닫습니다. ×는 보던 창을 닫습니다."
+    "제목 막대의 ⋯ 메뉴에서 창 링크를 복사하거나 같은 프로그램을 새 탭으로 열 수 있습니다. 현재 창만 보기, 별도 창으로 분리하기, 탭 모두 닫기도 가능합니다. 분리한 창은 화살표를 눌러 되돌리세요. ×를 누르면 현재 창이 닫힙니다."
   ],
   "in_use": [
     "In use",
@@ -1361,7 +1361,7 @@
   ],
   "install_new_versions_by_itself": [
     "Install new versions by itself. Off: Ducktape still tells you when a new version is out, and installs it only when you press Update now.",
-    "새 버전을 알아서 설치합니다. 끄면 새 버전이 나왔다고 알려만 주고, 지금 업데이트를 누를 때만 설치합니다."
+    "새 버전을 자동으로 설치합니다. 끄면 알림만 받습니다. 이때는 ‘지금 업데이트’를 눌러야 설치됩니다."
   ],
   "invite_someone_dots": [
     "Invite someone…",
@@ -1369,19 +1369,19 @@
   ],
   "it_belongs_to_your_building": [
     "It belongs to your building or carrier, so yours can open no way in. {still}",
-    "건물이나 통신사의 것이라, 내 공유기로는 밖에서 들어오는 문을 열 수 없습니다. {still}"
+    "건물이나 통신사에서 관리하는 공유기가 있어 이쪽 공유기만으로는 외부 접속을 허용할 수 없습니다. {still}"
   ],
   "it_can_no_longer_be": [
     "It can no longer be had from {network}, so no new version comes. This one goes on working.",
-    "{network}에서 더는 받을 수 없어 새 버전이 오지 않습니다. 지금 버전은 계속 쓸 수 있습니다."
+    "{network}에서 더 이상 제공하지 않아 업데이트를 받을 수 없습니다. 현재 버전은 계속 사용할 수 있습니다."
   ],
   "it_cant_show_what_was": [
     "It can’t show what was found.",
-    "찾은 결과를 보여 주지 못하고 있습니다."
+    "검색 결과를 표시할 수 없습니다."
   ],
   "it_cant_show_whom_you_can_ask": [
     "It can’t show whom you can ask.",
-    "물어볼 에이전트를 보여 주지 못하고 있습니다."
+    "질문할 수 있는 에이전트 목록을 표시할 수 없습니다."
   ],
   "it_did_not_take_this": [
     "it did not take this launch",
@@ -1389,19 +1389,19 @@
   ],
   "it_ended_without_being_asked": [
     "It ended without being asked to and without an error. Start runs it again.",
-    "요청도 오류도 없이 끝났습니다. 시작을 누르면 다시 돕니다."
+    "종료 요청이나 오류 없이 종료됐습니다. ‘시작’을 누르면 다시 실행됩니다."
   ],
   "it_ended_without_saying_why": [
     "It ended without saying why, as it does when the computer is turned off.",
-    "컴퓨터를 껐을 때처럼, 까닭을 남기지 않고 꺼졌습니다."
+    "종료 원인이 기록되지 않았습니다. 컴퓨터 전원이 꺼졌을 때도 마찬가지입니다."
   ],
   "it_has_not_come_from": [
     "It has not come from {network} yet, so the default is used for now. Once it has, it changes to this one.",
-    "{network}에서 아직 받지 못해 지금은 기본을 씁니다. 받으면 이것으로 바뀝니다."
+    "{network}에서 아직 받지 못해 기본 Spotlight를 사용합니다. 다운로드가 끝나면 선택한 Spotlight로 전환됩니다."
   ],
   "it_has_started_and_has": [
     "It has started and has not answered yet.",
-    "켜졌고 아직 답하지 않았습니다."
+    "시작했지만 아직 응답이 없습니다."
   ],
   "it_runs_from_now_on": [
     "It runs from now on.",
@@ -1409,7 +1409,7 @@
   ],
   "it_runs_with_this_computers": [
     "It runs with this computer's {network} node, which isn't running.",
-    "이 컴퓨터의 {network} 노드와 함께 돕니다. 지금은 노드가 돌고 있지 않습니다."
+    "이 컴퓨터의 {network} 노드와 함께 실행됩니다. 현재 노드가 꺼져 있습니다."
   ],
   "it_shows_here_once_network": [
     "It shows here once the network connects.",
@@ -1417,7 +1417,7 @@
   ],
   "it_signs_what_you_write": [
     "It signs what you write, and the system keeps it: no password, nothing to write down.",
-    "내가 쓰는 것에 서명하고 시스템이 보관합니다. 비밀번호도, 적어 둘 것도 없습니다."
+    "시스템에 보관된 키로 작성한 내용에 서명합니다. 비밀번호를 만들거나 따로 적어 둘 필요가 없습니다."
   ],
   "it_stays_stopped_until_you": [
     "It stays stopped until you start it.",
@@ -1425,15 +1425,15 @@
   ],
   "its_card_names_session_and": [
     "Its card names the session and the right it asks. Allow gives exactly that; Cancel gives nothing.",
-    "카드에 세션과 요청한 권한이 적혀 있습니다. 허용하면 정확히 그것만 주고, 취소하면 아무것도 주지 않습니다."
+    "카드에서 세션과 요청한 권한을 확인하세요. ‘허용’을 누르면 요청한 권한만 부여하고, ‘취소’를 누르면 아무 권한도 부여하지 않습니다."
   ],
   "its_network_moved_to_protocol": [
     "Its network moved to protocol {version}, which this node does not run.",
-    "네트워크가 프로토콜 {version}로 옮겨 갔는데 이 노드는 그것을 돌리지 못합니다."
+    "네트워크가 프로토콜 {version} 버전으로 전환됐지만 이 노드는 해당 버전을 지원하지 않습니다."
   ],
   "its_node_runs_on_this": [
     "Its node runs on this computer. Ending it stops that node and takes the network off this computer. {next}",
-    "이 네트워크의 노드가 이 컴퓨터에서 돌아갑니다. 끝내면 그 노드를 멈추고 이 컴퓨터에서 네트워크를 없앱니다. {next}"
+    "이 컴퓨터에서 네트워크의 노드가 실행 중입니다. 네트워크를 끝내면 노드를 중지하고 이 컴퓨터에서 네트워크를 제거합니다. {next}"
   ],
   "its_window_is_open": [
     "Its window is open",
@@ -1469,15 +1469,15 @@
   ],
   "key_did_not_move_behind_touch_id": [
     "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time.",
-    "이 기기의 키를 Touch ID 뒤로 옮기지 못해 원래 자리에 안전하게 두었습니다. 다음에 다시 옮겨 봅니다."
+    "기기 키에 Touch ID 보호를 적용하지 못했습니다. 키는 기존 위치에 안전하게 보관되며 다음에 다시 시도합니다."
   ],
   "key_did_not_move_behind_touch_id_unlock_this_mac": [
     "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time. Unlock this Mac first.",
-    "이 기기의 키를 Touch ID 뒤로 옮기지 못해 원래 자리에 안전하게 두었습니다. 다음에 다시 옮겨 봅니다. 먼저 이 Mac의 잠금을 푸세요."
+    "기기 키에 Touch ID 보호를 적용하지 못했습니다. 키는 기존 위치에 안전하게 보관되며 다음에 다시 시도합니다. 먼저 이 Mac의 잠금을 푸세요."
   ],
   "key_didnt_open": [
     "The key didn't open",
-    "키가 열리지 않았습니다"
+    "키 잠금을 해제하지 못했습니다"
   ],
   "key_is_edit_wherever_you": [
     "{key} is {edit} wherever you type, so it stays that.",
@@ -1517,11 +1517,11 @@
   ],
   "key_that_signs_rest_above_name": [
     "The key that signs for you is kept by this device's system. The account menu, above your name, holds the rest:",
-    "나를 대신해 서명하는 키는 이 기기의 시스템이 보관합니다. 나머지는 이름 위의 계정 메뉴에 있습니다:"
+    "서명용 키는 이 기기의 운영체제가 보관합니다. 다른 계정 설정은 이름 위의 계정 메뉴에서 관리하세요."
   ],
   "key_that_signs_rest_under_name": [
     "The key that signs for you is kept by this device's system. The account menu, under your name, holds the rest:",
-    "나를 대신해 서명하는 키는 이 기기의 시스템이 보관합니다. 나머지는 이름 아래의 계정 메뉴에 있습니다:"
+    "서명용 키는 이 기기의 운영체제가 보관합니다. 다른 계정 설정은 이름 아래의 계정 메뉴에서 관리하세요."
   ],
   "keychain_name": [
     "keychain · {name}",
@@ -1557,7 +1557,7 @@
   ],
   "language_of_ducktapes_own_screens": [
     "The language of Ducktape's own screens, and of each program that offers it. System follows your computer's.",
-    "Ducktape 화면과, 이 언어를 지원하는 프로그램이 쓰는 언어입니다. 시스템은 컴퓨터 언어를 따릅니다."
+    "Ducktape와 이 언어를 지원하는 프로그램에 적용됩니다. ‘시스템’을 선택하면 컴퓨터의 언어 설정을 따릅니다."
   ],
   "larger_text": [
     "Larger text",
@@ -1589,19 +1589,19 @@
   ],
   "left_to_right_programs_search": [
     "Left to right: the programs; Search; {tail} {rail}",
-    "왼쪽부터: 프로그램; 검색; {tail} {rail}"
+    "왼쪽부터 프로그램 목록, 검색, {tail} {rail}"
   ],
   "lets_network_use_this_computer": [
     "Lets {network} use this computer for what you allow, while the app is open.",
-    "앱이 열려 있는 동안, 허용한 일을 이 컴퓨터가 {network}에서 맡아 합니다."
+    "앱이 열려 있는 동안 {network}에서 이 컴퓨터를 사용할 수 있습니다. 직접 허용한 작업만 실행됩니다."
   ],
   "lets_small_pictures_in_app": [
     "Lets the small pictures in the app move, and the connection dot pulse while it reconnects. Off keeps everything still.",
-    "앱의 작은 그림이 움직이고, 다시 연결하는 동안 연결 점이 깜박이게 합니다. 끄면 모두 멈춰 있습니다."
+    "앱의 작은 그림이 움직이고 다시 연결하는 동안 상태 표시등이 깜박입니다. 끄면 움직임과 깜박임이 멈춥니다."
   ],
   "letting_this_device_approve": [
     "Letting this device approve as you on {network}",
-    "{network}에서 이 기기가 내 이름으로 승인하도록 설정하는 중"
+    "이 기기에서 {network}에 내 계정으로 승인할 수 있도록 설정하는 중"
   ],
   "letting_your_recovery_words_open": [
     "Letting your recovery words open messages on {network}",
@@ -1621,7 +1621,7 @@
   ],
   "light_or_dark_system_follows": [
     "Light or dark. System follows your computer's setting.",
-    "밝게 또는 어둡게. 시스템은 컴퓨터 설정을 따릅니다."
+    "밝은 모드와 어두운 모드 중 선택하세요. ‘시스템’을 선택하면 컴퓨터 설정을 따릅니다."
   ],
   "link": [
     "Link",
@@ -1629,7 +1629,7 @@
   ],
   "links_are_closed_node_stays": [
     "The links are closed. The node stays on until the other networks have heard it.",
-    "연결을 닫았습니다. 다른 네트워크가 그 소식을 들을 때까지 노드를 켜 둡니다."
+    "연결을 종료했습니다. 다른 네트워크에 종료 사실이 전달될 때까지 노드를 켜 둡니다."
   ],
   "links_could_not_be_closed": [
     "The links could not be closed.",
@@ -1649,7 +1649,7 @@
   ],
   "lock_puts_this_devices_key": [
     "Lock puts this device's key away until you unlock it. The node menu's Use … moves to another node of this network; Manage networks… forgets one.",
-    "잠그기는 잠금을 풀 때까지 이 기기의 키를 치워 둡니다. 노드 메뉴의 … 사용은 이 네트워크의 다른 노드로 옮기고, 네트워크 관리…는 네트워크를 잊습니다."
+    "‘잠그기’를 누르면 잠금을 해제할 때까지 이 기기의 키를 쓸 수 없습니다. 다른 노드로 전환하려면 노드 메뉴에서 ‘… 사용’을, 목록에서 네트워크를 지우려면 ‘네트워크 관리…’를 선택하세요."
   ],
   "log": [
     "Log",
@@ -1685,7 +1685,7 @@
   ],
   "macos_is_blocking_your_devices": [
     "macOS is blocking your other devices at home",
-    "macOS가 집 안의 다른 기기를 막고 있습니다"
+    "macOS에서 같은 네트워크에 있는 다른 기기의 접속을 차단하고 있습니다"
   ],
   "made_so_far": [
     "Made so far",
@@ -1697,11 +1697,11 @@
   ],
   "make_recovery_words_writes_down": [
     "Make recovery words… writes down words that get you back in if you lose every device. Keep them on paper, somewhere safe.",
-    "복구 단어 만들기…는 기기를 모두 잃어도 다시 들어올 수 있는 단어를 적게 합니다. 종이에 적어 안전한 곳에 두세요."
+    "‘복구 단어 만들기…’를 누른 뒤 단어를 종이에 적어 안전한 곳에 보관하세요. 기기를 모두 잃어버려도 이 단어로 다시 로그인할 수 있습니다."
   ],
   "make_recovery_words_writes_down_and_opens": [
     "Make recovery words… writes down words that get you back in, and open your old encrypted messages, if you lose every device. Anyone holding them can do both. Keep them on paper, somewhere safe.",
-    "복구 단어 만들기…는 기기를 모두 잃어도 다시 들어와 예전 암호화 메시지까지 열 수 있는 단어를 적게 합니다. 단어를 가진 누구라도 그렇게 할 수 있으니 종이에 적어 안전한 곳에 두세요."
+    "‘복구 단어 만들기…’를 누르고 표시된 단어를 종이에 적어 안전한 곳에 보관하세요. 기기를 모두 잃어버려도 이 단어로 다시 로그인하고 이전에 암호화한 메시지도 열 수 있습니다. 단어를 아는 사람은 누구나 둘 다 할 수 있습니다."
   ],
   "making": [
     "Making",
@@ -1753,11 +1753,11 @@
   ],
   "most_memory_one_program_may": [
     "The most memory one program may use, in MiB. Leave it empty to allow this device's limit, {device_most} MiB. A change applies to programs opened after it; an open program keeps its old limit until you open it again.",
-    "프로그램 하나가 쓸 수 있는 최대 메모리(MiB)입니다. 비워 두면 이 기기의 한도인 {device_most} MiB까지 허용합니다. 바꾼 값은 그 뒤에 여는 프로그램부터 적용되고, 열려 있는 프로그램은 다시 열 때까지 이전 한도를 지킵니다."
+    "프로그램 하나당 최대 메모리 사용량입니다. 비워 두면 이 기기의 한도인 {device_most} MiB까지 허용합니다. 변경 사항은 새로 여는 프로그램부터 적용됩니다. 이미 열려 있는 프로그램은 다시 열어야 적용됩니다."
   ],
   "most_places_still_connect": [
     "Most places still connect.",
-    "대개는 그래도 이어집니다."
+    "그래도 대부분의 환경에서 연결할 수 있습니다."
   ],
   "move_and_pick": [
     "Move and pick",
@@ -1845,27 +1845,27 @@
   ],
   "moved_here": [
     "Moved here, {each}.",
-    "옮긴 뒤에 남는 키: {each}."
+    "변경 후 남는 단축키: {each}."
   ],
   "moved_here_that_one_is": [
     "Moved here, that one is left with none.",
-    "옮기면 그쪽에는 키가 없어집니다."
+    "변경하면 기존 동작에 할당된 단축키가 없어집니다."
   ],
   "moved_here_that_one_keeps": [
     "Moved here, that one keeps {left}.",
-    "옮겨도 그쪽에는 {left, particle, 이/가} 남습니다."
+    "변경해도 기존 동작에는 {left, particle, 이/가} 남습니다."
   ],
   "moved_here_they_are_left": [
     "Moved here, they are left with none.",
-    "옮기면 모두 키가 없어집니다."
+    "변경하면 기존 동작 모두에 할당된 단축키가 없어집니다."
   ],
   "moves_on_by_itself_once": [
     "Moves on by itself once approved.",
-    "승인되면 저절로 넘어갑니다."
+    "승인되면 다음 화면으로 이동합니다."
   ],
   "moves_on_by_itself_when": [
     "Moves on by itself when the node answers.",
-    "노드가 응답하면 저절로 넘어갑니다."
+    "노드가 응답하면 다음 화면으로 이동합니다."
   ],
   "name": [
     "Name",
@@ -1881,7 +1881,7 @@
   ],
   "name_keeps_running_on_its": [
     "{name} keeps running on its other nodes; only this computer's part goes. {next}",
-    "{name, particle, 은/는} 다른 노드들 위에서 계속 돌아가고, 이 컴퓨터가 맡던 부분만 사라집니다. {next}"
+    "{name, particle, 은/는} 다른 노드에서 계속 실행됩니다. 이 컴퓨터가 맡은 부분만 제거됩니다. {next}"
   ],
   "name_no_key": [
     "{name}, no key",
@@ -1921,15 +1921,15 @@
   ],
   "network_didnt_say_which_key": [
     "{network} didn't say which key is yours",
-    "{network}에서 어느 키가 내 것인지 답하지 않았습니다"
+    "{network}에서 이 계정의 키를 확인하지 못했습니다"
   ],
   "network_doesnt_list_it_now": [
     "{network} doesn't list it now",
-    "지금 {network}에 올라 있지 않습니다"
+    "현재 {network}에 등록되지 않았습니다"
   ],
   "network_has_no_page_for": [
     "{network} has no page for this computer yet. Ask one of your agents to change what may run here, and you approve what it sends you.",
-    "{network}에는 아직 이 컴퓨터의 페이지가 없습니다. 여기서 돌릴 것을 바꾸려면 내 에이전트에게 말하고, 보내온 요청을 승인하면 됩니다."
+    "{network}에는 아직 이 컴퓨터의 관리 화면이 없습니다. 실행할 작업을 변경하려면 에이전트에게 요청한 뒤 에이전트가 보낸 내용을 확인하고 승인하세요."
   ],
   "network_is_already_made_try": [
     "The network is already made. Try again, or open the desk first.",
@@ -1937,7 +1937,7 @@
   ],
   "network_keeps_running_on_its": [
     "The network keeps running on its other nodes. This computer's part goes, in this order.",
-    "네트워크는 다른 노드들 위에서 계속 돌아갑니다. 이 컴퓨터가 맡던 부분만 이 순서대로 사라집니다."
+    "네트워크는 다른 노드에서 계속 실행됩니다. 이 컴퓨터가 맡은 부분만 아래 순서대로 제거합니다."
   ],
   "network_locked": [
     "{network} · locked",
@@ -1957,7 +1957,7 @@
   ],
   "network_no_longer_offers_it": [
     "{network} no longer offers it, so the default is used for now.",
-    "{network} 네트워크가 더는 제공하지 않아 지금은 기본을 씁니다."
+    "{network}에서 더 이상 제공하지 않아 기본 Spotlight를 사용합니다."
   ],
   "network_of_node_in_at": [
     "The network of the node in {at} isn't known: {why}",
@@ -1969,7 +1969,7 @@
   ],
   "network_still_counts_on_this": [
     "The network still counts on this node for a while. When that ends, the node stops by itself and the rest goes on. If you close this, the node keeps running, and you can finish when you come back.",
-    "네트워크가 아직 잠시 이 노드에 기댑니다. 그 시간이 끝나면 노드가 저절로 멈추고 나머지가 이어집니다. 창을 닫으면 노드는 켜진 채로 있고, 다시 열면 이어서 끝낼 수 있습니다."
+    "아직 네트워크에서 이 노드를 사용하고 있습니다. 사용이 끝나면 노드가 자동으로 중지되고 나머지 단계가 진행됩니다. 창을 닫아도 노드는 계속 실행됩니다. 나중에 창을 다시 열어 마무리할 수 있습니다."
   ],
   "networks": [
     "Networks",
@@ -1985,7 +1985,7 @@
   ],
   "networks_sidebar_down_one_side": [
     "The network's sidebar, down one side, opens its programs. Their windows open on one desk, to move, stack and split.",
-    "옆쪽에 네트워크의 사이드바가 있고, 거기서 프로그램을 엽니다. 창은 한 데스크에 열리고, 옮기고 겹치고 나눌 수 있습니다."
+    "사이드바에서 프로그램을 열면 한 데스크에 표시됩니다. 창을 옮기거나 탭으로 합치거나 나란히 열 수 있습니다."
   ],
   "networks_this_computer_has_joined": [
     "The networks this computer has joined. Choose one to see its nodes and settings.",
@@ -2017,7 +2017,7 @@
   ],
   "new_version_asks_for_more": [
     "The new version was not taken: it asks for more than Spotlight needs ({allows}). {goes_on}",
-    "새 버전은 Spotlight에 필요 없는 권한도 달라고 해서 받지 않았습니다({allows}). {goes_on}"
+    "새 버전이 Spotlight에 필요하지 않은 권한({allows})까지 요청해 적용하지 않았습니다. {goes_on}"
   ],
   "new_version_did_not_open": [
     "The new version did not open. {goes_on}",
@@ -2025,7 +2025,7 @@
   ],
   "new_version_was_not_taken": [
     "The new version was not taken: it wants to write to the network. {goes_on}",
-    "새 버전은 네트워크에 글을 쓰려고 해서 받지 않았습니다. {goes_on}"
+    "새 버전이 네트워크에 쓰기 권한을 요청해 적용하지 않았습니다. {goes_on}"
   ],
   "new_versions": [
     "New versions",
@@ -2033,7 +2033,7 @@
   ],
   "new_versions_come_straight_from": [
     "New versions come straight from {network}, with no app update.",
-    "새 버전은 {network}에서 바로 옵니다. 앱을 업데이트하지 않아도 됩니다."
+    "새 버전은 {network}에서 직접 받습니다. 앱을 따로 업데이트할 필요가 없습니다."
   ],
   "new_window": [
     "New window",
@@ -2049,11 +2049,11 @@
   ],
   "next_keys_you_press_are": [
     "The next keys you press are it. Esc stops.",
-    "다음에 누르는 키로 정합니다. Esc는 취소입니다."
+    "다음에 누르는 키가 단축키로 지정됩니다. 취소하려면 Esc를 누르세요."
   ],
   "next_page_shows_every_step": [
     "The next page shows every step before anything happens.",
-    "다음 화면에서 무엇이든 일어나기 전에 모든 단계를 보여 드립니다."
+    "시작하기 전에 다음 화면에서 모든 단계를 확인할 수 있습니다."
   ],
   "next_tab": [
     "Next tab",
@@ -2073,19 +2073,19 @@
   ],
   "no_answer_comes_while_networks": [
     "No answer comes while the network's other nodes are off.",
-    "네트워크의 다른 노드가 꺼져 있으면 답이 오지 않습니다."
+    "다른 노드가 꺼져 있으면 응답을 받을 수 없습니다."
   ],
   "no_cisco_build_for_arch": [
     "no Cisco build for {arch}",
-    "Cisco가 {arch}용으로 만든 것이 없습니다"
+    "Cisco에서 {arch}용 버전을 제공하지 않습니다"
   ],
   "no_errors_whole_log_was": [
     "No errors. The whole log was searched.",
-    "오류가 없습니다. 로그의 처음까지 모두 찾았습니다."
+    "로그 전체에서 오류를 찾지 못했습니다."
   ],
   "no_halo_runs_on_this": [
     "No halo runs on this computer.",
-    "이 컴퓨터에서는 halo가 돌지 않습니다."
+    "이 컴퓨터에서 halo가 실행 중이 아닙니다."
   ],
   "no_key": [
     "No key",
@@ -2101,7 +2101,7 @@
   ],
   "no_line_kept_holds_that": [
     "No line kept holds that. The whole log was searched.",
-    "찾는 줄이 없습니다. 로그의 처음까지 모두 찾았습니다."
+    "로그 전체에 일치하는 항목이 없습니다."
   ],
   "no_lines_yet": [
     "No lines yet",
@@ -2125,15 +2125,15 @@
   ],
   "no_screen_from_network_may": [
     "No screen from {network} may use your camera or microphone. One that needs them asks you first, and what you allow is listed here.",
-    "카메라나 마이크를 허용한 {network} 화면이 없습니다. 필요한 화면이 먼저 물어보고, 허용하면 여기에 보입니다."
+    "{network}에서 카메라나 마이크 사용을 허용한 화면이 없습니다. 사용 요청을 허용하면 해당 화면이 여기에 표시됩니다."
   ],
   "no_session_is_allowed_yet": [
     "No session is allowed yet. A session you allow shows here, and Revoke stops it from its next request.",
-    "아직 허용한 세션이 없습니다. 허용한 세션은 여기에 보이고, 권한 취소를 누르면 다음 요청부터 막힙니다."
+    "아직 허용한 세션이 없습니다. 세션을 허용하면 여기에 표시됩니다. ‘권한 취소’를 누르면 다음 요청부터 차단됩니다."
   ],
   "no_warnings_or_errors_whole": [
     "No warnings or errors. The whole log was searched.",
-    "경고도 오류도 없습니다. 로그의 처음까지 모두 찾았습니다."
+    "로그 전체에 경고나 오류가 없습니다."
   ],
   "no_windows_open": [
     "No windows open",
@@ -2157,7 +2157,7 @@
   ],
   "node_could_not_be_taken": [
     "The node could not be taken off this computer.",
-    "노드를 이 컴퓨터에서 없애지 못했습니다."
+    "이 컴퓨터에서 노드를 제거하지 못했습니다."
   ],
   "node_did_not_start_why": [
     "The node did not start: {why}",
@@ -2169,7 +2169,7 @@
   ],
   "node_doesnt_answer": [
     "The node doesn’t answer",
-    "노드가 답하지 않습니다"
+    "노드가 응답하지 않습니다"
   ],
   "node_drawn_in_characters": [
     "A node, drawn in characters.",
@@ -2205,7 +2205,7 @@
   ],
   "node_says_whether_this_key": [
     "The node says whether this key has one",
-    "이 키에 계정이 있는지 노드가 알려 줍니다"
+    "노드에서 이 키에 연결된 계정이 있는지 확인합니다"
   ],
   "node_status": [
     "Node status",
@@ -2225,7 +2225,7 @@
   ],
   "node_would_not_go_so": [
     "The node would not go, so it and its files may stay on this computer.",
-    "노드가 지워지지 않아서, 노드와 그 파일이 이 컴퓨터에 남을 수 있습니다."
+    "노드 삭제에 실패해 이 컴퓨터에 노드와 관련 파일이 남아 있을 수 있습니다."
   ],
   "node_you_started_with_ducktape": [
     "A node you started with ducktape run, like a server that is always on.",
@@ -2329,7 +2329,7 @@
   ],
   "on_device_already_signed_in": [
     "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four.",
-    "이미 로그인된 기기에서 계정 메뉴를 열고 \"기기 추가…\"를 고른 뒤 코드를 입력하세요. 같은 네 자리·네 자리가 보일 때만 그 기기에서 승인하세요."
+    "이미 로그인한 기기의 계정 메뉴에서 ‘기기 추가…’를 선택하고 코드를 입력하세요. 두 기기에 표시된 네 자리 코드 두 개가 모두 같을 때만 로그인한 기기에서 승인하세요."
   ],
   "on_device_already_signed_in_to": [
     "On a device already signed in to {network}",
@@ -2337,7 +2337,7 @@
   ],
   "on_ducktape_downloads_every_program": [
     "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.",
-    "켜면 Ducktape가 모든 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 노드를 믿고 노드가 보여 주는 것만 불러옵니다."
+    "켜면 Ducktape가 프로그램을 모두 내려받아 직접 검증합니다. 끄면 노드를 신뢰하고 노드가 표시하는 내용만 불러옵니다."
   ],
   "on_in_text": [
     "on",
@@ -2361,7 +2361,7 @@
   ],
   "one_before_it_goes_on": [
     "The one before it goes on.",
-    "이전 버전을 그대로 씁니다."
+    "이전 버전을 계속 사용합니다."
   ],
   "one_line_adds_a_server": [
     "One line pasted in its terminal adds a server.",
@@ -2385,7 +2385,7 @@
   ],
   "only_this_computer_lets_devices_in": [
     "Only this {device} can let a device in for now. Add your phone before you leave home, and out there you can let the next one in from the phone.",
-    "지금은 이 {device}에서만 새 기기를 승인할 수 있습니다. 나가기 전에 휴대폰을 추가해 두면, 밖에서는 휴대폰으로 다음 기기를 승인할 수 있습니다."
+    "지금은 이 {device}에서만 새 기기를 승인할 수 있습니다. 외출 전에 휴대폰을 추가해 두면 밖에서도 휴대폰으로 새 기기를 승인할 수 있습니다."
   ],
   "open": [
     "Open",
@@ -2465,7 +2465,7 @@
   ],
   "open_links_list_focus_and": [
     "Open links, list, focus and close the app's windows, find by name what you can see on your networks, and run Spotlight's actions, including the actions a screen open on this device offers. A screen's action is only as safe as that screen is trusted.",
-    "링크를 열고, 앱의 창을 나열·선택·닫고, 내 네트워크에서 내가 볼 수 있는 것을 이름으로 찾고, 이 기기에 떠 있는 화면이 내놓은 행동을 포함한 Spotlight 동작을 실행합니다. 화면의 행동은 그 화면을 믿는 만큼만 안전합니다."
+    "링크를 열고 앱의 창 목록을 보거나 창을 선택하고 닫을 수 있습니다. 참여 중인 네트워크에서 볼 수 있는 항목을 이름으로 검색하고 Spotlight 동작도 실행합니다. 이 기기에서 열린 화면이 제공하는 동작도 포함되므로 신뢰할 수 있는 화면인지 확인하세요."
   ],
   "open_log": [
     "Open log",
@@ -2513,7 +2513,7 @@
   ],
   "open_to_outside_by_itself": [
     "Open to the outside by itself",
-    "밖에서 바로 들어올 수 있습니다"
+    "외부에서 직접 접속할 수 있습니다"
   ],
   "open_window": [
     "Open window",
@@ -2537,11 +2537,11 @@
   ],
   "opening_this_devices_key_did_not": [
     "Opening this device's key did not finish.",
-    "이 기기의 키를 여는 일이 끝나지 않았습니다."
+    "기기 키를 여는 도중에 중단됐습니다."
   ],
   "opens_ducktape_without_window_when": [
     "Opens Ducktape without a window when you log in, so a node that stopped while it was closed runs again.",
-    "로그인하면 창 없이 Ducktape를 열어, 앱이 닫혀 있는 동안 멈춘 노드가 다시 돌아가게 합니다."
+    "로그인하면 창을 띄우지 않고 Ducktape를 실행합니다. 앱이 닫혀 있는 동안 중지된 노드가 다시 시작됩니다."
   ],
   "opens_new_tab_next_to": [
     "{n} opens a new tab next to the one you are in: type part of a program's name, pick it with ↑↓ and open it with ↵.",
@@ -2553,7 +2553,7 @@
   ],
   "or_double_click_on_title": [
     "{alone} or a double-click on a title bar shows only that window; again brings the others back beside it.",
-    "{alone, particle, 이나/나} 제목 막대 두 번 누르기는 그 창만 보여 주고, 한 번 더 하면 나머지가 옆에 돌아옵니다."
+    "{alone, particle, 이나/나} 제목 막대를 두 번 누르는 동작으로 해당 창만 볼 수 있습니다. 같은 동작을 반복하면 다른 창도 함께 보입니다."
   ],
   "or_make_shortcut_for_this": [
     "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens Search.",
@@ -2577,11 +2577,11 @@
   ],
   "other_networks_keep_showing_their": [
     "The other networks keep showing their link to this one until someone there closes it.",
-    "다른 네트워크에는 그쪽에서 누군가 닫을 때까지 이 네트워크와의 연결이 계속 보입니다."
+    "다른 네트워크에서는 직접 연결을 종료할 때까지 이 네트워크와의 연결이 계속 표시됩니다."
   ],
   "others_may_be_left_without": [
     "The others may be left without this node, and their network may stop.",
-    "남은 사람들은 이 노드 없이 남고, 그 네트워크가 멈출 수 있습니다."
+    "다른 사용자도 이 노드를 사용할 수 없게 되고 네트워크가 중단될 수 있습니다."
   ],
   "outside_sessions": [
     "Outside sessions",
@@ -2593,11 +2593,11 @@
   ],
   "part_of_it_could_not": [
     "A part of it could not be looked up, so that part stays on this computer.",
-    "찾지 못한 것이 있습니다. 그것은 이 컴퓨터에 남습니다."
+    "조회하지 못한 항목은 이 컴퓨터에 남습니다."
   ],
   "part_of_it_could_not_be": [
     "A part of it could not be deleted. Press {again} once its reason is gone.",
-    "지우지 못한 것이 있습니다. 이유가 해소되면 ‘{again}’를 누르세요."
+    "일부 항목을 삭제하지 못했습니다. 원인을 해결한 뒤 ‘{again}’를 누르세요."
   ],
   "passkey": [
     "Passkey",
@@ -2617,7 +2617,7 @@
   ],
   "paste_this_to_agent_where": [
     "Paste this to the agent: where the gateway is, how to ask for access, and every request it can send.",
-    "이것을 에이전트에게 붙여 넣으세요. 게이트웨이 위치, 권한을 요청하는 법, 보낼 수 있는 모든 요청이 들어 있습니다."
+    "아래 내용을 복사해 에이전트에게 보내세요. 게이트웨이 위치와 접근 권한 요청 방법, 가능한 모든 요청이 포함돼 있습니다."
   ],
   "peak": [
     "Peak",
@@ -2649,7 +2649,7 @@
   ],
   "point_camera_or_paste_link": [
     "Phone: install Ducktape, then point the camera at this. Computer: copy the link and paste it into Ducktape there.",
-    "휴대폰은 Ducktape를 설치한 뒤 카메라로 비추세요. 컴퓨터는 링크를 복사해 그 컴퓨터의 Ducktape에 붙여 넣으세요."
+    "휴대폰에서는 Ducktape를 설치한 뒤 카메라로 코드를 비추세요. 컴퓨터에서는 링크를 복사해 해당 컴퓨터의 Ducktape에 붙여 넣으세요."
   ],
   "pop_ups_on_your_desktop": [
     "Pop-ups on your desktop. Off: notifications still collect in Notifications, without a pop-up.",
@@ -2661,7 +2661,7 @@
   ],
   "press_chord_to_find_things": [
     "Press {chord} to find things on all your networks or ask an agent.",
-    "{chord} 창에서 모든 네트워크를 한 번에 찾아보고 에이전트에게 물어볼 수도 있습니다."
+    "모든 네트워크에서 검색하거나 에이전트에게 질문하려면 다음을 누르세요: {chord}"
   ],
   "press_keys": [
     "Press keys…",
@@ -2693,7 +2693,7 @@
   ],
   "press_to_change_it": [
     "Press to change it",
-    "누르면 바꿉니다"
+    "눌러서 변경"
   ],
   "previous_tab": [
     "Previous tab",
@@ -2737,7 +2737,7 @@
   ],
   "programs_in_bar_across_top": [
     "Programs in a bar across the top. Their windows open on one desk, to move, stack and split.",
-    "프로그램이 위쪽 막대에 놓입니다. 창은 한 데스크에 열리고, 옮기고 겹치고 나눌 수 있습니다."
+    "위쪽 막대에 프로그램 목록이 표시됩니다. 한 데스크에서 창을 옮기거나 탭으로 합치거나 나란히 열 수 있습니다."
   ],
   "programs_you_allowed": [
     "programs you allowed",
@@ -2769,7 +2769,7 @@
   ],
   "quit_that_one_and_this": [
     "Quit that one and this one opens by itself.",
-    "그쪽을 종료하면 이쪽이 저절로 열립니다."
+    "먼저 실행한 Ducktape를 종료하면 이 창이 자동으로 열립니다."
   ],
   "reaching_dots": [
     "Reaching {reaching}…",
@@ -2777,11 +2777,11 @@
   ],
   "reaching_reaching": [
     "Reaching {reaching}",
-    "{reaching}에 닿는 중"
+    "{reaching}에 연결하는 중"
   ],
   "read_on_each_frame_this": [
     "Read on each frame this window draws, and the OS's regions when it opened and on Read regions again.",
-    "이 창이 그릴 때마다 읽고, OS 영역은 창이 열릴 때와 영역 다시 읽기를 누를 때 읽습니다."
+    "창을 그릴 때마다 갱신됩니다. 운영체제의 메모리 영역은 창을 열거나 ‘영역 다시 읽기’를 누를 때 갱신됩니다."
   ],
   "read_regions_again": [
     "Read regions again",
@@ -2809,7 +2809,7 @@
   ],
   "reading_what_this_touches_nothing": [
     "Reading what this touches. Nothing changes yet.",
-    "무엇이 영향을 받는지 읽는 중입니다. 아직 아무것도 바뀌지 않습니다."
+    "영향을 받는 항목을 확인하고 있습니다. 아직 변경된 내용은 없습니다."
   ],
   "reason_why": [
     "Reason: {why}",
@@ -2901,7 +2901,7 @@
   ],
   "remove_screen": [
     "Remove {screen}",
-    "{screen} 허용 제거"
+    "{screen} 사용 권한 해제"
   ],
   "remove_this_computers_key": [
     "Remove this computer's key",
@@ -2913,7 +2913,7 @@
   ],
   "removed_from": [
     "Removed from {network}",
-    "{network}에서 빠졌습니다"
+    "{network}에서 이 컴퓨터가 제거됐습니다"
   ],
   "removed_key_for_name": [
     "Removed the key for {name}",
@@ -3021,7 +3021,7 @@
   ],
   "screens_from_network_you_have": [
     "Screens from {network} you have allowed. Remove one and it stops at once, and asks again the next time it needs them.",
-    "허용한 {network} 화면입니다. 제거하면 바로 멈추고, 다음에 필요할 때 다시 물어봅니다."
+    "{network}에서 사용을 허용한 화면입니다. 목록에서 제거하면 즉시 사용이 중지되고 다음에 다시 권한을 요청합니다."
   ],
   "search": [
     "Search",
@@ -3069,7 +3069,7 @@
   ],
   "second_launch_of_ducktape_cant": [
     "A second launch of Ducktape can't hand over to this one: {why}",
-    "두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다: {why}"
+    "새로 실행한 Ducktape에서 기존 앱으로 요청을 전달하지 못했습니다: {why}"
   ],
   "seconds_ago_short": [
     "{count}s",
@@ -3089,7 +3089,7 @@
   ],
   "sessions_outside_app_cant_reach": [
     "Sessions outside the app can't reach it: {why}",
-    "앱 밖의 세션이 앱에 닿지 못합니다: {why}"
+    "외부 세션에서 앱에 연결할 수 없습니다: {why}"
   ],
   "set_up_new_node": [
     "Set up a new node",
@@ -3113,7 +3113,7 @@
   ],
   "settings_shortcuts_changes_any_of": [
     "Settings, Shortcuts changes any of them but the last ones, and has those of each program.",
-    "설정의 단축키에서 바꿀 수 있습니다. 마지막 몇 개만 정해져 있고, 프로그램마다 따로 쓰는 단축키도 거기에 있습니다."
+    "마지막에 표시된 고정 단축키를 제외하면 설정 › 단축키에서 변경할 수 있습니다. 프로그램별 단축키도 여기서 확인하세요."
   ],
   "setup_code": [
     "Setup code",
@@ -3121,7 +3121,7 @@
   ],
   "shift_click_programs_name_or": [
     "Shift-click a program's name, or press Shift+{key} on it, to show it in place of the window you are in.",
-    "프로그램 이름을 Shift와 함께 누르거나, 이름 위에서 Shift+{key, particle, 을/를} 누르면 지금 창 대신 보여 줍니다."
+    "Shift를 누른 채 프로그램 이름을 클릭하거나 이름 위에서 Shift+{key, particle, 을/를} 누르면 현재 창을 대체합니다."
   ],
   "shift_key_shows_it_in": [
     "Shift+{key} shows it in place of this window",
@@ -3169,7 +3169,7 @@
   ],
   "shows_performance_counters_and_adds": [
     "Shows performance counters, and adds Memory to the account menu: how much memory each part of the app uses.",
-    "성능 카운터를 보여 주고, 계정 메뉴에 메모리 항목을 더해 앱의 각 부분이 메모리를 얼마나 쓰는지 보여 줍니다."
+    "성능 지표를 표시합니다. 계정 메뉴에 ‘메모리’가 추가돼 앱의 각 부분이 사용하는 메모리를 확인할 수 있습니다."
   ],
   "side_buttons": [
     "Side buttons",
@@ -3193,7 +3193,7 @@
   ],
   "signed_by_this_device_network": [
     "Signed by this device; the network gives it a number",
-    "이 기기가 서명하고, 네트워크가 번호를 줍니다"
+    "이 기기에서 서명하면 네트워크가 계정 번호를 부여합니다"
   ],
   "signed_in_with_this_devices_key": [
     "Signed in with this device's key",
@@ -3237,7 +3237,7 @@
   ],
   "spotlight_you_pick_here_opens": [
     "The Spotlight you pick here opens on all your computers.",
-    "여기서 고른 Spotlight는 내가 쓰는 모든 컴퓨터에서 열립니다."
+    "선택한 Spotlight는 사용 중인 모든 컴퓨터에 적용됩니다."
   ],
   "stable": [
     "Stable",
@@ -3245,7 +3245,7 @@
   ],
   "stable_gets_each_release_development": [
     "Stable gets each release. Development gets the newest changes, built as they land.",
-    "안정 채널은 릴리스마다 받습니다. 개발 채널은 가장 새로운 변경을 들어오는 대로 빌드해 받습니다."
+    "안정 채널에서는 정식 출시 버전을 받습니다. 개발 채널에서는 최신 변경 사항이 반영될 때마다 새 빌드를 받습니다."
   ],
   "standard": [
     "Standard",
@@ -3289,7 +3289,7 @@
   ],
   "step_was_refused_so_nothing": [
     "A step was refused, so nothing after it ran. Press {again} once its reason is gone.",
-    "거절된 단계가 있어 그 뒤는 실행하지 않았습니다. 이유가 해소되면 ‘{again}’를 누르세요."
+    "요청이 거절돼 이후 단계는 실행하지 않았습니다. 원인을 해결한 뒤 ‘{again}’를 누르세요."
   ],
   "stop": [
     "Stop",
@@ -3309,7 +3309,7 @@
   ],
   "stop_node_in_shown_too": [
     "Stop the node in {shown} too; its folder stays. The network it ran may stop for everyone.",
-    "{shown}의 노드도 멈춥니다. 폴더는 그대로 남습니다. 이 노드로 돌아가던 네트워크는 모두에게 멈출 수 있습니다."
+    "{shown}의 노드도 중지합니다. 폴더는 유지됩니다. 이 노드가 운영하던 네트워크 전체가 중단될 수 있습니다."
   ],
   "stop_node_its_folder_stays": [
     "Stop the node; its folder stays",
@@ -3321,19 +3321,19 @@
   ],
   "stopped_because_one_step_could": [
     "Stopped, because one step could not be confirmed. Press {again} and it is checked first.",
-    "한 단계를 확인하지 못해 멈췄습니다. ‘{again}’를 누르면 먼저 확인합니다."
+    "한 단계의 완료 여부를 확인하지 못해 중단했습니다. ‘{again}’를 누르면 해당 단계부터 확인합니다."
   ],
   "stopped_by_itself": [
     "Stopped by itself",
-    "스스로 멈췄습니다"
+    "자동으로 중지됨"
   ],
   "stopped_by_you": [
     "Stopped by you",
-    "내가 멈춤"
+    "직접 중지함"
   ],
   "stopped_network_hasnt_listed_it": [
     "Stopped: {network} hasn't listed it",
-    "멈춤: {network, particle, 이/가} 올려 주지 않았습니다"
+    "중지됨: {network, particle, 이/가} 이 컴퓨터를 등록하지 않았습니다"
   ],
   "stopped_on_error": [
     "Stopped on an error",
@@ -3345,7 +3345,7 @@
   ],
   "stopping_it_now_can_stop": [
     "Stopping it now can stop the network for everyone.",
-    "지금 멈추면 네트워크가 모두에게 멈출 수 있습니다."
+    "지금 중지하면 네트워크 전체가 중단될 수 있습니다."
   ],
   "svg_rasters": [
     "SVG RASTERS",
@@ -3369,15 +3369,15 @@
   ],
   "system_does_not_hand_key": [
     "The system does not hand {key} over from another app. Try other keys.",
-    "{key}: 다른 앱에 있을 때는 시스템이 넘겨주지 않는 키입니다. 다른 키를 써 보세요."
+    "{key}: 다른 앱을 사용하는 동안에는 운영체제에서 이 키를 전달하지 않습니다. 다른 키를 선택하세요."
   ],
   "system_handed_it_over": [
     "The system handed it over",
-    "시스템이 넘겨주었습니다"
+    "시스템에서 키를 받았습니다"
   ],
   "system_holds_this_devices_key": [
     "The system holds this device's key and didn't hand it over.",
-    "시스템이 이 기기의 키를 가지고 있지만 넘겨주지 않았습니다."
+    "시스템에 이 기기의 키가 있지만 가져오지 못했습니다."
   ],
   "systems_key_store_holds_more": [
     "The system's key store holds more than one {service} key for this network, so none is used. Remove the one this device doesn't use, then try again.",
@@ -3393,11 +3393,11 @@
   ],
   "tab_there_or_key_switches_to_ask": [
     "Tab there, or {ask}, switches it to Ask: what you type goes to an agent, and the conversation opens.",
-    "거기서 Tab이나 {ask, particle, 을/를} 누르면 묻기로 바뀌어, 입력한 내용이 에이전트에게 가고, 그 대화가 열립니다."
+    "검색창에서 Tab이나 {ask, particle, 을/를} 누르면 묻기 모드로 바뀝니다. 질문을 보내면 에이전트와의 대화가 열립니다."
   ],
   "tab_there_switches_it_to": [
     "Tab there switches it to Ask: what you type goes to an agent, and the conversation opens.",
-    "거기서 Tab을 누르면 묻기로 바뀌어, 입력한 내용이 에이전트에게 가고, 그 대화가 열립니다."
+    "검색창에서 Tab을 누르면 묻기 모드로 바뀝니다. 질문을 보내면 에이전트와의 대화가 열립니다."
   ],
   "take_this_computer_out_of": [
     "Take this computer out of the network",
@@ -3457,7 +3457,7 @@
   ],
   "they_come_in_with_their_own": [
     "They come in with an account of their own.",
-    "자기 계정으로 들어옵니다."
+    "초대받은 사람은 별도 계정으로 참여합니다."
   ],
   "this_computer": [
     "This computer",
@@ -3473,19 +3473,19 @@
   ],
   "this_computer_did_not_give": [
     "This computer did not give Ducktape the key {chord}, so it does not open Search. Choose another in Settings, Shortcuts.",
-    "이 컴퓨터가 Ducktape에 {chord} 키를 내주지 않아 검색을 열지 못합니다. 설정의 단축키에서 다른 키로 바꿔 주세요."
+    "{chord} 키로 검색을 열 수 없습니다. 설정 › 단축키에서 다른 키를 선택하세요."
   ],
   "this_computer_does_not_keep": [
     "This computer isn't one of those that keep this network, and only those make its invites.",
-    "이 컴퓨터는 이 네트워크를 지키는 컴퓨터가 아닙니다. 초대장은 네트워크를 지키는 컴퓨터만 만들 수 있습니다."
+    "이 네트워크의 검증을 담당하는 컴퓨터에서만 초대장을 만들 수 있습니다. 이 컴퓨터는 검증을 담당하지 않습니다."
   ],
   "this_computer_doesnt_let_app": [
     "This computer doesn't let the app delete it. Check the folder's permissions.",
-    "이 컴퓨터가 앱이 지우는 것을 막았습니다. 폴더의 권한을 확인해 주세요."
+    "앱에 삭제 권한이 없습니다. 폴더 권한을 확인하세요."
   ],
   "this_computer_has_internet_address": [
     "This computer has an internet address of its own, so no router is asked. A firewall has to let UDP {port} in.",
-    "이 컴퓨터는 자기 인터넷 주소가 있어 공유기에 묻지 않습니다. 방화벽을 쓰면 UDP {port}번을 열어 주세요."
+    "이 컴퓨터에 공인 주소가 있어 공유기에 외부 접속 허용을 요청하지 않습니다. 방화벽을 사용한다면 UDP {port}번 포트를 열어 주세요."
   ],
   "this_computer_has_joined_no": [
     "This computer has joined no network yet.",
@@ -3493,11 +3493,11 @@
   ],
   "this_computer_is_not_in": [
     "This computer is not in {network}, so it uses the default for now. Once it is, it changes to this one.",
-    "이 컴퓨터가 {network}에 들어가 있지 않아 지금은 기본을 씁니다. 들어가면 이것으로 바뀝니다."
+    "이 컴퓨터가 {network}에 참여하지 않아 기본 Spotlight를 사용합니다. 참여하면 선택한 Spotlight로 전환됩니다."
   ],
   "this_computer_is_off_the_list": [
     "This computer is off {network}'s list, so it does nothing there. Add it again and it comes back as a new computer: what it may do has to be switched on again.",
-    "{network}의 목록에서 이 컴퓨터가 빠져서 지금은 아무 일도 하지 않습니다. 다시 넣으면 새 컴퓨터로 들어가므로, 맡길 일은 다시 켜야 합니다."
+    "이 컴퓨터가 {network} 목록에서 삭제돼 작업을 수행하지 않습니다. 다시 추가하면 새 컴퓨터로 등록되므로 작업 권한을 다시 설정해야 합니다."
   ],
   "this_computer_keeps_node_but": [
     "This computer keeps a node, but which network it belongs to can't be told.",
@@ -3505,7 +3505,7 @@
   ],
   "this_computer_keeps_only_key": [
     "This computer keeps the only key of your account on {name}. Once it is deleted, nobody can use that account again.",
-    "{name}에서 쓰는 내 계정의 유일한 키가 이 컴퓨터에 있습니다. 지우면 그 계정은 누구도 다시 쓸 수 없습니다."
+    "이 컴퓨터에는 {name}에서 사용하는 계정의 유일한 키가 있습니다. 삭제하면 누구도 이 계정을 다시 사용할 수 없습니다."
   ],
   "this_computers_clock_does_not": [
     "This computer's clock does not read: {why}",
@@ -3521,7 +3521,7 @@
   ],
   "this_computers_halo_for_this": [
     "This computer's halo for this network isn't running. Open the network from Search with its halo on, so this computer can leave it.",
-    "이 네트워크에서 쓰는 이 컴퓨터의 halo가 돌고 있지 않습니다. 검색에서 이 네트워크를 열고 halo를 켜 두어야 이 컴퓨터가 네트워크에서 빠질 수 있습니다."
+    "이 컴퓨터에서 해당 네트워크의 halo가 실행 중이 아닙니다. 네트워크에서 나가려면 검색에서 이 네트워크를 열고 halo를 켜 두세요."
   ],
   "this_computers_key_store_refused": [
     "This computer's key store refused: {error}",
@@ -3529,15 +3529,15 @@
   ],
   "this_computers_network_node_didnt": [
     "This computer's {network} node didn't say which halo it runs",
-    "이 컴퓨터의 {network} 노드가 어떤 halo를 돌리는지 확인하지 못했습니다"
+    "이 컴퓨터의 {network} 노드에서 실행하는 halo를 확인하지 못했습니다"
   ],
   "this_computers_network_node_runs": [
     "This computer's {network} node runs it, also while the app is closed.",
-    "이 컴퓨터의 {network} 노드가 함께 돌립니다. 앱을 닫아도 계속 돕니다."
+    "이 컴퓨터의 {network} 노드와 함께 실행됩니다. 앱을 닫아도 계속 실행됩니다."
   ],
   "this_computers_network_node_runs_it": [
     "This computer's {network} node runs it.",
-    "이 컴퓨터의 {network} 노드가 함께 돌립니다."
+    "이 컴퓨터의 {network} 노드와 함께 실행됩니다."
   ],
   "this_computers_node": [
     "This computer's node",
@@ -3569,7 +3569,7 @@
   ],
   "this_device_has_your_key": [
     "This device has your key. The node refused to say which account it belongs to.",
-    "키는 이 기기에 있습니다. 노드가 그 키의 계정을 답하지 않았습니다."
+    "이 기기에 키가 있지만 노드에서 계정 정보 요청을 거부했습니다."
   ],
   "this_device_makes_founders_key": [
     "This device makes the founder's key and signs the network's first steps.",
@@ -3601,11 +3601,11 @@
   ],
   "this_devices_key_is_kept": [
     "This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.",
-    "이 기기의 키는 설치된 Ducktape가 Touch ID 뒤에 보관하고 있어, 이 빌드에서는 열 수 없습니다."
+    "설치된 Ducktape에서 Touch ID로 보호하는 키라 이 빌드에서는 열 수 없습니다."
   ],
   "this_devices_key_moved_behind": [
     "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.",
-    "이 기기의 키를 Touch ID 뒤로 옮겼지만, 로그인 키체인에 있던 사본에 옮겼다는 표시를 하지 못했습니다. 키는 두 곳에 안전하게 있습니다. 다시 시도해 여세요."
+    "기기 키에 Touch ID 보호를 적용했지만 로그인 키체인의 사본에 이전 완료 표시를 남기지 못했습니다. 키는 두 곳에 모두 안전하게 보관돼 있습니다. 다시 열어 보세요."
   ],
   "this_devices_key_needs_attention": [
     "This device's key needs attention: try again.",
@@ -3621,7 +3621,7 @@
   ],
   "this_is_different_network_also": [
     "This is a different network also called {network}. It gets its own key on this device.",
-    "이름이 같은 다른 {network} 네트워크입니다. 이 기기에서 따로 키를 받습니다."
+    "이름이 {network}인 다른 네트워크입니다. 이 기기에서도 별도 키를 사용합니다."
   ],
   "this_isnt_about_your_key": [
     "This isn't about your key.",
@@ -3641,11 +3641,11 @@
   ],
   "this_node_asks_for_model": [
     "This node asks for a model account the way older apps answered. Update the node, then start again.",
-    "이 노드는 예전 앱 방식으로 모델 계정을 묻습니다. 노드를 업데이트한 뒤 다시 시작하세요."
+    "이 노드가 이전 앱에서 쓰던 방식으로 모델 계정을 요청합니다. 노드를 업데이트한 뒤 다시 시작하세요."
   ],
   "this_node_runs_network_with": [
     "This node runs the network with others now, so it has to leave first.",
-    "이 노드는 지금 다른 노드들과 함께 네트워크를 돌리고 있어서, 먼저 네트워크에서 빠져야 합니다."
+    "이 노드는 다른 노드와 함께 네트워크를 운영하고 있습니다. 먼저 네트워크에서 나가야 합니다."
   ],
   "this_one_goes_by_number": [
     "This one goes by a number, and these keys give {gives}. Press keys like {like}.",
@@ -3661,11 +3661,11 @@
   ],
   "this_screen_moves_on_by": [
     "This screen moves on by itself.",
-    "이 화면은 저절로 넘어갑니다."
+    "자동으로 다음 화면으로 이동합니다."
   ],
   "this_screen_moves_on_when": [
     "This screen moves on when the browser answers",
-    "브라우저가 응답하면 이 화면이 넘어갑니다"
+    "브라우저가 응답하면 다음 화면으로 이동합니다"
   ],
   "this_secret_could_not_be": [
     "This secret could not be read: {error}",
@@ -3677,7 +3677,7 @@
   ],
   "this_spotlight_sees_what_you": [
     "This Spotlight sees what you search for, what was found, and the agents you can ask, on every network you are in. It never sees what you ask them, and cannot keep any of the rest or send it anywhere.",
-    "이 Spotlight는 내가 찾으려고 입력한 글자와, 들어가 있는 모든 네트워크에서 찾은 결과와 물어볼 수 있는 에이전트를 봅니다. 에이전트에게 묻는 말은 보지 못하고, 본 것을 저장하거나 밖으로 보낼 수도 없습니다."
+    "이 Spotlight는 검색어와 참여 중인 모든 네트워크의 검색 결과, 질문할 수 있는 에이전트 목록을 볼 수 있습니다. 에이전트에게 보낸 질문은 볼 수 없고, 검색 중에 본 정보를 저장하거나 외부로 보낼 수도 없습니다."
   ],
   "this_system_reports_no_figure": [
     "This system reports no figure for the app.",
@@ -3693,7 +3693,7 @@
   ],
   "this_window_is_on_network": [
     "This window is on {network}, not the console's network, so it stays out.",
-    "이 창은 기본 창과 다른 네트워크({network})의 것이라 따로 둡니다."
+    "이 창은 기본 창과 다른 네트워크({network})에 연결돼 있어 별도 창으로 유지됩니다."
   ],
   "this_window_state": [
     "this window, {state}",
@@ -3705,7 +3705,7 @@
   ],
   "tiles_down_left_edge_are": [
     "The tiles down the left edge are your networks: click one to switch to it, drop one on another to reorder them, and Add a network… and Manage networks… follow them.",
-    "왼쪽 가장자리의 타일이 내 네트워크입니다. 누르면 그 네트워크로 전환하고, 다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다."
+    "왼쪽 타일을 누르면 해당 네트워크로 전환됩니다. 순서를 바꾸려면 타일을 다른 타일 위로 끌어 놓으세요. 아래에는 ‘네트워크 추가…’와 ‘네트워크 관리…’가 있습니다."
   ],
   "time": [
     "Time",
@@ -3729,7 +3729,7 @@
   ],
   "trackpad_clicks_under_your_finger": [
     "The trackpad clicks under your finger at each place it passes as you drag something.",
-    "무언가를 끌어 옮길 때, 지나는 자리마다 트랙패드가 손끝에 딸깍거립니다."
+    "항목을 끌어 옮길 때 위치가 바뀔 때마다 트랙패드가 짧게 진동합니다."
   ],
   "try_again": [
     "Try again",
@@ -3745,7 +3745,7 @@
   ],
   "turned_off_it_stops_network": [
     "Turned off, it stops the network; lost, it takes the network along.",
-    "꺼 두면 네트워크도 멈추고, 이 컴퓨터를 잃으면 함께 사라집니다."
+    "이 컴퓨터를 끄면 네트워크도 중단됩니다. 컴퓨터를 잃어버리면 네트워크도 잃게 됩니다."
   ],
   "type_code_again": [
     "Type the code again",
@@ -3757,7 +3757,7 @@
   ],
   "under_way": [
     "under way",
-    "하는 중"
+    "진행 중"
   ],
   "undo": [
     "Undo",
@@ -3781,7 +3781,7 @@
   ],
   "until_i_turn_it_off": [
     "Until I turn it off",
-    "내가 끌 때까지"
+    "직접 끌 때까지"
   ],
   "until_tomorrow_morning": [
     "Until tomorrow morning",
@@ -3801,7 +3801,7 @@
   ],
   "update_could_not_be_saved": [
     "The update could not be saved ({reason}): this version keeps running",
-    "업데이트를 저장하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다"
+    "업데이트를 저장하지 못했습니다({reason}). 현재 버전으로 계속 실행합니다"
   ],
   "update_now": [
     "Update now",
@@ -3813,7 +3813,7 @@
   ],
   "updates_are_stopped_this_account": [
     "Updates are stopped: this account cannot write to the folder Ducktape is in. Move Ducktape to a folder of yours, such as Applications in your home folder, and open it from there",
-    "업데이트가 멈춰 있습니다. 이 계정은 Ducktape가 있는 폴더에 쓸 수 없습니다. 홈 폴더의 응용 프로그램처럼 쓸 수 있는 폴더로 옮겨 거기서 여십시오"
+    "설치 폴더에 쓰기 권한이 없어 업데이트가 중단됐습니다. Ducktape를 홈 폴더의 응용 프로그램 폴더처럼 쓰기 가능한 곳으로 옮긴 뒤 다시 여세요"
   ],
   "updates_are_stopped_until_ducktape": [
     "Updates are stopped until Ducktape is opened again ({reason})",
@@ -3905,7 +3905,7 @@
   ],
   "waiting_for_system_to_hand": [
     "Waiting for the system to hand it over",
-    "시스템이 넘겨주기를 기다리는 중"
+    "시스템에서 키를 받는 중"
   ],
   "waiting_for_you_to_sign": [
     "Waiting for you to sign in on the page",
@@ -3925,7 +3925,7 @@
   ],
   "went_back_from_failed_it": [
     "Went back from {failed}: it never came up",
-    "{failed}에서 되돌렸습니다. 끝내 시작되지 않았습니다"
+    "{failed} 버전이 시작되지 않아 이전 버전으로 되돌렸습니다"
   ],
   "what_and_why": [
     "{what}: {why}",
@@ -3937,7 +3937,7 @@
   ],
   "what_it_does_for_network": [
     "What it does for the network ends too, such as builds it runs and AI accounts signed in on it.",
-    "이 컴퓨터가 네트워크에서 맡던 일도 끝납니다. 여기서 돌던 빌드와 여기에 로그인한 AI 계정이 그렇습니다."
+    "이 컴퓨터에서 진행 중인 빌드 등 네트워크 작업도 종료됩니다. 이 컴퓨터에 로그인한 AI 계정도 네트워크에서 더 이상 사용할 수 없습니다."
   ],
   "what_runs_here": [
     "What runs here",
@@ -3945,15 +3945,15 @@
   ],
   "what_session_is_allowed": [
     "What a session is allowed",
-    "세션에 허용되는 것"
+    "세션 권한"
   ],
   "what_should_people_call_you": [
     "What should people call you?",
-    "사람들이 나를 뭐라고 부를까요?"
+    "어떤 이름을 사용할까요?"
   ],
   "what_was_asked_of_node": [
     "what was asked of the node in {named} did not finish",
-    "{named}의 노드에 시킨 일을 마치지 못했습니다."
+    "{named}의 노드에 요청한 작업이 완료되지 않았습니다."
   ],
   "when_you_click_another_networks": [
     "When you click another network's notification",
@@ -3961,7 +3961,7 @@
   ],
   "where_agent_reaches_app_it": [
     "Where the agent reaches the app. It is there while the app runs.",
-    "에이전트가 앱에 닿는 곳입니다. 앱이 실행되는 동안 있습니다."
+    "에이전트가 앱에 연결할 때 쓰는 주소입니다. 앱을 실행하는 동안만 사용할 수 있습니다."
   ],
   "where_app_itself_is_could": [
     "Where the app itself is could not be read: {error}",
@@ -3973,11 +3973,11 @@
   ],
   "where_one_doesnt_forward_udp": [
     "Where one doesn't, forward UDP {port} to this computer in your router's settings.",
-    "이어지지 않는 곳이 있으면 공유기 설정에서 UDP {port}번을 이 컴퓨터로 보내 주세요."
+    "연결되지 않으면 공유기에서 UDP {port}번 포트를 이 컴퓨터로 전달하도록 설정하세요."
   ],
   "where_will_it_run": [
     "Where will it run?",
-    "어디서 돌릴까요?"
+    "어디에서 실행할까요?"
   ],
   "where_window_has_no_tabs": [
     "Where a window has no tabs, a window by its place.",
@@ -3989,7 +3989,7 @@
   ],
   "whether_network_still_counts_on": [
     "Whether the network still counts on this computer's node could not be read.",
-    "네트워크가 이 컴퓨터의 노드에 아직 기대고 있는지 읽지 못했습니다."
+    "네트워크가 아직 이 컴퓨터의 노드를 사용하는지 확인하지 못했습니다."
   ],
   "whether_pop_ups_show_while": [
     "Whether pop-ups show while you are using Ducktape. A pop-up about the window you are looking at never shows.",
@@ -3997,15 +3997,15 @@
   ],
   "whether_that_network_opens_in": [
     "Whether that network opens in this window or in a new one. Point at a pop-up and a button offers the other way. If that network already has a window, that window comes forward.",
-    "그 네트워크를 지금 창에서 열지, 새 창으로 열지 정합니다. 팝업에 마우스를 올리면 나머지 방법이 버튼으로 나옵니다. 그 네트워크의 창이 이미 있으면 그 창이 앞으로 나옵니다."
+    "알림을 눌렀을 때 해당 네트워크를 열 창을 선택하세요. 현재 창과 새 창 중 하나를 고를 수 있습니다. 팝업에 마우스를 올리면 다른 방식으로 여는 버튼이 나타납니다. 이미 열려 있는 네트워크라면 해당 창이 앞으로 나옵니다."
   ],
   "whether_this_computer_is_still": [
     "Whether this computer is still in the network could not be read.",
-    "이 컴퓨터가 아직 네트워크에 들어 있는지 읽지 못했습니다."
+    "이 컴퓨터가 아직 네트워크에 참여 중인지 확인하지 못했습니다."
   ],
   "which_notifications_this_device_shows": [
     "Which notifications this device shows. Programs ask to notify you; these settings decide what appears.",
-    "이 기기가 보여 줄 알림입니다. 프로그램이 알림을 요청하면, 무엇을 보여 줄지는 이 설정이 정합니다."
+    "프로그램에서 요청한 알림 중 이 기기에 표시할 알림을 선택하세요."
   ],
   "while_ducktape_is_closed": [
     "While Ducktape is closed",
@@ -4037,11 +4037,11 @@
   ],
   "who_has_not_heard_yet": [
     "{who} has not heard yet. If you go on, it keeps showing the link until someone there closes it.",
-    "{who}에는 아직 닿지 않았습니다. 그냥 넘어가면 그쪽에서 누군가 닫을 때까지 연결이 계속 보입니다."
+    "{who}에 아직 연결 종료 사실이 전달되지 않았습니다. 그대로 진행하면 상대 네트워크에서 직접 종료할 때까지 연결이 표시됩니다."
   ],
   "who_have_not_heard_yet": [
     "{who} have not heard yet. If you go on, they keep showing the link until someone there closes it.",
-    "{who}에는 아직 닿지 않았습니다. 그냥 넘어가면 그쪽에서 누군가 닫을 때까지 연결이 계속 보입니다."
+    "{who}에 아직 연결 종료 사실이 전달되지 않았습니다. 그대로 진행하면 상대 네트워크에서 직접 종료할 때까지 연결이 표시됩니다."
   ],
   "whose_is_left_with_none": [
     "{whose} is left with none",
@@ -4053,11 +4053,11 @@
   ],
   "why_if_this_computer_is": [
     "{why} If this computer is still in it, the network goes on listing it.",
-    "{why} 이 컴퓨터가 아직 들어 있다면, 네트워크 목록에 계속 남습니다."
+    "{why} 아직 네트워크에 등록된 컴퓨터라면 목록에 계속 남습니다."
   ],
   "why_if_this_node_still": [
     "{why} If this node still validates beside others, deleting it can stop the network for everyone, for good.",
-    "{why} 이 노드가 다른 검증인과 함께 네트워크를 돌리고 있다면, 지운 뒤에는 네트워크가 모두에게 영영 멈출 수 있습니다."
+    "{why} 이 노드가 아직 다른 노드와 함께 검증을 담당하고 있다면 삭제 시 네트워크 전체가 영구적으로 중단될 수 있습니다."
   ],
   "window": [
     "Window",
@@ -4085,7 +4085,7 @@
   ],
   "windows_open_in_one_place": [
     "Windows open in one place are tabs in its title bar. Click a tab to turn to its window, drag it along the bar to change their order, or drag it to a side to put it beside the others. {closes} Tabs with no room are listed by the + and a number after the last one.",
-    "한자리에 연 창은 그 자리의 제목 막대에 탭으로 나란히 보입니다. 탭을 누르면 그 창이 나오고, 막대를 따라 끌면 순서가 바뀌고, 끌어서 한쪽에 놓으면 나란히 놓입니다. {closes} 자리가 모자란 탭은 마지막 탭 옆의 +숫자를 누르면 나옵니다."
+    "같은 위치에서 연 창은 제목 막대에 탭으로 표시됩니다. 탭을 누르면 창이 열립니다. 제목 막대에서 탭을 끌면 순서가 바뀌고, 창 가장자리로 끌면 나란히 열립니다. {closes} 숨겨진 탭은 마지막 탭 옆의 +숫자를 눌러 확인하세요."
   ],
   "with_recovery_words_you_typed": [
     "With the recovery words you typed",
@@ -4117,7 +4117,7 @@
   ],
   "your_account_is_name_beside": [
     "Your account is the name beside everything you write on {network}. This device's key signs for it.",
-    "계정은 {network}에 내가 쓰는 모든 것 옆에 붙는 이름입니다. 이 기기의 키가 계정을 대신해 서명합니다."
+    "{network}에서 작성하는 모든 글에는 계정 이름이 표시됩니다. 서명에는 이 기기의 키를 사용합니다."
   ],
   "your_account_is_ready": [
     "Your account is ready. {what_ducktape_is} {lists}",
@@ -4129,7 +4129,7 @@
   ],
   "your_browser_asks_for_your": [
     "Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window.",
-    "브라우저가 패스키를 두 번 묻습니다. 패스키가 휴대폰에 있으면 그 창에서 휴대폰을 고르세요."
+    "브라우저에서 패스키를 두 번 요청합니다. 휴대폰에 패스키를 보관했다면 요청 창에서 휴대폰을 선택하세요."
   ],
   "your_computer_asks_for_less": [
     "Your computer asks for less motion, so everything keeps still.",
@@ -4145,7 +4145,7 @@
   ],
   "your_devices_outside_come_straight": [
     "Your devices outside come straight in at UDP {port}. A device this node doesn't know gets nothing.",
-    "밖에 있는 내 기기가 UDP {port}번으로 바로 들어옵니다. 모르는 기기는 아무것도 받지 못합니다."
+    "외부에 있는 내 기기는 UDP {port}번 포트로 직접 연결됩니다. 이 노드에서 인식하지 못하는 기기에는 아무 정보도 보내지 않습니다."
   ],
   "your_key_and_everything_on": [
     "Your key and everything on the network stay as they are.",
@@ -4157,11 +4157,11 @@
   ],
   "your_name_for_account_menu": [
     "{marks} your name, for the account menu; and the gear, for Ducktape's settings (appearance, notifications, networks).",
-    "{marks} 계정 메뉴를 여는 내 이름; Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴."
+    "{marks} 계정 메뉴를 여는 내 이름, Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴가 있습니다."
   ],
   "your_node_runs_apart_from": [
     "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.",
-    "노드는 Ducktape와 따로 돌아갑니다. 로그인하면 Ducktape가 창 없이 열리고, 노드가 멈춰 있으면 다시 시작합니다. 설정 › 네트워크에서 바꿀 수 있습니다."
+    "노드는 Ducktape와 별도로 실행됩니다. 로그인하면 창을 띄우지 않고 Ducktape가 열립니다. 노드가 중지된 상태라면 다시 시작됩니다. 설정 › 네트워크에서 변경할 수 있습니다."
   ],
   "your_other_devices": [
     "Your other devices",
@@ -4177,14 +4177,14 @@
   ],
   "your_router_isnt_asked": [
     "Your router isn't asked",
-    "공유기에 묻지 않습니다"
+    "공유기에 외부 접속 허용을 요청하지 않습니다"
   ],
   "your_router_opened_no_way": [
     "Your router opened no way in",
-    "공유기가 문을 열어 주지 않았습니다"
+    "공유기에서 외부 접속을 허용하지 않았습니다"
   ],
   "your_router_opened_way_in": [
     "Your router opened a way in from outside",
-    "공유기가 밖에서 들어오는 문을 열었습니다"
+    "공유기에서 외부 접속을 허용했습니다"
   ]
 }

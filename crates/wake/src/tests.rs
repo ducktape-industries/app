@@ -535,7 +535,7 @@ async fn a_ring_names_its_caller_and_an_end_what_it_ends_with_no_network_asked()
     let notice = opened(&items, &carried(43, What::Notice), "fr,ko-KR").await;
     assert_eq!(
         notice.body,
-        "새 소식이 있지만 내용이 함께 오지 않았고, 네트워크에서도 아직 받지 못했습니다."
+        "새 알림에 내용이 빠져 있고 네트워크에서도 아직 내용을 받지 못했습니다."
     );
 }
 

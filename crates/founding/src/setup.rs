@@ -202,7 +202,7 @@ mod tests {
         let untaken = heard(&answer).expect_err("a refusal");
         assert_eq!(
             untaken.said(Tongue::brought("ko")),
-            "노드가 받아들이지 않았습니다: not now"
+            "노드가 요청을 거부했습니다: not now"
         );
     }
 

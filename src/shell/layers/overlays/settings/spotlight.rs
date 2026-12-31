@@ -273,25 +273,25 @@ mod tests {
             says(&of_acme(true, None)),
             [
                 "New versions come straight from acme, with no app update.",
-                "새 버전은 acme에서 바로 옵니다. 앱을 업데이트하지 않아도 됩니다."
+                "새 버전은 acme에서 직접 받습니다. 앱을 따로 업데이트할 필요가 없습니다."
             ]
         );
         assert_eq!(
             says(&of_acme(false, Some(Hindered::Elsewhere))),
             [
                 "This computer is not in acme, so it uses the default for now. Once it is, it changes to this one.",
-                "이 컴퓨터가 acme에 들어가 있지 않아 지금은 기본을 씁니다. 들어가면 이것으로 바뀝니다."
+                "이 컴퓨터가 acme에 참여하지 않아 기본 Spotlight를 사용합니다. 참여하면 선택한 Spotlight로 전환됩니다."
             ]
         );
         assert_eq!(
             says(&of_acme(true, Some(Hindered::AsksFor(Capability::Op)))),
             [
                 "The new version was not taken: it wants to write to the network. The one before it goes on.",
-                "새 버전은 네트워크에 글을 쓰려고 해서 받지 않았습니다. 이전 버전을 그대로 씁니다."
+                "새 버전이 네트워크에 쓰기 권한을 요청해 적용하지 않았습니다. 이전 버전을 계속 사용합니다."
             ]
         );
         let [_, korean] = says(&of_acme(false, Some(Hindered::AsksFor(Capability::Op))));
-        assert!(korean.ends_with("지금은 기본을 씁니다."), "{korean}");
+        assert!(korean.ends_with("현재는 기본값을 사용합니다."), "{korean}");
     }
 
     /// Settings open on its Spotlight page, on a network that offers one.

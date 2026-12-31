@@ -404,7 +404,7 @@ fn why_a_view_is_not_there_is_said_in_both_languages() {
     use crate::backend::blobs::Fetch;
     let silent = Phrase::as_is("it did not answer");
     let fetched = [
-        (Fetch::Unreachable(silent), "연결되면 저절로 열립니다."),
+        (Fetch::Unreachable(silent), "연결되면 자동으로 열립니다."),
         (Fetch::NotHeld, "잠시 뒤 다시 시도하세요."),
     ];
     for (fetch, korean) in fetched {
