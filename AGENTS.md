@@ -213,6 +213,9 @@ change is staged out of `main`'s line.
 - An answer off a socket wakes a gpui test from such a thread too, so a session in a test asks no node:
   nothing answers whatever `still` (`crates/host/src/session/mod.rs`) reaches, its client included. A
   test whose node answers hands its session that node (`Session::status_through`, `client_through`).
+- To see what one reader asks, give that reader its own `Client::unanswered` at the step under test.
+  The roster worker can ask the same URL through the session's client even after gpui has parked
+  (`src/shell/entities/windows_tests.rs`, the second launch with an invite).
 - Tests that draw real pictures share the process's one graphics device and go one after another: a
   `WgpuHeadlessRenderer` keeps the device to its thread until it is dropped. A test that keeps textures of
   the device longer than its renderer holds a `gpui_wgpu::HeadlessTurn` of its own, as `rendering_app` does

@@ -1731,19 +1731,7 @@ fn a_second_launch_brings_an_invite_to_the_network_already_asking_for_one(cx: &m
     const HERE: &str = "http://127.0.0.1:1";
     cx.executor().allow_parking();
     let (app, _) = console(cx);
-    let (tell, asked) = std::sync::mpsc::channel();
     app.session.update(cx, |session, cx| {
-        session.client_through(move |seat, origin| {
-            let tell = tell.clone();
-            let client = seat
-                .client(origin)
-                .unanswered(move |url| _ = tell.send(url.to_owned()));
-            client.heard(noded_client::wire::Tip {
-                height: 1,
-                id: [0; 32],
-            });
-            client
-        });
         session.connect_through(HERE.into(), source(|_| Ok(status(1))).0, cx);
     });
     cx.run_until_parked();
@@ -1776,6 +1764,17 @@ fn a_second_launch_brings_an_invite_to_the_network_already_asking_for_one(cx: &m
         step: super::AccountStep::Name,
     };
     assert_eq!(app.screen.read_with(cx, |screen, _| *screen.get()), name);
+    let (tell, asked) = std::sync::mpsc::channel();
+    app.account.update(cx, |account, cx| {
+        let client = account
+            .client()
+            .unanswered(move |url| _ = tell.send(url.to_owned()));
+        client.heard(status(1).anchor());
+        let keyring = account.keyring().to_owned();
+        let seat = account.seat().clone();
+        let coming_in = account.get().coming_in;
+        assert!(!account.take_up(keyring, client, seat, coming_in, cx));
+    });
     let bring = |pass: &Pass, cx: &mut TestAppContext| {
         let launch = crate::shell::Launch {
             args: vec![pass.linked()],
@@ -1788,20 +1787,18 @@ fn a_second_launch_brings_an_invite_to_the_network_already_asking_for_one(cx: &m
             app.windows
                 .read_with(cx, |windows, _| windows.home().session == app.session)
         );
+        assert_eq!(app.screen.read_with(cx, |screen, _| *screen.get()), name);
+        assert!(
+            app.account
+                .read_with(cx, |account, _| account.get().uninvited)
+        );
     };
-    asked.try_iter().for_each(drop);
     bring(&pass, cx);
-    assert!(asked.try_recv().is_err());
+    assert_eq!(asked.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
     pass.invite = Some([5; 32]);
     bring(&pass, cx);
-    let query = asked
-        .try_recv()
-        .expect("the account never checked the invite");
-    assert!(query.starts_with(HERE), "{query}");
-    assert!(
-        app.account
-            .read_with(cx, |account, _| account.get().uninvited)
-    );
+    let query = format!("{HERE}{}", noded_client::wire::route::QUERY);
+    assert_eq!(asked.try_recv(), Ok(query));
 }
 
 #[gpui_kit::test]
