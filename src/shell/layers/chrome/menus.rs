@@ -178,22 +178,10 @@ impl Chrome {
         let detail = say!(t, account_number_network, number, network = bar.network);
         let menu = Overlay::Menu(Popover::Account);
         let programs = self.program_rows(Popover::Account, &rows, ink, cx);
-        let mut rows = div().flex().flex_col().children(programs);
-        if bar.debug {
-            rows = rows.child(self.menu_row(
-                "account-memory",
-                say!(t, memory),
-                self.closing(menu, self.on_windows(|windows, cx| windows.open_memory(cx))),
-                ink,
-            ));
-        }
-        rows = rows.child(CopyRow {
-            id: "copy-account".into(),
-            label: say!(t, copy_account_number),
-            text: number.to_string(),
-            ink: *ink,
-        });
-        rows = rows
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .children(programs)
             .child(self.menu_row(
                 "add-device",
                 say!(t, add_device_dots),

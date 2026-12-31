@@ -32,8 +32,8 @@ Measuring costs something itself: compare performance with Debug mode off.
 ## The Memory pane
 
 On the desktop, turn on **Settings › About › Debug mode** and open
-**Account › Memory**. The pane reads memory ownership on each draw; **Read
-regions again** reads both ownership and the OS's regions again.
+**Memory**, the row below it. The pane reads memory ownership on each draw;
+**Read regions again** reads both ownership and the OS's regions again.
 `ducktape-app ax inspect memory --regions` gives the same reading through
 the AX door, which Debug mode opens.
 

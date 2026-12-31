@@ -69,7 +69,6 @@ pub(crate) struct Bar {
     pub(crate) layout: DrawnLayout,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
-    pub(crate) debug: bool,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) network: String,
     /// Another node than the one in use is reached for.
@@ -198,7 +197,6 @@ impl ChromeSources {
                 layout,
                 dark: prefs.dark(),
                 motion: prefs.motion,
-                debug: prefs.debug,
                 sidebar_width: prefs.sidebar_width,
                 network: session.network.clone(),
                 switching: session.reaches_elsewhere(),

@@ -607,10 +607,6 @@
     "Copy",
     "복사"
   ],
-  "copy_account_number": [
-    "Copy account number",
-    "계정 번호 복사"
-  ],
   "copy_address_of_this_computers": [
     "Copy the address of this computer's node, {host}",
     "이 컴퓨터의 노드 주소 {host} 복사"
@@ -1294,6 +1290,10 @@
   "how_bold_unread_rooms_and": [
     "How bold unread rooms and section names are.",
     "읽지 않은 방과 구역 이름을 얼마나 굵게 보일지 정합니다."
+  ],
+  "how_much_memory_each_part": [
+    "How much memory each part of the app uses.",
+    "앱의 각 부분이 메모리를 얼마나 쓰는지 보여줍니다."
   ],
   "how_node_ended_could_not": [
     "How the node ended could not be read: {why}",
@@ -3168,8 +3168,8 @@
     "나눠 보기로 돌아가기"
   ],
   "shows_performance_counters_and_adds": [
-    "Shows performance counters, and adds Memory to the account menu: how much memory each part of the app uses.",
-    "성능 지표를 표시합니다. 계정 메뉴에 ‘메모리’가 추가돼 앱의 각 부분이 사용하는 메모리를 확인할 수 있습니다."
+    "Shows performance counters, and adds Memory below.",
+    "성능 지표를 표시하고, 바로 아래에 ‘메모리’를 추가합니다."
   ],
   "side_buttons": [
     "Side buttons",

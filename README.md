@@ -52,8 +52,9 @@ On desktop the bar has its own gutter beside the rows.
 
 ## Debug information
 
-Enable **Debug mode** in Account/settings. On the phone, **Settings** shows each
-view's WASM memory, CPU/tick cost, received and changed trees, host renders and
+On a computer, turn on **Debug mode** in **Settings › About** and open **Memory** below it.
+On the phone, turn on **Debug mode** in **Settings** to see each view's WASM
+memory, CPU/tick cost, received and changed trees, host renders and
 observed inputs. Agent chat messages show their recorded token usage separately.
 Debug mode does not draw element borders or a HUD over hosted views.
 

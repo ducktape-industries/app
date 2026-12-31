@@ -5053,6 +5053,22 @@ fn a_web_page_shows_settings_on_the_console_and_reuses_it_for_an_address(cx: &mu
     assert_eq!(window_count(&app, cx), 1);
 }
 
+#[gpui_kit::test]
+fn memory_asked_for_in_settings_over_the_desk_is_seen_there(cx: &mut TestAppContext) {
+    let (app, console) = settings_opened_on(TestHost::OverCurrent, cx);
+    ready(&app, cx);
+    app.windows
+        .update(cx, |windows, cx| windows.open_memory(cx));
+    cx.run_until_parked();
+    let desk = desk_of(&app, console, cx);
+    assert!(desk.read_with(cx, |desk, _| desk.holds(Content::Memory)));
+    let lies_over = app.windows.read_with(cx, |windows, cx| {
+        *windows.own(console).unwrap().overlays.read(cx).get()
+    });
+    assert_eq!(lies_over, None);
+    assert_eq!(window_count(&app, cx), 1);
+}
+
 fn separate(app: &Entities, cx: &mut TestAppContext) {
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::Headless, cx)

@@ -1712,6 +1712,19 @@ impl OverlayLayer {
             switch,
             ink,
         ));
+        rows.extend(debug.then(|| {
+            let windows = self.app.windows.clone();
+            let name = say!(t, memory);
+            let open = ink::button_named(
+                "about/memory",
+                say!(t, open),
+                say!(t, open_name, name),
+                ink::Kind::Small,
+                move |cx| windows.update(cx, |windows, cx| windows.open_memory(cx)),
+                ink,
+            );
+            beside(name, say!(t, how_much_memory_each_part), open, ink)
+        }));
         #[cfg(all(feature = "call", target_os = "linux"))]
         let rows = {
             use crate::backend::openh264;
@@ -1828,6 +1841,29 @@ mod tests {
             assert!(in_one_row, "{program}: {shown:?}");
         }
         let (_, _walked_as_the_test_ends) = settings_window(&app, SettingsPage::About, &mut main);
+    }
+
+    #[gpui_kit::test]
+    fn memory_stands_under_debug_mode_and_opens_on_the_desk(cx: &mut TestAppContext) {
+        use crate::shell::halo_log::tests::click;
+        use crate::shell::layers::tests::drawn;
+        use crate::ui::layout::Content;
+        const OPEN: &str = "Open Memory";
+        let _on = crate::perf::on_for_test();
+        let (app, key, _, mut console) = crate::shell::panes_tests::console(cx);
+        let (_, mut native) = settings_window(&app, SettingsPage::About, &mut console);
+        let offers =
+            |native: &mut VisualTestContext| drawn(native).iter().any(|(_, said, _)| said == OPEN);
+        assert!(!offers(&mut native), "Memory without debug mode");
+        native.update(|window, cx| crate::shell::panes_tests::press("about/debug", window, cx));
+        native.run_until_parked();
+        assert!(offers(&mut native), "no Memory with debug mode");
+        click(&mut native, OPEN);
+        let is_on_the_desk = app.windows.read_with(&native, |windows, cx| {
+            let own = windows.own(key).expect("the console");
+            own.desk.read(cx).holds(Content::Memory)
+        });
+        assert!(is_on_the_desk);
     }
 
     #[gpui_kit::test]

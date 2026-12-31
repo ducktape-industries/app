@@ -3339,15 +3339,19 @@ impl Windows {
 
     pub(crate) fn open_memory(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.has_a_control_center(self.home(), cx) {
+        if self.form_of(self.home(), cx) != Form::Desk {
             let net = self.net_showing(Content::Memory, cx);
             return self.own_window_seat(&net, Content::Memory, None, false, None, cx);
         }
+        self.raise_console(cx);
         let home = self.home().clone();
         if let Some(desk) = self.console_desk(&home, cx) {
             desk.update(cx, |desk, cx| {
                 desk.open(Content::Memory, layout::Seat::Any, cx)
             });
+        }
+        if let Some(console) = self.console() {
+            self.close_settings_lying_over(console, cx);
         }
     }
 

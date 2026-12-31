@@ -29,7 +29,7 @@ pub(super) fn ids(nodes: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-fn press(id: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+pub(super) fn press(id: &str, window: &mut Window, cx: &mut gpui_kit::App) {
     draw(window, cx);
     let target = super::layers::tests::native(None, id, window, cx);
     ducktape_host::ax::natives::press(&target, "click", window, cx)
@@ -3818,7 +3818,7 @@ fn an_overlay_moving_draws_the_panes_by_its_slice_alone(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAppContext) {
+fn the_memory_window_asks_for_no_frame(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let mut seed = super::layers::tests::Seed::boot();
     seed.roster = Default::default();
@@ -3831,21 +3831,22 @@ fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAp
     native.update(|_, cx| cx.set_reduce_motion(true));
     set_motion(&app, false, &mut native);
     polled(&app, status(7), &mut native);
-    let menu = |native: &mut VisualTestContext| {
-        show(&view, Some(Overlay::Menu(Popover::Account)), native);
-        ids(&native.update(draw))
-    };
-    let offers = |ids: &[String]| {
-        ids.iter()
-            .any(|id| id.rsplit(['/', ':']).next() == Some("account-memory"))
-    };
-    let shown = menu(&mut native);
-    assert!(!offers(&shown), "Memory without debug mode in {shown:?}");
     app.prefs
         .update(&mut native, |prefs, cx| prefs.set_debug(true, cx));
-    let shown = menu(&mut native);
-    assert!(offers(&shown), "no Memory with debug mode in {shown:?}");
-    native.update(|window, cx| press("account-memory", window, cx));
+    show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
+    let menu = ids(&native.update(draw));
+    let offers = |name| {
+        menu.iter()
+            .any(|id| id.rsplit(['/', ':']).next() == Some(name))
+    };
+    assert!(offers("add-device"), "no account menu: {menu:?}");
+    assert!(!offers("account-memory") && !offers("copy-account"));
+    show(
+        &view,
+        Some(Overlay::Settings(SettingsPage::About)),
+        &mut native,
+    );
+    native.update(|window, cx| press("about/memory", window, cx));
     let shown = ids(&native.update(draw));
     for want in ["memory/heading", "memory/regions", "memory/os"] {
         assert!(

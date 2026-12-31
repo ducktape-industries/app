@@ -1379,15 +1379,13 @@ fn node_status() -> crate::backend::NodeStatus {
 }
 
 #[gpui_kit::test]
-fn a_copy_in_the_node_menu_and_in_the_account_menu_shows_that_it_copied(cx: &mut TestAppContext) {
+fn a_copy_in_the_node_menu_shows_that_it_copied(cx: &mut TestAppContext) {
     use super::halo_log::tests::click;
-    use super::layers::tests::show;
     const URL: &str = "http://127.0.0.1:53244";
     let mut seed = seeds::desk();
     seed.session.connected_rpc = URL.into();
-    seed.account.account = Some(Some((7, "ada".into())));
     seed.chain.node = Some(node_status());
-    let (view, mut native) = open((seed, Overlay::Menu(Popover::Node)), cx);
+    let (_, mut native) = open((seed, Overlay::Menu(Popover::Node)), cx);
     let shown = |native: &mut VisualTestContext| {
         native.update(draw);
         native.update(|window, _| window.drawn_as("done-for-a-moment").count())
@@ -1395,11 +1393,6 @@ fn a_copy_in_the_node_menu_and_in_the_account_menu_shows_that_it_copied(cx: &mut
     assert_eq!(shown(&mut native), 0);
     click(&mut native, "Copy node address");
     assert_eq!(copied(&mut native).as_deref(), Some(URL));
-    assert_eq!(shown(&mut native), 1);
-    show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
-    assert_eq!(shown(&mut native), 0);
-    click(&mut native, "Copy account number");
-    assert_eq!(copied(&mut native).as_deref(), Some("7"));
     assert_eq!(shown(&mut native), 1);
 }
 
