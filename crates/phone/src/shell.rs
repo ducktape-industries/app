@@ -2298,7 +2298,7 @@ impl Root {
             return true;
         }
         match step {
-            Some(join::Step::Node) => return false,
+            Some(join::Step::Node) => return self.join.update(cx, |join, cx| join.first_back(cx)),
             // iOS's Back is only the swipe, which the account step refuses
             // as Expo's code does (`gestureEnabled: false`): its way out is
             // its own Back button
@@ -2425,7 +2425,7 @@ impl Root {
             let back = [
                 self.scan.is_some(),
                 self.sheet.is_some(),
-                step != join::Step::Node,
+                step != join::Step::Node || self.join.read(cx).inside_first(),
             ];
             let steps = Steps {
                 back: back.into_iter().filter(|is_one| *is_one).count(),

@@ -263,6 +263,10 @@
     "Ask an Agent",
     "에이전트에게 묻기"
   ],
+  "ask_for_invite": [
+    "No link yet? Ask someone on the network for one.",
+    "링크가 없으시면 네트워크에 있는 분께 초대 링크를 요청하세요."
+  ],
   "ask_mode": [
     "Ask mode",
     "묻기 모드"
@@ -1099,24 +1103,16 @@
     "Forward",
     "앞으로"
   ],
-  "found": [
-    "Found",
-    "만들기"
-  ],
   "found_network": [
-    "Found {network}",
+    "Start {network}",
     "{network} 만들기"
   ],
-  "founding_a_network": [
-    "Found a network",
-    "네트워크를 만듭니다"
-  ],
   "founding_network": [
-    "Founding a network",
+    "Starting a network",
     "네트워크 만들기"
   ],
   "founding_stopped": [
-    "Founding stopped",
+    "Network setup stopped",
     "네트워크 만들기가 멈췄습니다"
   ],
   "from_network_itself": [
@@ -1156,7 +1152,7 @@
     "노드를 다시 켜는 중"
   ],
   "give_up_this_founding": [
-    "Give up this founding",
+    "Stop setting up this network",
     "그만 만들기"
   ],
   "given_at_first": [
@@ -1172,11 +1168,11 @@
     "그래도 넘어가기"
   ],
   "go_on_founding_network": [
-    "Go on founding {network}",
+    "Go on starting {network}",
     "{network} 이어서 만들기"
   ],
   "go_on_founding_your_network": [
-    "Go on founding your network",
+    "Go on starting your network",
     "만들던 네트워크 이어서 만들기"
   ],
   "go_to_window": [
@@ -1363,6 +1359,18 @@
     "Install new versions by itself. Off: Ducktape still tells you when a new version is out, and installs it only when you press Update now.",
     "새 버전을 자동으로 설치합니다. 끄면 알림만 받습니다. 이때는 ‘지금 업데이트’를 눌러야 설치됩니다."
   ],
+  "invite": [
+    "Invite",
+    "초대"
+  ],
+  "invite_example": [
+    "duck://#DNVQBG36DJEMZESZFY",
+    "duck://#DNVQBG36DJEMZESZFY"
+  ],
+  "invite_link": [
+    "Invite link",
+    "초대 링크"
+  ],
   "invite_someone_dots": [
     "Invite someone…",
     "사람 초대…"
@@ -1438,6 +1446,10 @@
   "its_window_is_open": [
     "Its window is open",
     "창이 열려 있음"
+  ],
+  "join_with_invite": [
+    "Join with an invite",
+    "초대받아 참여하기"
   ],
   "just_now": [
     "now",
@@ -1703,6 +1715,10 @@
     "Make recovery words… writes down words that get you back in, and open your old encrypted messages, if you lose every device. Anyone holding them can do both. Keep them on paper, somewhere safe.",
     "‘복구 단어 만들기…’를 누르고 표시된 단어를 종이에 적어 안전한 곳에 보관하세요. 기기를 모두 잃어버려도 이 단어로 다시 로그인하고 이전에 암호화한 메시지도 열 수 있습니다. 단어를 아는 사람은 누구나 둘 다 할 수 있습니다."
   ],
+  "make_your_own": [
+    "Make a new one of your own",
+    "내 네트워크를 새로 만듭니다."
+  ],
   "making": [
     "Making",
     "만들기"
@@ -1926,6 +1942,10 @@
   "network_doesnt_list_it_now": [
     "{network} doesn't list it now",
     "현재 {network}에 등록되지 않았습니다"
+  ],
+  "network_explained": [
+    "A network is your team’s workspace and the computers that run it.",
+    "네트워크는 팀이 함께 일하는 공간과 그 공간을 운영하는 컴퓨터를 말합니다."
   ],
   "network_has_no_page_for": [
     "{network} has no page for this computer yet. Ask one of your agents to change what may run here, and you approve what it sends you.",
@@ -2555,6 +2575,10 @@
     "{alone} or a double-click on a title bar shows only that window; again brings the others back beside it.",
     "{alone, particle, 이나/나} 제목 막대를 두 번 누르는 동작으로 해당 창만 볼 수 있습니다. 같은 동작을 반복하면 다른 창도 함께 보입니다."
   ],
+  "or_enter_address": [
+    "Or enter a network’s name, link or address",
+    "또는 네트워크 이름이나 링크, 주소를 입력하세요."
+  ],
   "or_make_shortcut_for_this": [
     "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens Search.",
     "또는 데스크톱 키보드 설정에서 이 명령에 단축키를 만드세요. Ducktape가 실행 중이면 이 명령이 검색을 엽니다."
@@ -2614,6 +2638,10 @@
   "paste": [
     "Paste",
     "붙여넣기"
+  ],
+  "paste_invite": [
+    "Paste the link someone sent you.",
+    "받으신 초대 링크를 붙여 넣으세요."
   ],
   "paste_this_to_agent_where": [
     "Paste this to the agent: where the gateway is, how to ask for access, and every request it can send.",
@@ -3079,6 +3107,10 @@
     "Select all",
     "모두 선택"
   ],
+  "sent_an_invite": [
+    "Someone sent you an invite link",
+    "받으신 초대 링크로 들어갑니다."
+  ],
   "sent_but_there_was_no": [
     "Sent, but there was no word on whether it went through.",
     "보냈지만 반영됐는지 확인하지 못했습니다."
@@ -3262,6 +3294,10 @@
   "start_it": [
     "Start it",
     "노드 켜기"
+  ],
+  "start_network": [
+    "Start a network",
+    "네트워크 만들기"
   ],
   "start_over": [
     "Start over",
@@ -3762,6 +3798,10 @@
   "undo": [
     "Undo",
     "실행 취소"
+  ],
+  "unfinished_here": [
+    "You left it half made on this computer",
+    "이 컴퓨터에서 만들던 네트워크입니다."
   ],
   "unlock": [
     "Unlock",

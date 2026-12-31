@@ -425,14 +425,14 @@ impl LauncherLayer {
         };
         let found = ink::button(
             "founding-found",
-            say!(t, found),
+            say!(t, start),
             Kind::Primary,
             self.confirm(),
             press,
             &ink,
         );
         Shown {
-            headline: say!(t, founding_a_network),
+            headline: say!(t, start_network),
             lead: None,
             body,
             actions: vec![found],
@@ -1877,7 +1877,8 @@ mod tests {
     fn the_name_of_a_network_is_typed_at_once(cx: &mut TestAppContext) {
         let (app, _, root, mut native) = open_console(Seed::boot(), cx);
         show(Stage::Names, &app, &mut native);
-        (app.net.screen).update(&mut native, |screen, cx| screen.set(Screen::Founding, cx));
+        press("Start a network", &mut native);
+        assert!(named(&drawn(&mut native), "Start"));
         let launcher = root.read_with(&native, |root, _| root.launcher().clone());
         let takes_the_keys = |native: &mut VisualTestContext| {
             drawn(native);
@@ -1926,7 +1927,7 @@ mod tests {
         typed("My Net", &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, refusal), "{shown:?}");
-        press("Found", &mut native);
+        press("Start", &mut native);
         let founding = app.net.founding.clone();
         let stage = founding.read_with(&native, |founding, _| founding.get().stage.clone());
         assert_eq!(stage, Stage::Names, "the refused name was sent on");
@@ -1969,7 +1970,7 @@ mod tests {
         assert!(named(&shown, "Making your network"), "{shown:?}");
         assert!(named(&shown, "Another computer"), "{shown:?}");
         press("Leave", &mut native);
-        assert!(named(&drawn(&mut native), "Connect to a network"));
+        assert!(named(&drawn(&mut native), "Welcome to Ducktape"));
     }
 
     #[gpui_kit::test]

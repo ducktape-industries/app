@@ -25,8 +25,9 @@ fn drawn_ids(window: &mut Window, cx: &mut gpui_kit::App) -> std::collections::B
         .collect()
 }
 
-const DRAWN_AS: [&str; 8] = [
+const DRAWN_AS: [&str; 9] = [
     "connect",
+    "invite",
     "sign-in",
     "recovery",
     "recover",

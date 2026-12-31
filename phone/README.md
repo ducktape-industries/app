@@ -237,6 +237,12 @@ Malformed link targets are rejected rather than sent back to the browser.
 
 ## Invites
 
+The iPhone opens with Join with an invite and Start a network, after any recent networks. The first
+opens Scan a QR code and the invite field. The second explains how to start on a computer, copies the
+publisher’s download link on request and offers to scan the computer’s code to add this phone. The
+keyboard stays down until a field is tapped. A network name, link or address goes below the choices;
+only a web address offers Verify everything. On the desk, Add a network still opens its field directly.
+
 An invite is `duck://#…`, access info written and read by core's `node_seal::reach::Pass`: what the
 computer's QR code holds and what a person copies. It opens here by the app's own scheme, from a press on it or
 from the phone's Camera, and by the app's Scan a QR code (`crates/phone/src/shell/scan.rs`,

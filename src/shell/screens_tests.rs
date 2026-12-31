@@ -111,6 +111,57 @@ pub(super) fn open(
 }
 
 #[gpui_kit::test]
+fn the_invite_has_its_own_empty_field_and_gives_back_the_address_form(cx: &mut TestAppContext) {
+    let mut seed = Seed::boot();
+    seed.session.endpoint = "127.0.0.1:9000".to_owned();
+    let (_view, mut native) = open(seed, cx);
+    let nodes = native.update(draw);
+    find(&nodes, "Heading", "Welcome to Ducktape");
+    let start = bounds(&nodes, "shell:set-up-node");
+    let join = bounds(&nodes, "shell:join-invite");
+    assert_eq!([start[1], start[3]], [join[1], join[3]]);
+    assert!(start[2] < join[0]);
+    assert!(join[3] < bounds(&nodes, "shell:endpoint/field")[1]);
+    native.update(|window, cx| press("launcher", "join-invite", window, cx));
+    let nodes = native.update(draw);
+    find(&nodes, "Heading", "Join with an invite");
+    let link = find(&nodes, "TextInput", "Invite link");
+    assert_eq!(link["keys"], true);
+    assert_eq!(link["value"], "");
+    native.simulate_keystrokes("enter");
+    assert!(
+        native
+            .update(draw)
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["role"] != "Alert")
+    );
+    native
+        .update(|window, cx| type_into("endpoint/field", "duck://#DNVQBG36DJEMZESZFY", window, cx));
+    native.simulate_keystrokes("enter");
+    let nodes = native.update(draw);
+    find(
+        &nodes,
+        "Alert",
+        "This link was cut short or changed on its way. Copy the whole link, then open it again.",
+    );
+    native.update(|window, cx| press("launcher", "invite-back", window, cx));
+    let nodes = native.update(draw);
+    assert_eq!(
+        find(&nodes, "TextInput", "Network name, link or address")["value"],
+        ""
+    );
+    assert!(
+        nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["role"] != "Alert")
+    );
+}
+
+#[gpui_kit::test]
 fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.session.endpoint = "127.0.0.1:9000".to_string();
@@ -508,9 +559,7 @@ fn a_recent_networks_name_takes_the_room_its_address_leaves(cx: &mut TestAppCont
 fn a_screen_change_that_unmounts_the_focused_control_refocuses_the_window(cx: &mut TestAppContext) {
     let (view, mut native) = open(Seed::boot(), cx);
     native.update(draw);
-    native.update(|window, cx| {
-        window.dispatch_keystroke(gpui_kit::Keystroke::parse("tab").unwrap(), cx)
-    });
+    native.simulate_keystrokes("tab tab tab");
     let nodes = native.update(draw);
     assert_eq!(
         find(&nodes, "TextInput", "Network name, link or address")["keys"],
@@ -547,7 +596,7 @@ fn shift_tab_leaves_a_text_field_and_tab_comes_back(cx: &mut TestAppContext) {
             (window.focused(cx), *field == true)
         })
     };
-    let (field, on_field) = press("tab");
+    let (field, on_field) = press("tab tab tab");
     assert!(on_field, "sanity: tab reaches the endpoint field");
     let (keys, on_field) = press("shift-tab");
     assert!(
@@ -1051,7 +1100,7 @@ fn a_recent_network_is_forgotten_only_once_its_question_is_answered(cx: &mut Tes
     forget(&mut native);
     press("Forget this network", &mut native);
     assert_eq!(kept_networks(&app, &native), [""; 0]);
-    find(&native.update(draw), "Heading", "Connect to a network");
+    find(&native.update(draw), "Heading", "Welcome to Ducktape");
 }
 
 fn keeps_away_with_its_node(app: &Entities, native: &mut VisualTestContext) {

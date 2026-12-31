@@ -19,7 +19,7 @@
 //! callback; never from a draw. What a
 //! screen asks of the app is one call on `Session` or `Account`
 //! (`on_session`, `on_account`), a typed secret going in the call; opening
-//! a network is one call on `Windows` (`on_windows`), its one owner.
+//! a network is one call on `Windows` (`connect_typed`), its one owner.
 
 use super::super::entities::{
     Account, AccountStep, Entities, Founding, Known, Net, Observed, Overlay, Overlays, Prefs,
@@ -371,6 +371,7 @@ pub(in crate::shell) struct LauncherLayer {
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
     endpoint: String,
+    invite: bool,
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
@@ -449,11 +450,7 @@ impl LauncherLayer {
                         .entity()
                         .update(cx, |session, cx| session.set_endpoint(text, cx));
                 },
-                |this: &mut Self, cx| {
-                    this.session
-                        .entity()
-                        .update(cx, |session, cx| session.submit(cx));
-                },
+                |this: &mut Self, cx| this.submit_endpoint(cx),
                 window,
                 cx,
             ),
@@ -580,6 +577,7 @@ impl LauncherLayer {
             spin,
             fields,
             endpoint,
+            invite: false,
             shown,
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
@@ -609,14 +607,6 @@ impl LauncherLayer {
     ) -> impl Fn(&mut App) + 'static {
         let session = self.session.entity().clone();
         move |cx| session.update(cx, |session, cx| call(session, cx))
-    }
-
-    fn on_windows(
-        &self,
-        call: impl Fn(&mut Windows, &mut Context<Windows>) + 'static,
-    ) -> impl Fn(&mut App) + 'static {
-        let windows = self.windows.clone();
-        move |cx| windows.update(cx, |windows, cx| call(windows, cx))
     }
 
     fn on_account(
@@ -670,6 +660,9 @@ impl LauncherLayer {
             return;
         }
         (self.overlays).update(cx, |overlays, cx| overlays.ask_in_the_launcher(None, cx));
+        if self.invite {
+            self.show_invite(false, window, cx);
+        }
         if was == Screen::Desk {
             self.draw_figure(cx);
         }

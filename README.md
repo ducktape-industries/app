@@ -269,6 +269,12 @@ newest Linux archive of each channel.
 
 ## What the app does
 
+- **First screen.** On a Mac or Linux computer, Start a network opens setup or resumes the one left on
+  this computer. Join with an invite asks for the link. A network name, link or address also works directly
+  below the choices. Both fields use the same session, and Enter opens the network through the same window
+  owner as the button. On iPhone the choices lead to scanning or pasting, or to instructions for starting
+  on a computer. On either device, recent networks come first. A browser takes only a node address; the
+  desktop page can set up another computer's node.
 - **Connect.** A node URL. `/v1/status` answers the network the node serves
   and the contract it speaks; the app reads a node on any contract.
 - **Roster → views.** The programs role supplies the roster and `Sections`
@@ -291,7 +297,7 @@ newest Linux archive of each channel.
   not it was opened, though one by one and after the views that panes wait for,
   and code packed before its manifest was lifted out. The
   phone starts every view as it connects, so it reads them all.
-  The phone's join and the page of the network in use (its Settings › Networks),
+  The phone's join (once a web address is entered) and the page of the network in use (its Settings › Networks),
   and desktop Settings → Networks, offer **Verify everything**. It is saved per chain and node, off for a new node. When on,
   full framed blobs are hash-checked before sections are extracted; raw
   trusted sections never satisfy that read. Bare view blobs are always

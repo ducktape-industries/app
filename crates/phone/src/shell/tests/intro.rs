@@ -40,7 +40,7 @@ fn keyboard_up() -> bool {
 }
 
 #[gpui_kit::test]
-fn a_tap_on_skip_uncovers_the_join_with_its_address_in_hand(cx: &mut TestAppContext) {
+fn a_tap_on_skip_uncovers_both_choices_without_a_keyboard(cx: &mut TestAppContext) {
     let (_root, cx) = first_install(cx);
     assert!(cx.debug_bounds("join/node").is_none(), "the join shows");
     assert!(!keyboard_up(), "a keyboard lies over it");
@@ -48,8 +48,23 @@ fn a_tap_on_skip_uncovers_the_join_with_its_address_in_hand(cx: &mut TestAppCont
     after(20, cx);
     assert!(cx.debug_bounds("intro-skip").is_none(), "it stays");
     assert!(cx.debug_bounds("join/node").is_some(), "no join comes");
-    assert!(keyboard_up(), "the address is not in hand");
+    assert!(cx.debug_bounds("join/invite").is_some());
+    assert!(cx.debug_bounds("join/start").is_some());
+    assert!(!keyboard_up(), "the keyboard covers the choices");
     assert!(!Prefs::load().intro_waits, "it comes again");
+}
+
+#[gpui_kit::test]
+fn an_invite_opened_over_the_computer_instructions_shows_its_refusal(cx: &mut TestAppContext) {
+    let (root, cx) = first_install(cx);
+    join::tests::press(cx, "intro-skip");
+    after(20, cx);
+    join::tests::press(cx, "join/start");
+    assert!(cx.debug_bounds("start/copy").is_some());
+    root.update(cx, |root, cx| root.take_link("duck://#AB".into(), cx));
+    after(1, cx);
+    assert!(cx.debug_bounds("start/copy").is_none());
+    assert!(cx.debug_bounds("join/node/problem").is_some());
 }
 
 #[gpui_kit::test]

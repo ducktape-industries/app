@@ -94,9 +94,14 @@ fn who_has_the_keys_is_told_as_a_screen_takes_their_control_away(cx: &mut TestAp
         focused.map(|node| word(node, "name").to_owned()).collect()
     };
     told(&mut native);
-    native.simulate_keystrokes("tab");
-    let nodes = told(&mut native);
-    assert_eq!(have_the_keys(&nodes), ["Network name, link or address"]);
+    for name in [
+        "Start a network",
+        "Join with an invite",
+        "Network name, link or address",
+    ] {
+        native.simulate_keystrokes("tab");
+        assert_eq!(have_the_keys(&told(&mut native)), [name]);
+    }
 
     set_screen(&view, Screen::Unlock { awaiting: false }, &mut native);
     native.run_until_parked();

@@ -31,7 +31,10 @@ use gpui_kit::{
     Window, div, px, svg,
 };
 
+mod first;
 mod recovery;
+
+use first::Page;
 
 /// What the join shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +100,7 @@ pub(super) struct Forgets(pub(super) &'static str);
 /// The join's screens.
 pub struct Join {
     shared: Shared,
+    page: Page,
     pub(super) node: Entity<InputState>,
     pub(super) refused: Option<Phrase>,
     name: Entity<InputState>,
@@ -132,6 +136,9 @@ impl Join {
         let node_keys = TextInput::new(&node, TextInputConfiguration::default(), cx);
         let name_keys = TextInput::new(&name, name_keyboard(), cx);
         let subscriptions = vec![
+            cx.subscribe_in(&cx.entity(), window, |this, _, page: &Page, window, cx| {
+                this.change_page(*page, window, cx);
+            }),
             cx.subscribe_in(
                 &node,
                 window,
@@ -143,7 +150,7 @@ impl Join {
                             .session
                             .update(cx, |session, cx| session.set_endpoint(typed, cx));
                     }
-                    InputEvent::PressEnter { .. } => this.go(cx),
+                    InputEvent::PressEnter { .. } => this.submit(cx),
                     InputEvent::Focus => {
                         soft_keyboard::raise(node.entity_id(), url_keyboard(), window)
                     }
@@ -175,6 +182,7 @@ impl Join {
         ];
         let mut join = Self {
             shared,
+            page: Page::Welcome,
             node,
             refused: None,
             name,
@@ -191,13 +199,33 @@ impl Join {
         join
     }
 
-    /// The address in hand as the first step comes up, where one is asked for and no network's stands
-    /// in it already.
+    /// Only a browser asks for the address first. On a phone the keyboard would cover the choices.
     pub(super) fn takes_the_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if READS_ACCESS {
+            return;
+        }
         let nothing_typed = self.node.read(cx).value().is_empty();
         let asked_for = (self.shown(cx) == Some(Step::Node)) & self.reached(cx).is_none();
         if nothing_typed & asked_for {
             self.node.update(cx, |node, cx| node.focus(window, cx));
+        }
+    }
+
+    fn connect_button(&self, busy: bool, cx: &App) -> Stands {
+        if busy {
+            return Stands::Busy;
+        }
+        let empty = self.node.read(cx).value().trim().is_empty();
+        match self.page {
+            Page::Computer => Stands::Off,
+            Page::Invite if empty => Stands::Off,
+            _ => Stands::Ready,
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.connect_button(self.reached(cx).is_some(), cx) == Stands::Ready {
+            self.go(cx);
         }
     }
 
@@ -224,8 +252,12 @@ impl Join {
     /// The address screen as it first opens: nothing typed or refused, scrolled to its top (the
     /// handle outlives the sheet, and the join's own screen shares it).
     pub(super) fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_for(Page::Welcome, window, cx);
+    }
+
+    fn clear_for(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.refused = None;
-        self.scroll.set_offset(Default::default());
+        self.set_page(page, window, cx);
         self.node
             .update(cx, |node, cx| node.set_value("", window, cx));
         self.shared
@@ -241,8 +273,12 @@ impl Join {
     }
 
     pub(super) fn bring(&mut self, access: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let past_the_address = self.shown(cx).is_some_and(|step| step != Step::Node);
-        if past_the_address {
+        let leave = match self.shown(cx) {
+            None => false,
+            Some(Step::Node) => self.reached(cx).is_some(),
+            Some(_) => true,
+        };
+        if leave {
             self.leave(cx);
         }
         window.blur(cx);
@@ -365,6 +401,11 @@ impl Join {
         }
         if shown != Some(Step::Node) {
             self.form = false;
+            if self.page != Page::Welcome {
+                self.set_page(Page::Welcome, window, cx);
+                self.node
+                    .update(cx, |node, cx| node.set_value("", window, cx));
+            }
         }
         for (field, on) in [(&self.node, Step::Node), (&self.name, Step::Name)] {
             if shown != Some(on) && field.read(cx).focus_handle(cx).is_focused(window) {
@@ -506,86 +547,21 @@ impl Join {
         .on_press(cx.listener(|this, _, _, cx| this.leave(cx)))
     }
 
-    fn node_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let palette = look::palette(cx);
-        let t = Tongue::of(cx);
-        let session = self.shared.session.read(cx).get().clone();
-        let switching = self.switching(cx);
-        let problem = self.problem(cx).map(|said| said.said(t));
-        let known = self.shared.known.read(cx).get().clone();
-        let reaching = self.reached(cx);
-        let focused = self.node.read(cx).focus_handle(cx).is_focused(window);
-        let (title, said) = match switching {
-            true => (
-                None,
-                say!(t, this_phone_stays_on_network, network = session.network),
-            ),
-            false => (
-                Some(say!(t, join_network)),
-                say!(t, already_have_account_there_approve),
-            ),
-        };
-        let mut top = div()
-            .p(px(look::GUTTER))
-            .flex()
-            .flex_col()
-            .gap(px(look::gap::LG))
-            .children(title.map(|title| {
-                palette
-                    .text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
-                    .mt(px(look::gap::XL))
-                    .heads("join/title", 1, title)
-            }))
-            .child(
-                palette
-                    .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                    .says("join/about", said),
-            )
-            .children(READS_ACCESS.then(|| {
-                let icon = Some("icons/scan-qr-code.svg");
-                button(
-                    "join/scan",
-                    SCAN.said(t),
-                    Kind::Secondary,
-                    icon,
-                    false,
-                    palette,
-                )
-                .on_press(cx.listener(|_, _, _, cx| cx.emit(Scans)))
-            }))
-            .child(
-                Field {
-                    input: &self.node,
-                    keys: url_keyboard(),
-                    id: "join/node",
-                    label: OPENED_BY.asked.said(t),
-                    placeholder: Some(OPENED_BY.example.said(t)),
-                    mono: true,
-                    focused,
-                    required: true,
-                    private: false,
-                    under: match problem {
-                        Some(problem) => Under::Refused(problem),
-                        None => Under::Hint(OPENED_BY.hint.said(t)),
-                    },
-                }
-                .drawn(palette, cx)
-                .child(TextInput::element(&self.node_keys)),
-            );
-        let label = match &reaching {
-            Some(host) => self::reaching(host, t),
-            None => say!(t, continue_),
-        };
-        let busy = reaching.is_some();
-        let mut connect = button("join/connect", label, Kind::Primary, None, busy, palette);
-        if !busy {
-            connect = connect.on_press(cx.listener(|this, _, _, cx| this.go(cx)));
-        }
-        let verified = session.join_verify;
+    fn verification(
+        &self,
+        verified: bool,
+        busy: bool,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let typed = self.node.read(cx).value();
         let at_a_node = !ducktape_host::backend::opens_as_written(&typed)
             && noded_client::endpoint::endpoint_origin(&typed).is_some();
-        let settable = at_a_node && !busy;
+        if !at_a_node {
+            return None;
+        }
+        let t = Tongue::of(cx);
+        let settable = !busy;
         let verify = say!(t, verify_everything);
         let trusts = say!(t, on_this_phone_checks_everything);
         let switch = div()
@@ -631,44 +607,194 @@ impl Join {
                     });
                 }))
             });
-        top = top.child(detent(verification)).child(connect.w_full());
-        if busy && !switching {
-            top =
-                top.child((div().flex().justify_center()).child(self.stops_reaching(palette, cx)));
-        }
-        let mut body = look::scrolls("join", say!(t, join_network), palette)
-            .flex_grow(1.)
-            .track_scroll(&self.scroll)
-            .child(top);
-        let networks = match switching {
+        Some(detent(verification))
+    }
+
+    fn node_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let palette = look::palette(cx);
+        let t = Tongue::of(cx);
+        let session = self.shared.session.read(cx).get().clone();
+        let switching = self.switching(cx);
+        let problem = self.problem(cx).map(|said| said.said(t));
+        let known = self.shared.known.read(cx).get().clone();
+        let reaching = self.reached(cx);
+        let focused = self.node.read(cx).focus_handle(cx).is_focused(window);
+        let networks = match switching || self.page == Page::Invite {
             true => Vec::new(),
             false => ducktape_host::session::networks_of(&known, &session),
         };
-        if !networks.is_empty() {
-            body = body.child(
-                div()
-                    .min_h(px(40.))
-                    .flex()
-                    .items_end()
-                    .pb(px(4.))
-                    .px(px(look::GUTTER))
-                    .child(
-                        palette
-                            .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
-                            .heads("join/recents", 2, say!(t, recent)),
-                    ),
-            );
+        let first = networks.is_empty();
+        let welcome = READS_ACCESS && !switching && self.page == Page::Welcome;
+        let invite = self.page == Page::Invite;
+        let (title, said) = match self.page {
+            Page::Invite => (
+                Some(say!(t, join_with_invite)),
+                Some(say!(t, scan_or_paste)),
+            ),
+            _ if switching => (
+                None,
+                Some(say!(
+                    t,
+                    this_phone_stays_on_network,
+                    network = session.network
+                )),
+            ),
+            _ if !READS_ACCESS => (
+                Some(say!(t, join_network)),
+                Some(say!(t, already_have_account_there_approve)),
+            ),
+            _ if first => (
+                Some(say!(t, welcome_to_ducktape)),
+                Some(say!(t, network_explained)),
+            ),
+            _ => (Some(say!(t, connect_to_network)), None),
+        };
+        let mut body = look::scrolls(
+            "join",
+            title.clone().unwrap_or_else(|| say!(t, join_network)),
+            palette,
+        )
+        .flex_grow(1.)
+        .track_scroll(&self.scroll)
+        .child(first::head(title, said, !switching && !invite, palette));
+        let recent = |mut body: Stateful<Div>, cx: &mut Context<Self>| {
+            if !first {
+                body = body.child(
+                    palette
+                        .text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
+                        .px(px(look::GUTTER))
+                        .pb(px(look::gap::XXS))
+                        .heads("join/recents", 2, say!(t, recent)),
+                );
+            }
+            for (at, network) in networks.iter().enumerate() {
+                body = body.child(self.recent(at, network, palette, cx));
+            }
+            body
+        };
+        if welcome {
+            body = recent(body, cx);
         }
-        for (at, network) in networks.iter().enumerate() {
-            body = body.child(self.recent(at, network, palette, cx));
-        }
-        div()
-            .flex_grow(1.)
-            .min_h_0()
-            .w_full()
+        let mut form = div()
+            .px(px(look::GUTTER))
+            .pb(px(look::GUTTER))
             .flex()
             .flex_col()
-            .child(body)
+            .gap(px(look::gap::LG));
+        let busy = reaching.is_some();
+        if welcome {
+            form = form.child(first::choices(first, busy, palette, cx));
+        } else if READS_ACCESS {
+            let kind = if invite {
+                Kind::Primary
+            } else {
+                Kind::Secondary
+            };
+            form = form.child(
+                first::scan(kind, palette, cx).when(invite, |button| button.mb(px(look::gap::LG))),
+            );
+        }
+        let field = Field {
+            input: &self.node,
+            keys: url_keyboard(),
+            id: "join/node",
+            label: if invite {
+                say!(t, invite_link)
+            } else {
+                OPENED_BY.asked.said(t)
+            },
+            placeholder: Some(self.page.placeholder(t)),
+            mono: true,
+            focused,
+            required: true,
+            private: false,
+            under: match problem.clone() {
+                Some(problem) if welcome => Under::RefusedOnThePage(problem),
+                Some(problem) => Under::Refused(problem),
+                None if invite => Under::Hint(say!(t, ask_for_invite)),
+                None if welcome => Under::Nothing,
+                None => Under::Hint(OPENED_BY.hint.said(t)),
+            },
+        };
+        let label = match &reaching {
+            Some(host) => self::reaching(host, t),
+            None if welcome => say!(t, connect),
+            None => say!(t, continue_),
+        };
+        let stands = self.connect_button(busy, cx);
+        let kind = if welcome || invite {
+            Kind::Secondary
+        } else {
+            Kind::Primary
+        };
+        let connect = button("join/connect", label, kind, None, stands, palette)
+            .when(stands == Stands::Off, |button| {
+                button.opacity(look::PREPARING)
+            })
+            .when(stands == Stands::Ready, |button| {
+                button.on_press(cx.listener(|this, _, _, cx| this.submit(cx)))
+            });
+        let verification = self.verification(session.join_verify, busy, palette, cx);
+        if welcome {
+            let boxed = div().child(field.boxed(palette));
+            let node = field
+                .spoken(boxed, cx)
+                .child(TextInput::element(&self.node_keys));
+            let beside = !busy && !palette.stacked();
+            let row = div()
+                .flex()
+                .gap(px(look::gap::SM))
+                .when(!beside, |row| row.flex_col())
+                .child(
+                    div()
+                        .min_w_0()
+                        .when(beside, |cell| cell.flex_1())
+                        .child(node),
+                )
+                .child(connect);
+            form = form
+                .child(
+                    div()
+                        .mt(px(look::gap::LG))
+                        .border_t_1()
+                        .border_color(palette.border())
+                        .pt(px(look::gap::BLOCK))
+                        .flex()
+                        .flex_col()
+                        .gap(px(look::gap::XS))
+                        .child(
+                            palette
+                                .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                                .says("join/or", say!(t, or_enter_address)),
+                        )
+                        .child(row)
+                        .children(problem.map(|why| notice("join/node/problem", why, palette))),
+                )
+                .children(verification);
+        } else {
+            form = form
+                .child(
+                    field
+                        .drawn(palette, cx)
+                        .child(TextInput::element(&self.node_keys)),
+                )
+                .children(verification)
+                .child(connect.w_full());
+        }
+        let may_cancel = busy && !switching;
+        if may_cancel {
+            form = form.child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(self.stops_reaching(palette, cx)),
+            );
+        }
+        body = body.child(form);
+        if !welcome {
+            body = recent(body, cx);
+        }
+        first::frame(invite, palette, cx).child(body)
     }
 
     fn recent(
@@ -1218,7 +1344,10 @@ impl Render for Join {
                 Some(host) => self.reaching_step(&host, cx),
                 None => {
                     self.form = true;
-                    self.node_step(window, cx)
+                    match self.page {
+                        Page::Computer => self.computer(cx),
+                        _ => self.node_step(window, cx),
+                    }
                 }
             },
             None => self.node_step(window, cx),
@@ -1535,7 +1664,15 @@ pub(super) mod tests {
             let node = join.read(cx).node.read(cx);
             node.focus_handle(cx).is_focused(window)
         });
-        assert!(focused, "the address is not in hand on the first sign-in");
+        assert!(!focused, "the keyboard covers the choices");
+        press(cx, "join/node");
+        assert!(cx.update(|window, cx| {
+            join.read(cx)
+                .node
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        }));
         keyboards_asked_for_test();
         press(cx, "join/node");
         let up = [SoftKeyboard::Show(url_keyboard())];
@@ -1593,15 +1730,72 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
+    fn both_ways_into_a_network_have_a_scan_and_a_way_back(cx: &mut TestAppContext) {
+        use ducktape_host::contract::testing::{
+            os_edits_touched_text_for_test, touch_first_for_test,
+        };
+        touch_first_for_test(true);
+        os_edits_touched_text_for_test(true);
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
+        cx.simulate_resize(gpui_kit::size(px(390.), px(844.)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let invite = cx.debug_bounds("join/invite").unwrap();
+        let start = cx.debug_bounds("join/start").unwrap();
+        assert_eq!(invite.top(), start.top());
+        assert!(invite.right() < start.left());
+        let scans = Rc::new(RefCell::new(0));
+        let heard = scans.clone();
+        let _listening =
+            cx.update(|_, cx| cx.subscribe(&join, move |_, _: &Scans, _| *heard.borrow_mut() += 1));
+        press(cx, "join/start");
+        assert!(cx.debug_bounds("join/node").is_none());
+        press(cx, "start/copy");
+        let copied = cx.read_from_clipboard().and_then(|held| held.text());
+        assert_eq!(copied.as_deref(), Some(publisher::DOWNLOAD_PAGE));
+        press(cx, "join/scan");
+        press(cx, "join/back");
+        press(cx, "join/invite");
+        press(cx, "join/scan");
+        assert_eq!(*scans.borrow(), 2);
+        press(cx, "join/connect");
+        assert!(cx.debug_bounds("join/node/problem").is_none());
+        let field = join.read_with(cx, |join, _| join.node.clone());
+        press(cx, "join/node");
+        let cut = "duck://#DNVQBG36DJEMZESZFY";
+        assert_eq!(paste_over(&field, cut, cx), cut);
+        press(cx, "join/connect");
+        assert!(cx.debug_bounds("join/node/problem").is_some());
+        press(cx, "join/back");
+        assert!(cx.debug_bounds("join/node/problem").is_none());
+        assert!(field.read_with(cx, |field, _| field.value().is_empty()));
+        os_edits_touched_text_for_test(false);
+        touch_first_for_test(false);
+    }
+
+    #[gpui_kit::test]
     fn the_verify_switch_stays_inside_a_phone_width_beside_its_wrapping_words(
         cx: &mut TestAppContext,
     ) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
-        let (_join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
+        let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
         cx.simulate_resize(gpui_kit::size(px(402.), px(874.)));
+        cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
+        assert!(cx.debug_bounds("join/verification/switch").is_none());
+        press(cx, "join/node");
+        let field = join.read_with(cx, |join, _| join.node.clone());
+        cx.simulate_input("https://harbor.test");
+        cx.run_until_parked();
+        assert_eq!(
+            field.read_with(cx, |field, _| field.value().to_string()),
+            "https://harbor.test"
+        );
         let switch = cx
             .debug_bounds("join/verification/switch")
             .expect("the switch drawn");

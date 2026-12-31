@@ -43,6 +43,10 @@
     "Add this device",
     "이 기기 추가"
   ],
+  "add_this_phone": [
+    "Add this phone",
+    "이 휴대폰을 추가하세요."
+  ],
   "add_this_phone_from_another": [
     "Add this phone from another device",
     "다른 기기에서 이 휴대폰 추가"
@@ -118,6 +122,10 @@
   "apps_log_and_record_of": [
     "The app's log and a record of how much each screen used this phone. Send it with a bug.",
     "앱 로그와 화면별 휴대폰 자원 사용 기록입니다. 오류를 신고할 때 함께 보내세요."
+  ],
+  "ask_for_invite": [
+    "No link yet? Ask someone on the network for one.",
+    "링크가 없으시면 네트워크에 있는 분께 초대 링크를 요청하세요."
   ],
   "back": [
     "Back",
@@ -207,6 +215,14 @@
     "Colours",
     "색 구성"
   ],
+  "connect": [
+    "Connect",
+    "연결"
+  ],
+  "connect_to_network": [
+    "Connect to a network",
+    "네트워크에 연결"
+  ],
   "connecting": [
     "Connecting",
     "연결하는 중"
@@ -246,6 +262,10 @@
   "copy_address": [
     "Copy address",
     "주소 복사"
+  ],
+  "copy_download_link": [
+    "Copy the download link",
+    "다운로드 링크 복사"
   ],
   "copy_link": [
     "Copy link",
@@ -387,6 +407,10 @@
     "Founded {day}",
     "{day}에 만듦"
   ],
+  "get_ducktape": [
+    "On that computer, get Ducktape",
+    "컴퓨터에 Ducktape를 내려받으세요."
+  ],
   "getting_code": [
     "Getting a code…",
     "코드를 받는 중…"
@@ -451,6 +475,14 @@
     "Invalid link",
     "잘못된 링크입니다"
   ],
+  "invite_example": [
+    "duck://#DNVQBG36DJEMZESZFY",
+    "duck://#DNVQBG36DJEMZESZFY"
+  ],
+  "invite_link": [
+    "Invite link",
+    "초대 링크"
+  ],
   "ios_keychain_this_device_only": [
     "iOS Keychain, this device only, software-backed",
     "iOS 키체인, 이 기기에만, 소프트웨어로 보호"
@@ -478,6 +510,10 @@
   "join_network": [
     "Join a network",
     "네트워크 참여"
+  ],
+  "join_with_invite": [
+    "Join with an invite",
+    "초대받아 참여하기"
   ],
   "key_file": [
     "A key file",
@@ -618,6 +654,10 @@
   "network_disconnected": [
     "{network} · disconnected",
     "{network} · 연결 끊김"
+  ],
+  "network_explained": [
+    "A network is your team’s workspace and the computers that run it.",
+    "네트워크는 팀이 함께 일하는 공간과 그 공간을 운영하는 컴퓨터를 말합니다."
   ],
   "network_gave_call_no_link": [
     "the network gave the call no link to open",
@@ -779,6 +819,10 @@
     "Open",
     "열기"
   ],
+  "open_and_start": [
+    "Open it and press Start a network",
+    "앱을 열고 ‘네트워크 만들기’를 누르세요."
+  ],
   "open_invite": [
     "Open an invite",
     "초대 열기"
@@ -798,6 +842,10 @@
   "open_this_on_new_device": [
     "1. Open this on the new device",
     "1. 새 기기에서 여세요"
+  ],
+  "or_enter_address": [
+    "Or enter a network’s name, link or address",
+    "또는 네트워크 이름이나 링크, 주소를 입력하세요."
   ],
   "or_go_back_and_paste": [
     "Or go back and paste the invite.",
@@ -947,9 +995,25 @@
     "Rooms and pages read at this size.",
     "대화와 페이지의 글이 이 크기로 보입니다."
   ],
+  "runs_on_computer": [
+    "A network runs on a computer that stays on: a Mac or a Linux computer. A phone can’t run one, but it can use it.",
+    "네트워크를 운영하려면 Mac이나 Linux 컴퓨터를 켜 두어야 합니다. 휴대폰에서는 네트워크를 이용할 수만 있습니다."
+  ],
   "saved": [
     "Saved",
     "저장됨"
+  ],
+  "scan_from_computer": [
+    "Press Add a device… there, then scan its QR code here.",
+    "컴퓨터에서 ‘기기 추가…’를 누른 뒤 이 휴대폰으로 QR 코드를 스캔하세요."
+  ],
+  "scan_or_paste": [
+    "Scan the QR code or paste the link someone sent you.",
+    "QR 코드를 스캔하거나 받으신 초대 링크를 붙여 넣으세요."
+  ],
+  "scan_or_paste_short": [
+    "Scan its QR code or paste its link",
+    "QR 코드를 스캔하거나 초대 링크를 붙여 넣으세요."
   ],
   "scan_qr_code": [
     "Scan a QR code",
@@ -1015,6 +1079,14 @@
     "Standard",
     "표준"
   ],
+  "start_network": [
+    "Start a network",
+    "네트워크 만들기"
+  ],
+  "start_on_computer": [
+    "Start a network on a computer",
+    "컴퓨터에서 네트워크 만들기"
+  ],
   "still_where_one_doesnt_forward": [
     "{still} Where one doesn't, forward UDP {port} to the node's computer in that router's settings.",
     "{still} 연결되지 않으면 해당 공유기에서 UDP {port}번 포트를 노드가 실행 중인 컴퓨터로 전달하도록 설정하세요."
@@ -1046,6 +1118,10 @@
   "tab_bar": [
     "Tab bar",
     "탭 막대"
+  ],
+  "takes_mac_or_linux": [
+    "Takes a Mac or a Linux computer",
+    "Mac이나 Linux 컴퓨터가 필요합니다."
   ],
   "terracotta": [
     "Terracotta",
@@ -1234,6 +1310,10 @@
   "wasm_memory_cpu_busy_ms": [
     "WASM {memory} · cpu {busy} ms/s",
     "WASM {memory} · CPU {busy} ms/초"
+  ],
+  "welcome_to_ducktape": [
+    "Welcome to Ducktape",
+    "Ducktape에 오신 것을 환영합니다"
   ],
   "what_each_program_costs_under": [
     "What each program costs, under Memory.",

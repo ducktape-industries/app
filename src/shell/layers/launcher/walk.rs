@@ -416,7 +416,7 @@ mod tests {
         let quiet = on(attached(vec![failing], stopped()));
         assert_eq!(
             unmade(&quiet, T),
-            Some(said("Founding stopped", Some(made)))
+            Some(said("Network setup stopped", Some(made)))
         );
 
         let install = vec![step(
@@ -446,7 +446,7 @@ mod tests {
         let refused = unmade(&on(refused), T);
         assert_eq!(
             refused,
-            Some(said("Founding stopped", None)),
+            Some(said("Network setup stopped", None)),
             "nothing goes on under a line that says it does"
         );
 

@@ -10,6 +10,7 @@ pub const RELEASE_KEY: &str = env!("PUBLISHER_RELEASE_KEY");
 pub const AUTH_PAGE: &str = env!("PUBLISHER_AUTH_PAGE");
 /// The web address of a `duck://` link, which a phone opens in the app.
 pub const LINKS: &str = concat!(env!("PUBLISHER_SITE"), "/link/");
+pub const DOWNLOAD_PAGE: &str = concat!(env!("PUBLISHER_SITE"), "/download");
 pub const PRIVACY_POLICY: &str = concat!(env!("PUBLISHER_SITE"), "/privacy/");
 pub const CARD_PICTURE: &str = concat!(env!("PUBLISHER_SITE"), "/cards/duck.jpg");
 /// Where a network's link is looked up when it names no introducer: that one's key in hex, and its address.
