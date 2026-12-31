@@ -1,7 +1,7 @@
 #!/bin/sh
 # The simulator gate (wasm-mobile SPEC §13.3 (b)), on a Mac: builds
 # examples/sim_gate.rs for the arm64 simulator, bundles it as an app, runs it
-# on the simulator SIM, and plays the outside part of its death check: when
+# on the simulator SIM, and plays the outside part of its checks: each time
 # the gate prints `KILL_ME pid <n>`, that WebContent process is killed
 # (`kill -9`, the one way to end a page's process from outside, S0-webkit §5).
 # The gate's console is printed; the exit status is the gate's. Built
@@ -62,9 +62,9 @@ until grep -q "GATE PASS\|GATE FAIL" "$log"; do
         grep -q "GATE PASS\|GATE FAIL" "$log" || echo "GATE FAIL the app ended before the gate did" >> "$log"
         break
     fi
-    pid=$(sed -n 's/.*GATE KILL_ME pid \([0-9]*\).*/\1/p' "$log" | head -1)
+    pid=$(sed -n 's/.*GATE KILL_ME pid \([0-9]*\).*/\1/p' "$log" | tail -1)
     # only a WebKit content process: the pid is the gate's own word for it
-    if [ -n "$pid" ] && [ -z "$killed" ] && ps -p "$pid" -o command= | grep -q "WebContent"; then
+    if [ -n "$pid" ] && [ "$pid" != "$killed" ] && ps -p "$pid" -o command= | grep -q "WebContent"; then
         kill -9 "$pid" || true
         killed=$pid
         echo "KILLED $pid"

@@ -10,8 +10,9 @@
 //! sim-gate.sh`) and waits until that process is gone. The tick in flight
 //! and one begun after must each land the runner's fault once, and the
 //! view revived as the host does must give wasmtime's revive's frames. The
-//! same then with a page that lives and never answers, told of two presses;
-//! its process must go.
+//! same then with a page that lives and never answers, told of two presses.
+//! WebKit asks a page let go of to end, which one this busy never hears, so
+//! the outside kills its process as well.
 //! Every result is a `GATE` line on the console; the last is `GATE PASS` or
 //! `GATE FAIL`.
 //!
@@ -168,8 +169,9 @@ mod app {
             runner.person_is_here(Here::Pressed);
             runner.person_is_here(Here::Pressed);
             let deaths = runner.wait_for_death(seen);
+            line(format!("SILENT deaths {deaths}"));
+            line(format!("KILL_ME pid {pid}"));
             wait_until_gone(pid);
-            line(format!("SILENT deaths {deaths}, its process gone"));
             Ok(())
         };
         failures.extend(revived(runner, chat, "death", &kill));
