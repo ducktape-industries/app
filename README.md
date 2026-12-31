@@ -855,8 +855,12 @@ frame hands them over (`crates/host/src/runtime/view/older.rs`).
 ## A network opened by its link
 
 `duck://tls-65e87242` is the whole of what a person needs to open a network, typed, pasted, scanned or
-pressed. `crates/host/src/backend/opening.rs` alone reads what opens a network, and every screen asks it. The
-link names the network by its label and eight digits of its first block, and after a `#` it may carry an
+pressed. `crates/host/src/backend/opening.rs` alone reads what opens a network, and every screen asks it. Typed
+or pasted into the field that asks for a network, the name alone does too: `tls-65e87242`, in any case
+(`written`). A name with a dot, a port or `http://` stays an address. A computer on a person's own network whose
+bare name reads as a network's is therefore typed with one of them; bare, it is looked up as a network, where
+before it was asked at `https://`. The web page finds no network by name or link and takes an address alone.
+The link names the network by its label and eight digits of its first block, and after a `#` it may carry an
 invite's secret or say that it adds a device of one's own. A link to a page or a room of a network this
 device keeps no node of opens that network's own link first, and the page once the person is in
 (`KnownState::opens_first`).

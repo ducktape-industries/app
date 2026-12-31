@@ -236,7 +236,7 @@ pub struct OpenedBy {
 pub const OPENED_BY: OpenedBy = match backend::READS_ACCESS {
     true => OpenedBy {
         asked: crate::sentences::network_link_or_address,
-        example: crate::sentences::duck_home_net_5f3a9c21,
+        example: crate::sentences::home_net_5f3a9c21,
         hint: crate::sentences::someone_on_network_can_tell,
         missing: crate::sentences::paste_networks_link_here_or,
         unread: crate::sentences::this_is_no_network_link,
@@ -1265,7 +1265,7 @@ impl Session {
         }
     }
 
-    /// The node the typed text names: an address, or one of the network that a link or access info a
+    /// The node the typed text names: an address, or one of the network that a name, a link or access info a
     /// person brought opens, which this device keeps and reaches the node by from anywhere.
     pub fn typed(&mut self, cx: &mut Context<Self>) -> Option<Typed> {
         let refusal = match self.state.endpoint.trim().is_empty() {
@@ -1295,7 +1295,7 @@ impl Session {
 
     #[cfg(feature = "reach")]
     fn opened(&mut self, cx: &mut Context<Self>) -> Option<Result<String, Phrase>> {
-        let brought = backend::brought(&self.state.endpoint)?;
+        let brought = backend::written(&self.state.endpoint)?;
         let origin = brought.and_then(backend::Brought::opened);
         self.known.update(cx, |known, cx| known.reread(cx));
         Some(origin)
@@ -1449,7 +1449,7 @@ impl Session {
         self.let_go(cx);
         self.edit(
             |state| {
-                let pasted = backend::opens_a_network(&state.endpoint);
+                let pasted = backend::opens_as_written(&state.endpoint);
                 if backend::has_address(origin) | !pasted {
                     state.endpoint = addressed(origin);
                 }

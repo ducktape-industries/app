@@ -104,7 +104,9 @@ pub use leads_in::{address_of_a_device, lead_to, link_of_a_device, note_ways_the
 #[cfg(feature = "reach")]
 pub(crate) use networks::note_node;
 #[cfg(feature = "reach")]
-pub use opening::{Brought, brought, leads_to_a_network, opens_a_network};
+pub use opening::{
+    Brought, brought, leads_to_a_network, opens_a_network, opens_as_written, written,
+};
 #[cfg(feature = "reach")]
 pub use reach::why_unreached;
 
@@ -154,6 +156,11 @@ pub const READS_ACCESS: bool = cfg!(feature = "reach");
 
 #[cfg(not(feature = "reach"))]
 pub fn opens_a_network(_: &str) -> bool {
+    false
+}
+
+#[cfg(not(feature = "reach"))]
+pub fn opens_as_written(_: &str) -> bool {
     false
 }
 

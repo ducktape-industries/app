@@ -65,6 +65,23 @@ pub fn opens_a_network(text: &str) -> bool {
     brought(text).is_some()
 }
 
+/// What `text`, written into the field that asks for a network, opens one with: what [`brought`] reads, or a
+/// network's name alone, as people say and copy it, which opens as its link does. A dot or a port makes it an address,
+/// and so does `http://` before the name of a computer that reads as a network's. A link pressed or scanned is never a
+/// name alone.
+pub fn written(text: &str) -> Option<Result<Brought, Phrase>> {
+    let text = text.trim();
+    let is_a_name = !text.contains('#') && text.to_ascii_lowercase().parse::<ChainId>().is_ok();
+    match is_a_name {
+        true => brought(&format!("{SCHEME}{text}")),
+        false => brought(text),
+    }
+}
+
+pub fn opens_as_written(text: &str) -> bool {
+    written(text).is_some()
+}
+
 /// Whether `text`, as the code another device shows for its network, leads there: what opens a network, or the web
 /// address of one that has no link, with nothing after it, as a page of somebody else's site has.
 pub fn leads_to_a_network(text: &str) -> bool {
@@ -140,6 +157,28 @@ mod tests {
             "",
         ] {
             assert!(!opens_a_network(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_networks_name_written_alone_opens_it_as_its_link_does() {
+        let link = brought(NETWORK);
+        for name in ["tls-65e87242", " TLS-65E87242\n", "Tls-65E87242"] {
+            assert_eq!(written(name), link, "{name:?}");
+            assert_eq!(brought(name), None, "pressed or scanned: {name:?}");
+        }
+        for address in [
+            "tls-65e87242.local",
+            "tls-65e87242.example.com",
+            "tls-65e87242:8545",
+            "http://tls-65e87242",
+            "tls-65e87242/",
+            "tls#65e87242",
+            "tls-65e8724",
+            "garage",
+            "localhost",
+        ] {
+            assert!(!opens_as_written(address), "{address}");
         }
     }
 

@@ -583,7 +583,8 @@ impl Join {
         }
         let verified = session.join_verify;
         let typed = self.node.read(cx).value();
-        let at_a_node = noded_client::endpoint::endpoint_origin(&typed).is_some();
+        let at_a_node = !ducktape_host::backend::opens_as_written(&typed)
+            && noded_client::endpoint::endpoint_origin(&typed).is_some();
         let settable = at_a_node && !busy;
         let verify = say!(t, verify_everything);
         let trusts = say!(t, on_this_phone_checks_everything);

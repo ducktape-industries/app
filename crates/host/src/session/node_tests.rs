@@ -393,6 +393,42 @@ fn what_keeps_the_link_shut_is_read_off_the_coordinator_that_came_nearest_the_no
 
 #[cfg(feature = "reach")]
 #[gpui_kit::test]
+fn a_networks_name_typed_alone_opens_it_as_its_link_does(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let session = cx.update(session);
+    let typed = |text: &str, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.set_endpoint(text.to_owned(), cx);
+            session.typed(cx)
+        })
+    };
+    let Some(Typed::Node(by_link)) = typed("duck://testnet-0a1b2c3d", cx) else {
+        panic!("a network's link was refused");
+    };
+    let Some(Typed::Node(by_name)) = typed(" Testnet-0A1B2C3D ", cx) else {
+        panic!("a network's name was not read as one");
+    };
+    assert_eq!(by_name, by_link);
+    let port = typed("testnet-0a1b2c3d:8545", cx);
+    assert!(
+        matches!(port, Some(Typed::Address(at)) if at == "http://testnet-0a1b2c3d:8545"),
+        "a port makes it an address"
+    );
+
+    session.update(cx, |session, cx| {
+        session.set_endpoint("testnet-0a1b2c3d".into(), cx);
+        session.connect_through(by_name.clone(), unanswered(), cx);
+    });
+    let reaching = state(&session, cx);
+    assert_eq!(reaching.reaching, by_link);
+    assert_eq!(
+        reaching.endpoint, "testnet-0a1b2c3d",
+        "the field keeps the name"
+    );
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
 fn a_refused_link_is_said_by_what_the_person_pasted(cx: &mut TestAppContext) {
     use crate::backend::reach::Reaching;
     use ducktape_reach::Unmet;
