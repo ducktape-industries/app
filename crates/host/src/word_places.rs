@@ -3,7 +3,7 @@
 //! is `backend::recovery::typed`'s.
 
 use crate::backend::recovery::typed::{
-    self, Before, Change, LENGTH, LENGTH_OF_AN_OLDER_PAPER, Sheet,
+    self, Before, Change, LENGTH, LENGTH_OF_A_LONG_PAPER, Sheet,
 };
 use crate::backend::{Retype, Typed};
 use crate::contract::Keyboard;
@@ -19,7 +19,7 @@ use view_wire::methods::Haptic;
 
 pub const TITLE: Phrase = crate::sentences::type_your_recovery_words;
 
-pub const PLACE_IDS: [&str; LENGTH_OF_AN_OLDER_PAPER] = [
+pub const PLACE_IDS: [&str; LENGTH_OF_A_LONG_PAPER] = [
     "recovery-word-1",
     "recovery-word-2",
     "recovery-word-3",
@@ -86,7 +86,7 @@ impl WordPlaces {
             input: cx.new(|cx| InputState::new(window, cx)),
             before: Before::default(),
         })
-        .take(LENGTH_OF_AN_OLDER_PAPER)
+        .take(LENGTH_OF_A_LONG_PAPER)
         .collect();
         let subscriptions = places
             .iter()
@@ -129,7 +129,7 @@ impl WordPlaces {
 
     fn length_of_the_other_paper(&self) -> usize {
         match self.length {
-            LENGTH => LENGTH_OF_AN_OLDER_PAPER,
+            LENGTH => LENGTH_OF_A_LONG_PAPER,
             _ => LENGTH,
         }
     }
@@ -145,12 +145,14 @@ impl WordPlaces {
     }
 
     pub fn asks(&self, typed: Typed) -> Phrase {
-        let words = self.length;
+        let other_length = self.length_of_the_other_paper();
         match typed {
-            Typed::ToJoin => phrase!(type_words_words_on_your, words),
-            Typed::Again(Retype::OpenMessages) => phrase!(type_your_words_words_once, words),
-            Typed::Again(Retype::Move) => phrase!(type_your_words_words_once_more, words),
-            Typed::ToApprove => phrase!(type_your_words_words_to_approve, words),
+            Typed::ToJoin => phrase!(type_the_words_on_your_paper, other_length),
+            Typed::Again(Retype::OpenMessages) => {
+                phrase!(type_your_recovery_words_once, other_length)
+            }
+            Typed::Again(Retype::Move) => phrase!(type_your_recovery_words_once_more, other_length),
+            Typed::ToApprove => phrase!(type_your_recovery_words_to_approve, other_length),
         }
     }
 

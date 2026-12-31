@@ -532,6 +532,28 @@ mod tests {
         (shared.account).read_with(cx, |account, _| account.get().busy)
     }
 
+    fn heard(cx: &mut VisualTestContext) -> String {
+        cx.update(ducktape_host::render::draw_frame);
+        let nodes = cx.update(|window, _| {
+            let tree = window.sent_a11y_tree();
+            ducktape_host::ax::snapshot("phone", tree.as_ref(), window, true)
+        });
+        serde_json::to_string(&nodes).expect("the nodes")
+    }
+
+    #[gpui_kit::test]
+    fn the_first_instruction_fits_a_paper_of_either_length(cx: &mut TestAppContext) {
+        let (_, _, cx) = typing_the_words(cx);
+        let said = heard(cx);
+        let longer = "If it has 24 words, press Type 24 words below.";
+        assert!(said.contains(longer), "{said}");
+        assert!(!said.contains("12 words"), "{said}");
+        press(cx, "join/recover-other-paper");
+        let said = heard(cx);
+        let shorter = "If it has 12 words, press Type 12 words below.";
+        assert!(said.contains(shorter), "{said}");
+    }
+
     #[gpui_kit::test]
     fn words_that_make_no_key_are_refused_and_stay_to_be_mended_until_back(
         cx: &mut TestAppContext,

@@ -1,13 +1,13 @@
-//! A recovery phrase as a person types it from paper, each word in the numbered place it has there (12 of them, or 24 on
-//! a paper from before phrases had 12): what typing or pasting in a place comes to, which place still wants its word,
-//! and what is said of them all.
+//! A recovery phrase as a person types it from paper, each word in the numbered place it has there (12 as the app
+//! makes them, 24 as `found`, `ducktape wallet new` and older papers have): what typing or pasting in a place comes
+//! to, which place still wants its word, and what is said of them all.
 
 use bip39::Language;
 use ducktape_locale::{Phrase, phrase};
 use std::ops::Range;
 
 pub const LENGTH: usize = 12;
-pub const LENGTH_OF_AN_OLDER_PAPER: usize = 24;
+pub const LENGTH_OF_A_LONG_PAPER: usize = 24;
 
 const OFFERED_AT_MOST: usize = 3;
 
@@ -85,7 +85,7 @@ impl Change {
 }
 
 pub fn first_place_and_length(count: usize, at: usize, length: usize) -> (usize, usize) {
-    let is_a_whole_paper = count == length || count == LENGTH_OF_AN_OLDER_PAPER;
+    let is_a_whole_paper = count == length || count == LENGTH_OF_A_LONG_PAPER;
     match is_a_whole_paper {
         true => (0, count),
         false => (at, length),

@@ -26,7 +26,7 @@ pub(in crate::shell) mod told;
 use super::entities::{Account, AccountStep, Entities, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};
 use super::layouts::DrawnLayout;
-use ducktape_host::backend::Typed;
+use ducktape_host::backend::{Retype, Typed};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
@@ -217,6 +217,28 @@ fn the_buttons_under_a_launcher_screen_stay_in_a_narrow_window(cx: &mut TestAppC
     assert!(right <= WIDE, "{unlock}");
 }
 
+fn told_whole(native: &mut VisualTestContext) -> String {
+    told::told(native);
+    let tree = native.update(|window, _| window.sent_a11y_tree());
+    let tree = tree.expect("a tree");
+    let words = (tree.nodes.iter()).flat_map(|(_, node)| [node.value(), node.label()]);
+    words.flatten().collect::<Vec<_>>().join("\n")
+}
+
+#[gpui_kit::test]
+fn words_typed_again_are_asked_for_with_no_count_and_say_how_to_type_24(cx: &mut TestAppContext) {
+    let (view, mut native) = open(Seed::boot(), cx);
+    activate(&mut native);
+    let again = [Retype::OpenMessages, Retype::Move].map(Typed::Again);
+    for typed in again.into_iter().chain([Typed::ToApprove]) {
+        set_screen(&view, Screen::Recover { typed }, &mut native);
+        let said = told_whole(&mut native);
+        let other = "If your paper has 24 words, press Type 24 words below.";
+        assert!(said.contains(other), "{said}");
+        assert!(!said.contains("12 words"), "{said}");
+    }
+}
+
 #[gpui_kit::test]
 fn recovery_words_are_typed_from_the_first_place_and_a_gap_is_said_under_them(
     cx: &mut TestAppContext,
@@ -233,6 +255,11 @@ fn recovery_words_are_typed_from_the_first_place_and_a_gap_is_said_under_them(
     let nodes = native.update(draw);
     let first = "shell:recovery-word-1/field";
     assert_eq!(node(&nodes, first)["keys"], true, "ready to type into");
+    let said = told_whole(&mut native);
+    let longer = "If it has 24 words, press Type 24 words below.";
+    assert!(said.contains(longer), "{said}");
+    assert!(!said.contains("12 words"), "{said}");
+    let nodes = native.update(draw);
     native.simulate_click(middle(&nodes, first), gpui_kit::Modifiers::none());
     native.simulate_keystrokes("l e g a l space w i n n e r space");
     let nodes = native.update(draw);
@@ -246,6 +273,9 @@ fn recovery_words_are_typed_from_the_first_place_and_a_gap_is_said_under_them(
     let nodes = native.update(draw);
     find(&nodes, "TextInput", "Word 24");
     find(&nodes, "Button", "Type 12 words");
+    let said = told_whole(&mut native);
+    let shorter = "If it has 12 words, press Type 12 words below.";
+    assert!(said.contains(shorter), "{said}");
 }
 
 #[gpui_kit::test]

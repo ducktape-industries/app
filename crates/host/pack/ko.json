@@ -1863,29 +1863,29 @@
     "Type the node's address first.",
     "노드 주소를 먼저 입력하세요."
   ],
+  "type_the_words_on_your_paper": [
+    "Type the words on your paper, in order. If it has {other_length, number} words, press Type {other_length, number} words below.",
+    "종이에 적어 둔 단어를 순서대로 입력하세요. 단어가 {other_length}개라면 아래의 ‘단어 {other_length}개 입력’을 누르세요."
+  ],
   "type_words_words": [
     "Type {words, number} words",
     "단어 {words}개 입력"
-  ],
-  "type_words_words_on_your": [
-    "Type the {words, number} words on your paper, in order.",
-    "종이에 적어 둔 단어 {words}개를 순서대로 입력하세요."
   ],
   "type_your_recovery_words": [
     "Type your recovery words",
     "복구 단어 입력"
   ],
-  "type_your_words_words_once": [
-    "Type your {words, number} words once more, and they open your old encrypted messages even if you lose every device. They stay the same words, but anyone holding them can then read those messages.",
-    "적어 둔 복구 단어 {words}개를 다시 입력하면 기기를 모두 잃어버려도 이전에 암호화한 메시지를 열 수 있습니다. 단어는 바뀌지 않습니다. 이 단어를 아는 사람은 누구나 메시지를 열 수 있게 됩니다."
+  "type_your_recovery_words_once": [
+    "Type your recovery words once more, and they open your old encrypted messages even if you lose every device. They stay the same words, but anyone holding them can then read those messages. If your paper has {other_length, number} words, press Type {other_length, number} words below.",
+    "적어 둔 복구 단어를 다시 입력하면 기기를 모두 잃어버려도 이전에 암호화한 메시지를 열 수 있습니다. 단어는 바뀌지 않습니다. 이 단어를 아는 사람은 누구나 메시지를 열 수 있게 됩니다. 종이의 단어가 {other_length}개라면 아래의 ‘단어 {other_length}개 입력’을 누르세요."
   ],
-  "type_your_words_words_once_more": [
-    "Type your {words, number} words once more. They stay the same words; only the account key they make changes, to one a quantum computer can't forge.",
-    "적어 둔 단어 {words}개를 한 번 더 입력하세요. 단어는 그대로 쓰고, 단어로 만드는 계정 키만 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다."
+  "type_your_recovery_words_once_more": [
+    "Type your recovery words once more. They stay the same words; only the account key they make changes, to one a quantum computer can't forge. If your paper has {other_length, number} words, press Type {other_length, number} words below.",
+    "적어 둔 단어를 한 번 더 입력하세요. 단어는 그대로 쓰고, 단어로 만드는 계정 키만 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다. 종이의 단어가 {other_length}개라면 아래의 ‘단어 {other_length}개 입력’을 누르세요."
   ],
-  "type_your_words_words_to_approve": [
-    "Type your {words, number} words once, and this device approves as you from then on.",
-    "복구 단어 {words}개를 한 번 입력하면 앞으로 이 기기에서도 내 계정으로 승인할 수 있습니다."
+  "type_your_recovery_words_to_approve": [
+    "Type your recovery words once, and this device approves as you from then on. If your paper has {other_length, number} words, press Type {other_length, number} words below.",
+    "복구 단어를 한 번 입력하면 앞으로 이 기기에서도 내 계정으로 승인할 수 있습니다. 종이의 단어가 {other_length}개라면 아래의 ‘단어 {other_length}개 입력’을 누르세요."
   ],
   "unlock_this_devices_key_first": [
     "Unlock this device's key first.",
