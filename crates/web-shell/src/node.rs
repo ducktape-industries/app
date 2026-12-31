@@ -55,6 +55,8 @@ pub fn origin() -> String {
 
 pub async fn served() -> Option<String> {
     let origin = origin();
+    let host = noded_client::endpoint::host_of(&origin);
+    crate::opening::says(&say!(crate::page::tongue(), connecting_to_host, host));
     let origin_answers = noded_client::Client::new(origin.clone())
         .status()
         .await

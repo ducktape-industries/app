@@ -1,6 +1,7 @@
 //! The page's own words over the canvas while Ducktape opens (`www/index.html`, `#loading`): the document names the
-//! steps up to this script's start, and from then on each is the app's (`FirstStep`), until the first screen a person is
-//! on is drawn under them. A step's right slot turns until the next, since nobody knows how long one takes.
+//! steps up to this script's start, `node::served` the first ask of a node, and from then on each is the app's
+//! (`FirstStep`), until the first screen a person is on is drawn under them. A step's right slot turns until the next,
+//! since nobody knows how long one takes.
 use ducktape_host::locale::Words;
 use ducktape_host::render::opens_covered;
 use ducktape_host::session::{Derived, FirstStep, Shared, Slice};
