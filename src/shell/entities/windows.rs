@@ -810,8 +810,8 @@ impl Windows {
     /// Where the card of `ask` stands: in the window that seats its view. An ask no window seats (one
     /// from outside the app) stays where its card is, and comes up in the console in front. A console
     /// that is a control center has its cards in a dialog's window, and so has a floating window,
-    /// which is too small to hold a card whole. That dialog is kept above where the float is, or the
-    /// float would cover its own question.
+    /// which is too small to hold a card whole. That dialog is kept above where the float is, or it
+    /// would open under the float.
     fn consent_window(
         &mut self,
         ask: u64,
