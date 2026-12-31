@@ -809,7 +809,9 @@ impl Windows {
 
     /// Where the card of `ask` stands: in the window that seats its view. An ask no window seats (one
     /// from outside the app) stays where its card is, and comes up in the console in front. A console
-    /// that is a control center has its cards in a dialog's window.
+    /// that is a control center has its cards in a dialog's window, and so has a floating window,
+    /// which is too small to hold a card whole. That dialog is kept above where the float is, or the
+    /// float would cover its own question.
     fn consent_window(
         &mut self,
         ask: u64,
@@ -822,11 +824,16 @@ impl Windows {
         let key = key.filter(|key| self.by_window.contains_key(key));
         let own = key.and_then(|key| self.by_window.get(&key));
         let is_a_console = own.is_none_or(|own| own.kind == WindowKind::Console);
+        let float = key.filter(|key| self.floats.contains_key(key));
         let net = own.map_or_else(|| self.home(), |own| &own.net).clone();
-        match is_a_console && self.has_a_control_center(&net, cx) {
-            true => Some(self.consent_dialog(&net, ask, cx)),
-            false => key,
+        if float.is_none() && !(is_a_console && self.has_a_control_center(&net, cx)) {
+            return key;
         }
+        let dialog = self.consent_dialog(&net, ask, cx);
+        if float.is_some_and(|float| self.stands_above(float)) && !self.stands_above(dialog) {
+            self.set_on_top(dialog, true, cx);
+        }
+        Some(dialog)
     }
 
     fn consent_dialog(&mut self, net: &Net, ask: u64, cx: &mut Context<Self>) -> WindowKey {
@@ -1728,8 +1735,9 @@ impl Windows {
     }
 
     /// Window `key` stands: its handle is kept, it takes the Keep on Top
-    /// asked of it meanwhile, and a float's joins every Space on macOS, its
-    /// close sending its pane back (`floated_closes`).
+    /// asked of it meanwhile, a question's own window joins every Space on
+    /// macOS, and so does a float's, its close sending its pane back
+    /// (`floated_closes`).
     fn opened(
         &mut self,
         key: WindowKey,
@@ -1763,6 +1771,12 @@ impl Windows {
         }
         if let Some(on) = self.pending_on_top.remove(&key) {
             self.set_on_top(key, on, cx);
+        }
+        let asks = WindowKind::Dialog(Overlay::Consent(0));
+        if (self.by_window.get(&key)).is_some_and(|own| own.kind == asks) {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| windows::join_all_spaces(window));
+            });
         }
         self.activate_starting(cx);
         if self.floats.contains_key(&key) {
@@ -1994,6 +2008,11 @@ impl Windows {
     pub(crate) fn toggle_on_top(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let on = !self.on_top(key);
         self.set_on_top(key, on, cx);
+    }
+
+    /// Whether window `key` is kept above, or is to be once it has opened.
+    fn stands_above(&self, key: WindowKey) -> bool {
+        (self.pending_on_top.get(&key).copied()).unwrap_or_else(|| self.on_top(key))
     }
 
     /// Window `key` kept above other apps' windows (`on`), or let back

@@ -303,9 +303,6 @@ pub(in crate::shell) fn keep_above(window: &gpui_kit::Window, above: bool) -> Re
     }
 }
 
-/// macOS: `window` on every Space and over another app's full screen, as
-/// a floating call window is (a view's float). Elsewhere a window manager
-/// keeps a window above on every workspace already, or not at all.
 pub(in crate::shell) fn activate(
     window: &gpui_kit::Window,
     token: Option<&str>,
@@ -522,6 +519,10 @@ pub(in crate::shell) fn hand_activation_back(to: FrontApp) {
     let FrontApp {} = to;
 }
 
+/// macOS: `window` on every Space and over another app's full screen, as
+/// a floating call window is (a view's float) and a question's own window.
+/// Elsewhere a window manager keeps a window above on every workspace
+/// already, or not at all.
 pub(in crate::shell) fn join_all_spaces(window: &gpui_kit::Window) {
     #[cfg(target_os = "macos")]
     {

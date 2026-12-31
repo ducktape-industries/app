@@ -2045,6 +2045,45 @@ fn a_view_is_asked_about_on_the_desk_and_never_in_the_small_window_it_floated(
     assert!(asked_in(console, &mut native), "back on the desk");
 }
 
+/// The float is smaller than a consent card, which cut the screen share question in half there.
+#[gpui_kit::test]
+fn a_floating_views_consent_card_stands_in_a_dialog_of_its_own(cx: &mut TestAppContext) {
+    use crate::runtime::consent;
+    const PROGRAM: &str = "float-consent";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    ask(&app.net.network, PROGRAM, instance, Some(true));
+    turn(&app, &mut native);
+    let (floated, _) = pane_at(&app, instance, &mut native);
+    told_above();
+    let told = consent::queue(PROGRAM, instance, Default::default()).expect("queued");
+    let (asked, _) = consent::front().expect("waits");
+    let stands = |native: &mut VisualTestContext| {
+        app.windows
+            .update(native, |windows, cx| windows.sync_consent(cx));
+        turn(&app, native);
+        app.windows.read_with(native, |windows, cx| {
+            let mut cards = windows.by_window().iter().filter_map(|(key, own)| {
+                let shows = own.overlays.read(cx).asking() == Some(asked);
+                shows.then_some((*key, own.kind))
+            });
+            let card = cards.next().expect("a card");
+            assert_eq!(cards.next(), None, "one card");
+            card
+        })
+    };
+    let (window, kind) = stands(&mut native);
+    assert_ne!(window, floated, "the small window has the card");
+    assert!(matches!(kind, WindowKind::Dialog(_)), "{kind:?}");
+    let dialog = app
+        .windows
+        .read_with(&native, |windows, _| windows.handles()[&window].window_id());
+    assert_eq!(told_above(), [(dialog, true)], "or the float covers it");
+    ask(&app.net.network, PROGRAM, instance, None);
+    turn(&app, &mut native);
+    assert_eq!(stands(&mut native).0, console, "back with its view");
+    drop(told);
+}
+
 #[gpui_kit::test]
 fn a_window_stands_on_the_ground_it_is_to_be_drawn_on(cx: &mut TestAppContext) {
     use crate::backend::Appearance;
