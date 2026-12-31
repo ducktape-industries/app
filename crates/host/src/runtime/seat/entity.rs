@@ -565,7 +565,7 @@ impl Seat {
     pub(crate) fn loads_in_its_frame(&self) -> Option<&Standin> {
         let draws_its_view = self.tree.is_some() & self.on_its_way.is_none();
         let has_nothing_to_draw = !draws_its_view & self.why_it_stopped.is_none();
-        let says_it = has_nothing_to_draw & !self.nesting.is_in_content();
+        let says_it = has_nothing_to_draw & self.nesting.is_part_of_screen();
         self.standin().filter(|standin| says_it & standin.loads())
     }
 
@@ -1150,7 +1150,7 @@ impl Seat {
     pub fn frames_shown(
         &self,
     ) -> std::collections::HashMap<crate::runtime::AuthoredPath, super::frames::Framed> {
-        self.frames.shown()
+        self.frames.shown(&self.nesting)
     }
 
     pub(super) fn frame_parent(&self) -> super::frames::Parent {
@@ -1195,7 +1195,7 @@ impl Seat {
         let parent = self.frame_parent();
         let moved = (self.frames).place(placed, window, sight, &parent, cx);
         if moved {
-            let shown = self.frames.shown();
+            let shown = self.frames.shown(&self.nesting);
             if let Some(tree) = &self.tree {
                 tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
             }
@@ -2897,7 +2897,7 @@ impl Seat {
                 this.tells_what_goes_on(cx)
             }),
         );
-        let shown = self.frames.shown();
+        let shown = self.frames.shown(&self.nesting);
         tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
         // the tree replaced closes its devices before the new one's open
         if let Some(old) = &self.tree {

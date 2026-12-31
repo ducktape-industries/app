@@ -82,7 +82,10 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
     );
     tree.update(cx, |tree, cx| {
         tree.replace(framing(div().w_full().max_h(px(120.))), &[], cx);
-        tree.set_frames(HashMap::from([(path(), Framed::Asleep)]), cx)
+        tree.set_frames(
+            HashMap::from([(path(), Framed::Asleep { shows_load: false })]),
+            cx,
+        )
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
@@ -884,7 +887,10 @@ fn a_frame_below_a_tall_page_keeps_its_least_height_and_shows_once_scrolled_to(
     let (placed, _told) = told(&tree, cx);
     let last = || placed.borrow().last().map(|placed| placed.visible);
     tree.update(cx, |tree, cx| {
-        tree.set_frames(HashMap::from([(path(), Framed::Asleep)]), cx)
+        tree.set_frames(
+            HashMap::from([(path(), Framed::Asleep { shows_load: false })]),
+            cx,
+        )
     });
     let mut native = VisualTestContext::from_window(window.into(), cx);
     native.update(crate::render::draw_frame);

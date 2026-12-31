@@ -113,7 +113,7 @@ impl ViewTree {
                     });
                     Some((path.clone(), drawn))
                 }
-                Framed::Card(_) | Framed::Asleep => None,
+                Framed::Card(_) | Framed::Asleep { .. } => None,
             })
             .collect();
         let reseated = |(path, now): &(&AuthoredPath, &Entity<crate::session::Derived<Seated>>)| {
@@ -342,7 +342,6 @@ impl ViewTree {
             style,
             flows,
             fits,
-            body: is_a_part,
             shares_layer,
             ..
         } = node
@@ -363,10 +362,10 @@ impl ViewTree {
         }
         let seat = match self.frames.shown.get(&path).cloned() {
             Some(Framed::Seated(seat)) => seat,
-            Some(Framed::Asleep) => {
+            Some(Framed::Asleep { shows_load }) => {
                 self.frame_drawn(&path);
                 let layout = FrameLayout::of(*flows, *fits);
-                let wait = self.motions.wait.as_ref().filter(|_| *is_a_part);
+                let wait = self.motions.wait.as_ref().filter(|_| shows_load);
                 let comes = wait.map(|wait| Standin::before_its_frame_wakes(layout, wait, cx));
                 let asleep = div().id(native_id(id)).relative().refine_style(&style);
                 return asleep

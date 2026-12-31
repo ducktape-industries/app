@@ -25,7 +25,7 @@ pub type Opener = Rc<dyn Fn(&str, &App) -> Option<(&'static str, Option<String>)
 pub enum Framed {
     Seated(Entity<Seat>),
     Card(String),
-    Asleep,
+    Asleep { shows_load: bool },
 }
 
 #[derive(Clone, Default)]
@@ -47,9 +47,9 @@ impl Nesting {
         }
     }
 
-    /// Whether the frame, or one around it, is a link placed in content and no part of a screen.
-    pub(super) fn is_in_content(&self) -> bool {
-        self.composing.len() < self.depth as usize
+    /// Only a chain of body frames all the way to the screen shows its own load.
+    pub(super) fn is_part_of_screen(&self) -> bool {
+        self.composing.len() == self.depth as usize
     }
 }
 
@@ -153,7 +153,7 @@ pub(super) fn wanted(tree: &crate::render::ViewTree) -> Vec<(AuthoredPath, Wante
 }
 
 impl Frames {
-    pub(super) fn shown(&self) -> HashMap<AuthoredPath, Framed> {
+    pub(super) fn shown(&self, nesting: &Nesting) -> HashMap<AuthoredPath, Framed> {
         let seated = self
             .seated
             .iter()
@@ -162,7 +162,10 @@ impl Frames {
             .cards
             .iter()
             .map(|(path, link)| (path.clone(), Framed::Card(link.clone())));
-        let asleep = (self.asleep.keys()).map(|path| (path.clone(), Framed::Asleep));
+        let asleep = self.asleep.iter().map(|(path, frame)| {
+            let shows_load = frame.wanted.body && nesting.is_part_of_screen();
+            (path.clone(), Framed::Asleep { shows_load })
+        });
         seated.chain(cards).chain(asleep).collect()
     }
 
@@ -179,7 +182,7 @@ impl Frames {
         if nothing_framed {
             return None;
         }
-        let before = self.shown();
+        let before = self.shown(&parent.nesting);
         let mut last = Vec::new();
         let kept: HashSet<AuthoredPath> = wanted.iter().map(|(path, _)| path.clone()).collect();
         let gone: Vec<AuthoredPath> = (self.seated.keys())
@@ -217,7 +220,7 @@ impl Frames {
         if !last.is_empty() {
             cx.emit(Turn(last));
         }
-        let after = self.shown();
+        let after = self.shown(&parent.nesting);
         (before != after).then_some(after)
     }
 

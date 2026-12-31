@@ -78,7 +78,7 @@ fn in_sight(seat: &Entity<Seat>, cx: &mut TestAppContext) {
     seat.update(cx, |seat, cx| {
         let parent = seat.frame_parent();
         let asleep: Vec<AuthoredPath> = (seat.frames_shown().into_iter())
-            .filter(|(_, framed)| matches!(framed, Framed::Asleep))
+            .filter(|(_, framed)| matches!(framed, Framed::Asleep { .. }))
             .map(|(path, _)| path)
             .collect();
         for path in asleep {
@@ -104,7 +104,7 @@ fn a_frame_keeps_its_seat_by_path_routes_within_its_view_and_reseats_for_another
     });
     assert_eq!(
         shown(&parent, cx).get(&at("a")),
-        Some(&Framed::Asleep),
+        Some(&Framed::Asleep { shows_load: false }),
         "a new frame runs no view until its box shows"
     );
     reconcile(&parent, &[("a", "test:frames-a")], cx);
@@ -1796,6 +1796,118 @@ fn a_frame_within_a_link_in_the_content_says_no_load(cx: &mut TestAppContext) {
     let said = within(cx, composed_of(links()));
     assert_eq!(said.as_deref(), Some("Opening the screen…"));
     assert_eq!(within(cx, links()), None);
+}
+
+#[gpui_kit::test]
+fn opening_a_link_moves_the_row_below_only_when_the_message_appears(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for touch in [true, false] {
+        crate::contract::testing::touch_first_for_test(touch);
+        for layout in [FrameLayout::Flow, FrameLayout::Fit] {
+            for route_first in [true, false] {
+                for ready in [true, false] {
+                    open_message(cx, layout, route_first, ready);
+                }
+            }
+        }
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+fn open_message(cx: &mut TestAppContext, layout: FrameLayout, route_first: bool, ready: bool) {
+    use super::super::first_frame_tests::frames_in_order;
+    use crate::render::view_id;
+    use gpui_kit::test::TestWindowExt as _;
+    const REQUEST: &str = "frames-height-request";
+    const CHAT: &str = "frames-height-chat";
+    const WORDS: &str = "joined the channel";
+    let network = crate::runtime::Network::new();
+    let message = || {
+        wire::Node::Text(wire::TextNode {
+            id: None,
+            style: crate::render::plain_style(),
+            content: WORDS.into(),
+            transform: None,
+        })
+    };
+    let first = if ready {
+        message()
+    } else {
+        wire::Node::empty()
+    };
+    crate::runtime::seat_drawn_once_for_test(&network, "frames-height-messages", 320, first);
+    let full = |root| wire::Frame {
+        root: Some(root),
+        ..Default::default()
+    };
+    let ask = |id, kind: &str| wire::Request {
+        id,
+        kind: kind.into(),
+        payload: wire::encode(&()),
+    };
+    let mut start = full(wire::Node::empty());
+    start.requests = vec![ask(1, "host.route"), ask(2, "host.framing")];
+    if !route_first {
+        start.requests.reverse();
+    }
+    let mut chat = composed_of(framing(&["test:frames-height-messages"]));
+    let wire::Node::Container(node) = &mut chat else {
+        unreachable!()
+    };
+    node.style = crate::render::test_style(div().w_full().flex().flex_col().style().clone());
+    let wire::Node::Embed {
+        style, flows, fits, ..
+    } = &mut node.children[0]
+    else {
+        unreachable!()
+    };
+    *style = crate::render::test_style(div().w_full().max_h(px(281.)).style().clone());
+    *flows = layout == FrameLayout::Flow;
+    *fits = layout == FrameLayout::Fit;
+    frames_in_order(&network, CHAT, 320, &[start, full(chat)]);
+    crate::runtime::declare_for_test(&network, CHAT, &[wire::methods::Capability::Host]);
+    let page = page_framing_over_a_row("frames-height-chat/general/150");
+    frames_in_order(&network, REQUEST, 320, &[full(takes_presses()), full(page)]);
+    let (parent, mut native) = opened(cx, &network, REQUEST);
+    let draws = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = draws.clone();
+    let _watch = native.update(|window, cx| {
+        parent.update(cx, |_, cx| {
+            cx.observe_window_draws(window, move |_, window, _| {
+                let Some(above) = window.try_find(view_id("above")) else {
+                    return;
+                };
+                let below = window.find(view_id("under")).bounds().top();
+                let height = below - above.bounds().bottom();
+                let painted = window.painted_words().any(|(words, _)| **words == *WORDS);
+                seen.borrow_mut().push((height, painted));
+            })
+        })
+    });
+    assert!(hears_a_press(&parent, &mut native));
+    let chat = seated(&shown(&parent, &native), &the_first_frame());
+    chat.update(&mut native, |seat, _| {
+        seat.with_view_for_test(|view| {
+            let heard = |wanted| {
+                view.ticked_with[1].iter().any(|event| {
+                    matches!(event, wire::Event::Response { id, result: Ok(_), .. } if *id == wanted)
+                })
+            };
+            assert!(heard(1) && heard(2), "the route and framing arrive together");
+        });
+    });
+    if !ready {
+        let messages = seated(&shown(&chat, &native), &the_first_frame());
+        let tree = messages.read_with(&native, |seat, _| seat.tree()).unwrap();
+        tree.update(&mut native, |tree, cx| tree.replace(message(), &[], cx));
+    }
+    draw_now(&mut native);
+    let mut draws = draws.borrow_mut();
+    draws.dedup();
+    let [(empty, false), (shown, true)] = draws.as_slice() else {
+        panic!("{layout:?} route first {route_first} ready {ready}: {draws:?}");
+    };
+    assert!(*empty <= px(1.) && shown > empty, "{draws:?}");
 }
 
 fn stop_said(native: &mut VisualTestContext) -> Option<String> {

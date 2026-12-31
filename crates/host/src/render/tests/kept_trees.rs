@@ -83,7 +83,10 @@ fn bubble_holding_nothing_yet(cx: &mut TestAppContext) -> (Option<bool>, f32) {
         })
     });
     tree.update(cx, |tree, cx| {
-        tree.set_frames(HashMap::from([(frame, Framed::Asleep)]), cx)
+        tree.set_frames(
+            HashMap::from([(frame, Framed::Asleep { shows_load: false })]),
+            cx,
+        )
     });
     let mut native = VisualTestContext::from_window(window.into(), cx);
     draw(&mut native);
