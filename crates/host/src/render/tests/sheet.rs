@@ -490,11 +490,11 @@ fn under_touch_a_row_that_moves_by_itself_goes_where_its_sheet_goes(
     crate::contract::testing::touch_first_for_test(false);
 }
 
-/// The keyboard takes room before the view has answered for the body it leaves, whatever the sheet does meanwhile.
+/// The keyboard takes room before the view has answered for the body it leaves, as the sheet comes, rests or goes.
 #[gpui_kit::test]
 fn a_sheet_keeps_its_share_of_a_room_its_view_has_not_heard_of(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
-    for stage in ["it comes", "it rests", "a finger holds it", "it goes"] {
+    for stage in ["it comes", "it rests", "it goes"] {
         let (tree, mut native, _events, _subscription) = open(cx, 390., 800.);
         let tell = |height: f32, native: &mut gpui_kit::VisualTestContext| {
             tree.update(native, |tree, cx| tree.set_body(Some((390., height)), cx));
@@ -518,14 +518,6 @@ fn a_sheet_keeps_its_share_of_a_room_its_view_has_not_heard_of(cx: &mut gpui_kit
             after(1, &mut native);
             assert_eq!(top(&mut native), 400. + over_its_rows);
         }
-        if stage == "a finger holds it" {
-            let [handle, lower] = [410., 490.].map(|y| point(px(195.), px(y)));
-            native.simulate_mouse_move(handle, None, Default::default());
-            native.simulate_mouse_down(handle, MouseButton::Left, Default::default());
-            native.simulate_mouse_move(lower, Some(MouseButton::Left), Default::default());
-            native.update(crate::render::draw_frame);
-            assert_eq!(top(&mut native), 480. + over_its_rows);
-        }
         if stage == "it goes" {
             show(&tree, &mut native, false);
             after(8, &mut native);
@@ -542,14 +534,6 @@ fn a_sheet_keeps_its_share_of_a_room_its_view_has_not_heard_of(cx: &mut gpui_kit
             (heard - unheard).abs() < 1.,
             "{stage}: it moved as the view answered: {unheard} -> {heard}"
         );
-        if stage == "a finger holds it" {
-            let higher = point(px(195.), px(470.));
-            native.simulate_mouse_move(higher, Some(MouseButton::Left), Default::default());
-            native.update(crate::render::draw_frame);
-            let followed = top(&mut native);
-            let is_under_it = (followed - (heard - 20.)).abs() < 1.;
-            assert!(is_under_it, "{stage}: 20 up is {heard} -> {followed}");
-        }
         if stage == "it goes" {
             show(&tree, &mut native, true);
             let back = top(&mut native);
@@ -558,6 +542,84 @@ fn a_sheet_keeps_its_share_of_a_room_its_view_has_not_heard_of(cx: &mut gpui_kit
                 "{stage}: it turned back from elsewhere: {heard} -> {back}"
             );
         }
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+/// A pull down puts a phone's keyboard away while it moves a sheet, so the room grows under the hand, and it may let
+/// go while the room still grows, before the view has answered for it.
+#[gpui_kit::test]
+fn a_held_sheet_stays_under_the_hand_as_its_room_grows(cx: &mut gpui_kit::TestAppContext) {
+    const HOME_BAR: f32 = 34.;
+    crate::contract::testing::touch_first_for_test(true);
+    cx.update(gpui_kit::init);
+    for (sheet, is_fitted) in [(page(true), false), (fitted(300.), true)] {
+        let window = cx.open_window(size(px(390.), px(500.)), move |_, cx| {
+            let mut tree = ViewTree::new(sheet).with_keys_grant(true);
+            tree.set_home_bar(px(HOME_BAR), cx);
+            tree
+        });
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        // The view is told of the room at its own time, which the room does not wait for.
+        let tell = |height: f32, native: &mut gpui_kit::VisualTestContext| {
+            tree.update(native, |tree, cx| tree.set_body(Some((390., height)), cx));
+            native.update(crate::render::draw_frame);
+        };
+        let edges = |native: &mut gpui_kit::VisualTestContext| {
+            native.update(|window, _| {
+                let panel = window.find(host_id("sheet-panel")).bounds();
+                let [top, foot] = [panel.top(), panel.bottom()].map(|at| f32::from(at).round());
+                (top, foot)
+            })
+        };
+        let rests = |native: &mut gpui_kit::VisualTestContext| {
+            native.update(crate::render::draw_frame);
+            native.update(crate::render::draw_frame);
+            let whole = crate::motion::idiom().sheet.duration;
+            native.executor().advance_clock(whole);
+            native.update(crate::render::draw_frame);
+        };
+        tell(500., &mut native);
+        rests(&mut native);
+        let (taken, foot) = edges(&mut native);
+        assert_eq!(foot, 500., "fitted: {is_fitted}");
+        let [handle, lower] = [10., 40.].map(|y| point(px(195.), px(taken + y)));
+        native.simulate_mouse_move(handle, None, Default::default());
+        native.simulate_mouse_down(handle, MouseButton::Left, Default::default());
+        native.simulate_mouse_move(lower, Some(MouseButton::Left), Default::default());
+        native.update(crate::render::draw_frame);
+        assert_eq!(edges(&mut native).0, taken + 30., "fitted: {is_fitted}");
+
+        native.simulate_resize(size(px(390.), px(800.)));
+        native.update(crate::render::draw_frame);
+        assert_eq!(
+            edges(&mut native),
+            (taken + 30., 800.),
+            "fitted: {is_fitted}: held, it ends at the room's foot"
+        );
+        native.simulate_mouse_move(handle, Some(MouseButton::Left), Default::default());
+        native.update(crate::render::draw_frame);
+        assert_eq!(edges(&mut native).0, taken, "fitted: {is_fitted}");
+        native.simulate_mouse_move(lower, Some(MouseButton::Left), Default::default());
+        native.update(crate::render::draw_frame);
+
+        native.simulate_mouse_up(lower, MouseButton::Left, Default::default());
+        native.update(crate::render::draw_frame);
+        assert_eq!(
+            edges(&mut native).0,
+            taken + 30.,
+            "fitted: {is_fitted}: let go before the view answered, it jumped"
+        );
+        tell(800., &mut native);
+        assert_eq!(edges(&mut native).0, taken + 30., "fitted: {is_fitted}");
+        // It settles at its detent in the room there is now.
+        rests(&mut native);
+        let settled = match is_fitted {
+            true => 800. - (500. - taken),
+            false => 400.,
+        };
+        assert_eq!(edges(&mut native).0, settled, "fitted: {is_fitted}");
     }
     crate::contract::testing::touch_first_for_test(false);
 }

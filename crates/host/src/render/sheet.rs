@@ -25,6 +25,8 @@ pub(super) struct SheetState {
     rests: Vec<Pixels>,
     /// The body its heights are of, [`Stance::body`].
     body: Option<Pixels>,
+    /// How high the room it is laid out in was last. That glides with a keyboard, so it is not the body the view is told of.
+    laid: Pixels,
     drag: Option<Drag>,
     moving: Option<Moving>,
     drawn: Option<Stance>,
@@ -284,23 +286,23 @@ enum Done {
     Dragged,
 }
 
+/// A hand holds a sheet by where its top is under the top of its room. That top of the room stays put as a keyboard
+/// comes or goes, and on a phone the pull down that moves a sheet puts the keyboard away: the sheet stays under the hand.
 struct Drag {
     hand: Hand,
     done: Done,
-    up: Pixels,
+    /// Where the sheet's top was under the room's as the hand came down.
+    taken: Pixels,
     began: Point<Pixels>,
     at: Point<Pixels>,
 }
 
 impl Drag {
-    fn up(&self, highest: Pixels) -> Pixels {
-        (self.up - (self.at.y - self.began.y)).clamp(px(0.), highest)
-    }
-
-    /// The sheet is `by` times as far up under a hand that stays where it is, and follows it from there.
-    fn stretch(&mut self, by: f32) {
-        let gone = self.at.y - self.began.y;
-        self.up = (self.up - gone) * by + gone;
+    /// Where the hand has the sheet's top under the top of a `room` this high. It takes it no higher than its `highest`
+    /// detent, and a room that grew since leaves the top where it was taken.
+    fn top(&self, room: Pixels, highest: Pixels) -> Pixels {
+        let ceiling = self.taken.min(room - highest);
+        (self.taken + (self.at.y - self.began.y)).max(ceiling)
     }
 
     fn moved(&mut self, to: Point<Pixels>) {
@@ -385,8 +387,7 @@ impl SheetState {
     fn measured(&mut self, tall: Pixels) {
         self.rests = vec![tall];
         if !self.moves {
-            let up = self.drag.as_ref().map_or(tall, |drag| drag.up(tall));
-            self.drawn = Some(self.standing(up, tall));
+            self.drawn = Some(self.standing(tall, tall));
         }
     }
 
@@ -394,14 +395,11 @@ impl SheetState {
         Stance::standing(Up::whole(up), lowest, self.body)
     }
 
-    /// The view was told of a `body` this high, and what is up of the sheet is the same share of it.
+    /// The view was told of a `body` this high, and what is up of the sheet is the same share of it, unless a hand holds
+    /// it ([`Drag`]).
     fn stand_in(&mut self, body: Pixels, detents: &[f32]) {
-        let by = grown(self.body, Some(body));
         self.body = Some(body);
         self.moving = self.moving.map(|moving| moving.in_a(self.body));
-        if let Some(drag) = &mut self.drag {
-            drag.stretch(by);
-        }
         self.rests = detents.iter().map(|share| body * *share).collect();
     }
 
@@ -418,7 +416,7 @@ impl SheetState {
         let moving = (self.moving).map(|moving| (moving, moving.tween.frame(window, cx)));
         let (rest, lowest) = (self.resting()?, *self.rests.first()?);
         let drawn = match (&self.drag, moving) {
-            (Some(drag), _) => self.standing(drag.up(self.highest()), lowest),
+            (Some(drag), _) => self.standing(self.up_under(drag), lowest),
             (None, Some((moving, progress))) => moving.drawn(progress, rest, lowest),
             (None, None) => self.standing(rest, lowest),
         };
@@ -434,7 +432,7 @@ impl SheetState {
         self.drag = Some(Drag {
             hand,
             done,
-            up: drawn.up.by,
+            taken: self.laid - drawn.up.by * grown(drawn.body, Some(self.laid)),
             began: at,
             at,
         });
@@ -445,21 +443,48 @@ impl SheetState {
         Some(drag.at)
     }
 
+    /// What is up of it under `drag`, as a height of its body. One with detents is drawn by its share of the room it is
+    /// laid out in, so that share of where the hand has it is what is kept.
+    fn up_under(&self, drag: &Drag) -> Pixels {
+        let highest = self.highest() * grown(self.body, Some(self.laid));
+        let up = (self.laid - drag.top(self.laid, highest)).max(px(0.));
+        up * grown(Some(self.laid), self.body)
+    }
+
+    fn up_under_the_hand(&self) -> Option<Pixels> {
+        self.drag.as_ref().map(|drag| self.up_under(drag))
+    }
+
+    /// Where a hand holds its top under the top of its room, and how high it is there at least.
+    fn held(&self) -> Option<(Pixels, Pixels)> {
+        let drag = self.drag.as_ref()?;
+        let in_the_room = grown(self.body, Some(self.laid));
+        let lowest = self.rests.first().copied().unwrap_or_default();
+        let top = drag.top(self.laid, self.highest() * in_the_room);
+        Some((top, lowest * in_the_room))
+    }
+
+    /// Whether it is drawn higher than its lowest rest is, as one as tall as what it holds is on its way down from where a
+    /// hand left it in a room that grew.
+    fn is_drawn_higher(&self) -> bool {
+        let lowest = self.rests.first().zip(self.drawn);
+        lowest.is_some_and(|(lowest, drawn)| drawn.tall > *lowest)
+    }
+
     fn follow(&mut self, hand: Hand, to: Point<Pixels>) -> bool {
-        let highest = self.highest();
+        let was = self.up_under_the_hand();
         let Some(drag) = self.drag.as_mut().filter(|drag| drag.hand == hand) else {
             return false;
         };
-        let was = drag.up(highest);
         drag.moved(to);
-        drag.up(highest) != was
+        self.up_under_the_hand() != was
     }
 
     fn give_back(&mut self, hand: Hand, cx: &App) -> bool {
         let Some(drag) = self.drag.take_if(|drag| drag.hand == hand) else {
             return false;
         };
-        self.move_on(drag.up(self.highest()), Toward::Rest, 0., cx);
+        self.move_on(self.up_under(&drag), Toward::Rest, 0., cx);
         true
     }
 
@@ -471,7 +496,7 @@ impl SheetState {
         cx: &App,
     ) -> Option<LetGo> {
         let drag = self.drag.take_if(|drag| drag.hand == hand)?;
-        let up = drag.up(self.highest());
+        let up = self.up_under(&drag);
         let (speed, travel) = thrown.map_or((0., px(0.)), |thrown| {
             (-thrown.velocity.y, -thrown.travel.y)
         });
@@ -528,6 +553,8 @@ struct Grab {
 
 const WIDEST: f32 = design::width::COMPACT_BELOW as f32;
 pub(super) const HANDLE_BAND: f32 = 20.;
+/// The hairline along a docked sheet's top. What is laid over the panel's inside stops short of it.
+const EDGE: f32 = 1.;
 const HANDLE: (f32, f32) = (32., 4.);
 const SCRIM: (f32, f32) = (0.4, 0.55);
 
@@ -772,8 +799,8 @@ impl ViewTree {
             gives_way.map(|left| left.drawn(left.moving.tween.at(window.asked_at(cx))));
         let turns_back = gives_way.is_some_and(|left| left.path == path);
         let fitted = detents.is_empty();
-        let (drawn, goes, grows) = match leaving {
-            Some(drawn) => (Some(drawn), true, false),
+        let (drawn, goes, grows, held, higher) = match leaving {
+            Some(drawn) => (Some(drawn), true, false, None, false),
             None => {
                 let state = self.sheets.entry(path.clone()).or_default();
                 state.moves = moves;
@@ -781,7 +808,8 @@ impl ViewTree {
                     state.stand_in(body.height, detents);
                 }
                 let drawn = state.draw(comes_from, window, cx);
-                let answer = (drawn, state.goes(), state.grows());
+                let (held, higher) = (state.held(), state.is_drawn_higher());
+                let answer = (drawn, state.goes(), state.grows(), held, higher);
                 if turns_back || drawn.is_some() {
                     self.leaving = None;
                 }
@@ -834,12 +862,14 @@ impl ViewTree {
             .occlude();
         if compact {
             let (view, measured) = (cx.entity().downgrade(), path.clone());
-            let measure = fitted.then(|| {
+            // One as tall as what it holds is as high as that, unless a hand has it or left it higher.
+            let by_what_it_holds = fitted && held.is_none() && !higher;
+            let measure = by_what_it_holds.then(|| {
                 canvas(
                     move |bounds, _, cx| {
                         let _ = view.update(cx, |this, _| {
                             if let Some(state) = this.sheets.get_mut(&measured) {
-                                state.measured(bounds.size.height);
+                                state.measured(bounds.size.height + px(EDGE));
                             }
                         });
                     },
@@ -848,14 +878,15 @@ impl ViewTree {
                 .absolute()
                 .inset_0()
             });
-            let tall = drawn.filter(|_| !fitted).map(|drawn| drawn.tall());
+            let tall = drawn.filter(|_| !by_what_it_holds && held.is_none());
+            let tall = tall.map(|drawn| drawn.tall());
             let panned = grab.clone();
             panel = panel
                 .w_full()
                 .when_some(tall, |panel, tall| panel.h(tall))
                 .max_h(relative(1.))
                 .flex_none()
-                .border_t_1()
+                .border_t(px(EDGE))
                 .border_color(crate::theme::hsla(palette.border_strong))
                 .top(sunk)
                 .when_some(faded, |panel, faded| panel.opacity(faded))
@@ -887,6 +918,35 @@ impl ViewTree {
             });
         let nested = has_named_overlay(child);
         let home_bar = self.home_bar();
+        // A held one reaches from where the hand has its top to the foot of the room, wherever that is by now. The
+        // layer goes on under the home bar, and an absolute panel's foot is the layer's, so it ends that much short.
+        let panel = panel.when_some(held, |panel, (top, lowest)| {
+            let panel = panel.absolute().left_0().right_0().top(top);
+            panel.bottom(home_bar).min_h(lowest)
+        });
+        #[cfg(any(test, feature = "test-support"))]
+        let panel = {
+            use gpui_kit::test::TestSupportExt as _;
+            panel.test_support()
+        };
+        let room = compact.then(|| {
+            let (view, laid) = (cx.entity().downgrade(), path.clone());
+            canvas(
+                move |bounds, _, cx| {
+                    let _ = view.update(cx, |this, _| {
+                        if let Some(state) = this.sheets.get_mut(&laid) {
+                            state.laid = bounds.size.height;
+                        }
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom(home_bar)
+        });
         let under_the_home_bar = (compact && home_bar > px(0.)).then(|| {
             let mut goes_on = div();
             goes_on.style().background = style.background.clone();
@@ -935,7 +995,7 @@ impl ViewTree {
             .child(scrim)
             .children(on_the_scrim);
         let layer = match compact {
-            true => layer.justify_end().child(panel),
+            true => layer.justify_end().children(room).child(panel),
             false => {
                 let state = self.sheets.get(&path);
                 let top = state.map(|state| state.top.clone()).unwrap_or_default();
