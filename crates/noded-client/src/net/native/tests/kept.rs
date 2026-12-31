@@ -249,6 +249,7 @@ async fn a_client_asks_over_the_one_stream_of_a_way_until_it_is_let_go() {
 async fn a_session_whose_way_is_gone_takes_the_connections_beside_it_along() {
     let (listener, base) = listening().await;
     let client = Client::new(base);
+    client.heard_capabilities(Default::default());
     let node = async {
         let (mut kept, _) = listener.accept().await.unwrap();
         assert!(asked(&mut kept).await);

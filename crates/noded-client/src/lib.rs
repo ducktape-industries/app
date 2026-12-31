@@ -24,6 +24,7 @@ pub mod identity;
 pub mod ids;
 pub mod join;
 pub mod keyring;
+mod known;
 #[cfg(feature = "known-by")]
 pub mod known_by;
 pub mod landing;
@@ -239,12 +240,8 @@ pub type Refusals = std::sync::Arc<dyn Fn(&[u8]) -> Option<SignError> + Send + S
 #[derive(Clone)]
 pub struct Client {
     base: String,
-    newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
-    roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
-    served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
     readers: Option<Readers>,
     refusals: Option<Refusals>,
-    network: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pass: std::sync::Arc<std::sync::Mutex<Option<Pass>>>,
     session: std::sync::Arc<session::Session>,
 }
@@ -265,12 +262,8 @@ impl Client {
         Client {
             session,
             base,
-            newest: Default::default(),
-            roles: Default::default(),
-            served: Default::default(),
             readers: None,
             refusals: None,
-            network: Default::default(),
             pass: Default::default(),
         }
     }
@@ -337,17 +330,14 @@ impl Client {
         self.session.connects_anew();
     }
 
-    pub async fn status(&self) -> Result<Status> {
+    async fn asked_status(&self) -> Result<Status> {
         let status: Status = answered(self.reads().get(&self.url(route::STATUS))).await?;
         self.heard(status.anchor());
         self.heard_roles(&status.roles);
         self.session
             .block_time_ms
             .send_replace(Some(status.block_time_ms));
-        *self
-            .network
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status.network.clone());
+        self.session.known().network = Some(status.network.clone());
         Ok(status)
     }
 
@@ -374,20 +364,14 @@ impl Client {
     }
 
     pub fn heard(&self, tip: Tip) {
-        let mut newest = self
-            .newest
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let newest = &mut self.session.known().newest;
         if newest.is_none_or(|newest| newest.height < tip.height) {
             *newest = Some(tip);
         }
     }
 
     pub fn heard_roles(&self, roles: &abi::Roles) {
-        *self
-            .roles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(roles.clone());
+        self.session.known().roles = Some(roles.clone());
     }
 
     pub fn block_time(&self) -> Option<u64> {
@@ -404,19 +388,15 @@ impl Client {
 
     pub async fn learn_block_time(&self) {
         if self.block_time().is_none() {
-            let _ = self.status().await;
+            let _ = self.a_status().await;
         }
     }
 
     pub async fn bound(&self, role: &str) -> Result<String> {
-        let known = self
-            .roles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let known = self.session.known().roles.clone();
         let roles = match known {
             Some(roles) => roles,
-            None => self.status().await?.roles,
+            None => self.a_status().await?.roles,
         };
         roles.bound(role).cloned().map_err(Error::Refused)
     }
@@ -514,16 +494,26 @@ impl Client {
             .map_err(Asked::Unsigned)
     }
 
-    /// The block to sign over.
+    /// The block to sign over. The computers this device knows the network by say one themselves, so there the node is
+    /// not asked for its newest first.
     pub async fn anchor(&self) -> Result<Tip> {
-        let newest = self.newest().await?;
-        self.anchor_near(newest).await
+        let heard = self.session.known().newest;
+        #[cfg(feature = "known-by")]
+        if let Some(by) = known_by::of(&self.base) {
+            return by.anchor(self, heard).await;
+        }
+        match heard {
+            Some(newest) => Ok(newest),
+            None => Ok(self.a_status().await?.anchor()),
+        }
     }
 
-    /// The block to sign over once the node turned `refused` down.
+    /// The block to sign over once the node turned `refused` down: what it says is its newest from now on, be it before
+    /// what was heard.
     #[cfg_attr(not(feature = "known-by"), allow(unused_variables))]
     pub async fn anchor_after(&self, refused: Tip) -> Result<Tip> {
         let newest = self.status().await?.anchor();
+        self.session.known().newest = Some(newest);
         #[cfg(feature = "known-by")]
         if let Some(by) = known_by::of(&self.base) {
             by.lapses(refused).await;
@@ -536,19 +526,21 @@ impl Client {
     pub async fn anchor_near(&self, newest: Tip) -> Result<Tip> {
         #[cfg(feature = "known-by")]
         if let Some(by) = known_by::of(&self.base) {
-            return by.anchor(self, newest).await;
+            return by.anchor(self, Some(newest)).await;
         }
         Ok(newest)
     }
 
-    async fn newest(&self) -> Result<Tip> {
-        let heard = *self
-            .newest
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match heard {
-            Some(newest) => Ok(newest),
-            None => Ok(self.status().await?.anchor()),
+    /// The network whose name the node's readers sign: the one this device knows it by, else the one it says it serves.
+    async fn network_read(&self) -> Result<String> {
+        #[cfg(feature = "known-by")]
+        if let Some(by) = known_by::of(&self.base) {
+            return Ok(by.seated().network);
+        }
+        let known = self.session.known().network.clone();
+        match known {
+            Some(network) => Ok(network),
+            None => Ok(self.a_status().await?.network),
         }
     }
 
@@ -704,7 +696,17 @@ impl Client {
     /// The writes `follow` is told: on the one session the node's follows share, where it serves them, else
     /// on a `/v1/changes` socket.
     async fn writes(&self, follow: wire::Follow) -> Result<rt::BoxStream<'static, Result<Change>>> {
-        let (following, loss) = match self.on_session(|_| follow.clone()).await? {
+        let _opens = self.session.opens(self);
+        let asks = |_: &capabilities::Capabilities| follow.clone();
+        let taken = self.passing(|signed| async {
+            let on = self.sent_on_session(signed, &asks).await?;
+            if let session::On::Session(following, loss) = &on {
+                let opened = following.opened().await;
+                opened.map_err(|ended| loss.ended(ended))?;
+            }
+            Ok(on)
+        });
+        let (following, loss) = match taken.await? {
             session::On::Session(following, loss) => (following, loss),
             session::On::Socket(_) => {
                 let keys = match follow.keys {
@@ -722,19 +724,24 @@ impl Client {
     }
 
     /// A follow of the `writes` it names of `program`'s changes and of the queries `Watching` asks on it: on
-    /// the one session the node's follows share, where it serves them, else on a socket of its own.
+    /// the one session the node's follows share, where it serves them, else on a socket of its own. On the session it is
+    /// answered as soon as the follow is sent, so that what is asked on it goes right behind it: that the node took it, or
+    /// why it did not, is the first thing heard.
     pub async fn watch(
         &self,
         program: &str,
         writes: wire::Writes,
-    ) -> Result<(Watching, rt::BoxStream<'static, Result<Pushed>>)> {
+    ) -> Result<(Watching, rt::BoxStream<'static, Result<Heard>>)> {
         let named = |serves: &capabilities::Capabilities| serves.follow(program, writes.clone());
-        let follow = match self.on_session(named).await? {
+        let _opens = self.session.opens(self);
+        let pass = self.pass().await?;
+        let signed = pass.as_ref().map(|pass| pass.signed.clone());
+        let follow = match self.sent_on_session(signed, &named).await? {
             session::On::Session(following, loss) => {
                 let watching = Watching(Way::Session(following.watching()));
-                let pushed = session::pushes(self.session.clone(), following, loss.clone());
-                let pushed = session::until_it_goes_on(Box::pin(pushed), loss);
-                return Ok((watching, Box::pin(pushed)));
+                let heard = self.clone().hears(pass, following, loss.clone());
+                let heard = session::until_it_goes_on(Box::pin(heard), loss);
+                return Ok((watching, Box::pin(heard)));
             }
             session::On::Socket(serves) => named(&serves),
         };
@@ -745,32 +752,57 @@ impl Client {
                 self.http().duplex(&ws(&url), pass.as_deref()).await
             })
             .await?;
-        let pushed = socket
-            .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode)));
-        Ok((Watching(Way::Socket(sending)), Box::pin(pushed)))
+        let pushed = socket.map(|message| {
+            message.and_then(|bytes| match abi::decode(&bytes) {
+                Ok(pushed) => Ok(Heard::Pushed(pushed)),
+                Err(refusal) => Err(Error::Decode(refusal)),
+            })
+        });
+        let stands = futures::stream::iter([Ok(Heard::Stands)]);
+        Ok((
+            Watching(Way::Socket(sending)),
+            Box::pin(stands.chain(pushed)),
+        ))
     }
 
-    /// The follow `asks` of what the node serves, once the node took it on the session.
-    async fn on_session(
-        &self,
-        asks: impl Fn(&capabilities::Capabilities) -> wire::Follow,
-    ) -> Result<session::On<wire::follows::Following>> {
-        self.passing(|pass| {
-            let asks = &asks;
-            async move {
-                let asked = |follows: &wire::follows::Follows,
-                             serves: &capabilities::Capabilities| {
-                    follows.follow(pass.clone(), asks(serves))
-                };
-                let on = self.session.on(self, asked).await?;
-                if let session::On::Session(following, loss) = &on {
-                    let opened = following.opened().await;
-                    opened.map_err(|ended| loss.ended(ended))?;
+    /// What a follow sent under `pass` hears: that it stands, then what it is told, or why it does not. Turned down for
+    /// the block its pass was signed over, the pass of the next one is signed over another.
+    fn hears(
+        self,
+        pass: Option<Pass>,
+        following: wire::follows::Following,
+        loss: session::Loss,
+    ) -> impl Stream<Item = Result<Heard>> {
+        let opened = async move {
+            let taken = following.opened().await;
+            let refused = match taken {
+                Ok(()) => {
+                    let pushed = session::pushes(self.session.clone(), following, loss);
+                    let pushed = pushed.map(|pushed| pushed.map(Heard::Pushed));
+                    let stands = futures::stream::iter([Ok(Heard::Stands)]);
+                    return stands.chain(pushed).left_stream();
                 }
-                Ok(on)
-            }
-        })
-        .await
+                Err(ended) => loss.ended(ended),
+            };
+            let refused = match aged_out(&pass, &refused) {
+                Some(at) => self.signs_over_another(at).await.err().unwrap_or(refused),
+                None => self.answered_to(&pass, refused),
+            };
+            futures::stream::iter([Err(refused)]).right_stream()
+        };
+        futures::stream::once(opened).flatten()
+    }
+
+    /// The follow `asks` of what the node serves, sent on the session under the pass `signed`.
+    async fn sent_on_session(
+        &self,
+        signed: Option<String>,
+        asks: &impl Fn(&capabilities::Capabilities) -> wire::Follow,
+    ) -> Result<session::On<wire::follows::Following>> {
+        let asked = |follows: &wire::follows::Follows, serves: &capabilities::Capabilities| {
+            follows.follow(signed.clone(), asks(serves))
+        };
+        self.session.on(self, asked).await
     }
 
     fn live_url(&self) -> String {
@@ -946,6 +978,7 @@ impl Client {
         &self,
         call: &wire::LaneCall,
     ) -> Result<Option<rt::BoxStream<'static, Result<LaneSaid>>>> {
+        let _opens = self.session.opens(self);
         let on = self
             .passing(|pass| async move {
                 let asked = |follows: &wire::follows::Follows,
@@ -1065,20 +1098,22 @@ impl Client {
     {
         let sent = self.pass().await?;
         let answer = self.asked_on(&sent, &ask).await;
-        let anchor_refused = matches!(
-            &answer,
-            Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR
-        );
-        let Some(aged_out) = sent.filter(|_| anchor_refused) else {
+        let refused = answer.as_ref().err();
+        let Some(at) = refused.and_then(|refused| aged_out(&sent, refused)) else {
             return answer;
         };
+        self.signs_over_another(at).await?;
+        let fresh = self.pass().await?;
+        self.asked_on(&fresh, &ask).await
+    }
+
+    /// The node turned down what was signed over `at`: no pass is over that block from here on.
+    async fn signs_over_another(&self, at: Tip) -> Result<()> {
         *self
             .pass
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        self.anchor_after(aged_out.at).await?;
-        let fresh = self.pass().await?;
-        self.asked_on(&fresh, &ask).await
+        self.anchor_after(at).await.map(drop)
     }
 
     async fn asked_on<T, F, Answer>(&self, pass: &Option<Pass>, ask: &F) -> Result<T>
@@ -1087,9 +1122,14 @@ impl Client {
         Answer: std::future::Future<Output = Result<T>>,
     {
         let answer = ask(pass.as_ref().map(|pass| pass.signed.clone())).await;
-        match (pass, answer) {
-            (Some(pass), Err(Error::Refused(refusal))) => Err(self.refused(&pass.key, refusal)),
-            (_, answer) => answer,
+        answer.map_err(|error| self.answered_to(pass, error))
+    }
+
+    /// What `error` comes to for whoever `pass` says asked.
+    fn answered_to(&self, pass: &Option<Pass>, error: Error) -> Error {
+        match (pass, error) {
+            (Some(pass), Error::Refused(refusal)) => self.refused(&pass.key, refusal),
+            (_, error) => error,
         }
     }
 
@@ -1110,27 +1150,20 @@ impl Client {
         let Some(readers) = self.readers.clone() else {
             return Ok(None);
         };
-        let newest = self.newest().await?;
-        let heard = self
-            .network
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let network = match heard {
-            Some(network) => network,
-            None => self.status().await?.network,
-        };
+        let network = self.network_read().await?;
         let signer = readers(&network);
         let key = signer.public_key();
+        let newest = self.session.known().newest;
         let kept = self
             .pass
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        if let Some(pass) = kept.filter(|kept| kept.stands(&key, newest)) {
+        let stands = |kept: &Pass| newest.is_some_and(|newest| kept.stands(&key, newest));
+        if let Some(pass) = kept.filter(stands) {
             return Ok(Some(pass));
         }
-        let anchor = self.anchor_near(newest).await?;
+        let anchor = self.anchor().await?;
         let frame = wire::sign_read(signer.as_ref(), network.as_bytes(), anchor)
             .await
             .map_err(|SignError(why)| Error::Another(why))?;
@@ -1146,6 +1179,13 @@ impl Client {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pass.clone());
         Ok(Some(pass))
     }
+}
+
+/// The block `refused` turns down, where that is the one `pass` is signed over.
+fn aged_out(pass: &Option<Pass>, refused: &Error) -> Option<Tip> {
+    let of_its_block =
+        matches!(refused, Error::Refused(refusal) if refusal.reason == abi::reason::ANCHOR);
+    pass.as_ref().filter(|_| of_its_block).map(|pass| pass.at)
 }
 
 /// The writes of a block a follow is told, as `/v1/changes` tells them.
@@ -1166,6 +1206,14 @@ fn changed(pushed: Pushed) -> Option<Change> {
         | Pushed::Seed { .. }
         | Pushed::Seeded { .. } => None,
     }
+}
+
+/// What a [`Client::watch`] hears.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// The node took the follow: whatever changes from here on is told. The first thing heard, where it did.
+    Stands,
+    Pushed(Pushed),
 }
 
 pub struct Watching(Way);
@@ -1562,7 +1610,7 @@ mod tests {
         });
         let base = format!("http://{}", listener.local_addr().unwrap());
         let client = Client::new(base).reading_as(readers);
-        *client.network.lock().unwrap() = Some("net".into());
+        client.session.known().network = Some("net".into());
         client.heard(anchor);
         client
     }
@@ -1613,7 +1661,7 @@ mod tests {
             signer
         });
         let client = Client::new("http://127.0.0.1:1").reading_as(readers);
-        *client.network.lock().unwrap() = Some("net".into());
+        client.session.known().network = Some("net".into());
         client.heard(Tip {
             height: 5,
             id: [4; 32],
@@ -1648,7 +1696,7 @@ mod tests {
         let client = Client::new(format!("http://{}", listener.local_addr().unwrap()))
             .reading_as(readers)
             .telling_refusals(std::sync::Arc::new(refusals));
-        *client.network.lock().unwrap() = Some("net".into());
+        client.session.known().network = Some("net".into());
         client.heard(Tip {
             height: 5,
             id: [4; 32],
@@ -1684,12 +1732,13 @@ mod tests {
         });
         let base = format!("http://{}", listener.local_addr().unwrap());
         let client = Client::new(base).reading_as(readers);
-        *client.network.lock().unwrap() = Some("net".into());
+        client.session.known().network = Some("net".into());
         let slept = Tip {
             height: 5,
             id: [4; 32],
         };
         client.heard(slept);
+        client.heard_capabilities(Default::default());
         let fresh = Status {
             network: "net".into(),
             time: 1,
@@ -2069,6 +2118,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::Message;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
+        client.heard_capabilities(Default::default());
         let pushed = Pushed::Answer {
             id: 1,
             height: 4,
@@ -2128,7 +2178,9 @@ mod tests {
             frame: vec![9],
         };
         assert!(watching.send(ask.clone()));
-        assert_eq!(heard.next().await.unwrap().unwrap(), pushed);
+        assert_eq!(heard.next().await.unwrap().unwrap(), Heard::Stands);
+        let answer = heard.next().await.unwrap().unwrap();
+        assert_eq!(answer, Heard::Pushed(pushed));
         assert!(heard.next().await.is_none(), "the node's close ends it");
         let refused = client.watch("chat", wire::Writes::Every).await.err();
         assert!(

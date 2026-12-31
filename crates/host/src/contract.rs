@@ -81,6 +81,11 @@ pub trait OsServices: Send + Sync + 'static {
         let read = self.network_keys(keyring);
         Box::pin(async move { read.await.map(Some) })
     }
+    /// Whether a read of a key may ask the person for it first, and so wait
+    /// for as long as they take.
+    fn keys_may_ask(&self) -> bool {
+        false
+    }
     /// This device's ML-DSA-65 key for `keyring`, made and kept when the
     /// store keeps none, else read as `network_keys` reads it. The only key
     /// a device ever makes: a classical one is read where an earlier build
@@ -2541,6 +2546,10 @@ pub mod testing {
         ) -> rt::Fut<'static, Result<Option<NetworkKeys>, KeyRefusal>> {
             let read = (!EACH_ASKS.get()).then(|| read_keys(keyring));
             Box::pin(std::future::ready(Ok(read)))
+        }
+
+        fn keys_may_ask(&self) -> bool {
+            EACH_ASKS.get()
         }
 
         fn make_device_key(

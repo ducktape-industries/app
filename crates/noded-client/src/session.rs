@@ -1,12 +1,14 @@
-//! What this process keeps to a node, whichever clients ask: the connections its requests go over, and the one
-//! session (`/v1/session`). Every follow, every lane listened on and every reader of the heads is on the session,
-//! it is opened once for all that wait, and it is open while any of them reads. A node that serves no follows on a
-//! session says so once to all that wait, each then on its own socket. Where another way leads to the node than the one
-//! it was opened by (`crate::ways`), it goes on as another opened there, and the first is let go once nobody reads it.
+//! What this process keeps to a node, whichever clients ask: the connections its requests go over, what the node last
+//! said of itself (`crate::known`), and the one session (`/v1/session`). Every follow, every lane listened on and every
+//! reader of the heads is on the session, it is opened once for all that wait, and it is open while any of them reads.
+//! A node that serves no follows on a session says so once to all that wait, each then on its own socket. Where another
+//! way leads to the node than the one it was opened by (`crate::ways`), it goes on as another opened there, and the
+//! first is let go once nobody reads it.
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::task::Poll;
 use std::time::Duration;
 
 use ducktape_locale::Phrase;
@@ -16,6 +18,7 @@ use futures::{Stream, StreamExt as _};
 use tokio::sync::watch;
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
+use crate::known::Known;
 use crate::net::{self, Duplex, Leaves, Lost, Net};
 use crate::wire::follows::{Ended, Following, Follows, Heads, Listening};
 use crate::wire::{Head, Pushed, route};
@@ -24,6 +27,7 @@ use crate::{Client, Error, READ_CONNECT, READ_IDLE, Result, refusal, ws};
 
 pub(crate) struct Session {
     stands: Mutex<Stands>,
+    known: Mutex<Known>,
     lost: Arc<Lost>,
     pub(crate) block_time_ms: watch::Sender<Option<u64>>,
     pub(crate) http: Net,
@@ -49,7 +53,7 @@ struct Open {
 type Opening = oneshot::Receiver<Result<Opened>>;
 
 #[derive(Clone)]
-enum Opened {
+pub(crate) enum Opened {
     Stands,
     ServesNone(Capabilities),
 }
@@ -61,12 +65,26 @@ pub(crate) enum On<Held> {
     Socket(Capabilities),
 }
 
+type Sessions = Mutex<HashMap<String, Weak<Session>>>;
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn sessions() -> &'static Sessions {
+    static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+    SESSIONS.get_or_init(Sessions::default)
+}
+
+/// A test's sessions are its own thread's, as what it reaches is: tests run at once in one process, and two at one address
+/// would otherwise wait for one ask, the one that carried it waking the other from its own thread.
+#[cfg(any(test, feature = "test-support"))]
+fn sessions() -> &'static Sessions {
+    thread_local! {
+        static SESSIONS: &'static Sessions = Box::leak(Box::default());
+    }
+    SESSIONS.with(|sessions| *sessions)
+}
+
 pub(crate) fn of(base: &str) -> Arc<Session> {
-    static SESSIONS: OnceLock<Mutex<HashMap<String, Weak<Session>>>> = OnceLock::new();
-    let mut sessions = SESSIONS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(session) = sessions.get(base).and_then(Weak::upgrade) {
         return session;
     }
@@ -81,6 +99,7 @@ impl Session {
         let lost = Arc::<Lost>::default();
         Arc::new(Session {
             stands: Mutex::default(),
+            known: Mutex::default(),
             block_time_ms: watch::Sender::new(None),
             http: net(None).told_by(&lost),
             reads: net(Some((READ_CONNECT, READ_IDLE))).told_by(&lost),
@@ -99,9 +118,8 @@ impl Session {
     }
 
     /// What `ask` holds on the session: the one that stands, with nothing asked of its node, else the one
-    /// everyone who finds none waits for together, opened once the node has said what it serves, which
-    /// `client` then knows too. A node that does not say is that error to all of them, never a node that
-    /// serves no follows.
+    /// everyone who finds none waits for together, opened as the node says what it serves. A node that does not
+    /// say is that error to all of them, never a node that serves no follows.
     pub(crate) async fn on<Held>(
         &self,
         client: &Client,
@@ -110,7 +128,6 @@ impl Session {
         let holds = |open: &mut Open| {
             let held = ask(&open.follows, &open.capabilities)?;
             open.unasked = None;
-            client.heard_capabilities(open.capabilities.clone());
             Some(On::Session(held, open.loss.clone()))
         };
         let opening = {
@@ -127,11 +144,19 @@ impl Session {
                 let held = self.stands().open.as_mut().and_then(holds);
                 held.ok_or_else(closed)
             }
-            Opened::ServesNone(capabilities) => {
-                client.heard_capabilities(capabilities.clone());
-                Ok(On::Socket(capabilities))
-            }
+            Opened::ServesNone(capabilities) => Ok(On::Socket(capabilities)),
         }
+    }
+
+    /// The opening of the session where none stands, for whoever makes the pass it asks with there meanwhile.
+    pub(crate) fn opens(&self, client: &Client) -> Option<Shared<Opening>> {
+        let mut stands = self.stands();
+        let is_open = (stands.open.as_ref()).is_some_and(|open| open.follows.heads().is_some());
+        (!is_open).then(|| stands.opening(client))
+    }
+
+    pub(crate) fn known(&self) -> MutexGuard<'_, Known> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Reads the heads on the session that stands now.
@@ -176,15 +201,44 @@ async fn opens(client: Client, mut tell: oneshot::Sender<Result<Opened>>) {
 }
 
 /// Whether the address leads to the node is settled anew before it is asked, as for any socket, so one that
-/// moved to something else is not asked alone.
+/// moved to something else is not asked alone. The socket is asked for beside what the node serves, so that a session
+/// takes one round and not two, except of a node that is known to serve none. That is a start ahead and no more: one
+/// that did not come, or is to be left by the time the node has said, is asked for as if it had not been.
 async fn opened(client: &Client) -> Result<Opened> {
     client.http().doubts_address(client.endpoint());
-    let capabilities = client.capabilities().await?;
+    let known = client.session.known().capabilities.clone();
+    let may_serve = known.is_none_or(|known| known.serves(SESSION_FOLLOWS));
+    let url = ws(&client.url(route::SESSION));
+    let dials = || client.http().duplex_that_leaves(&url);
+    let mut socket = pin!(dials());
+    let mut beside = None;
+    let capabilities = {
+        let mut serves = pin!(client.capabilities());
+        let asked = poll_fn(|cx| {
+            if may_serve
+                && beside.is_none()
+                && let Poll::Ready(socket) = socket.as_mut().poll(cx)
+            {
+                beside = Some(socket);
+            }
+            serves.as_mut().poll(cx)
+        });
+        asked.await?
+    };
     if !capabilities.serves(SESSION_FOLLOWS) {
         return Ok(Opened::ServesNone(capabilities));
     }
-    let url = ws(&client.url(route::SESSION));
-    let (node, leaves) = client.http().duplex_that_leaves(&url).await?;
+    let mut ahead = match beside {
+        Some(socket) => socket.ok(),
+        None => Some(socket.await?),
+    };
+    let left = ahead
+        .as_mut()
+        .and_then(|(_, leaves)| leaves.next().now_or_never());
+    let (node, leaves) = match ahead.filter(|_| left.is_none()) {
+        Some(ahead) => ahead,
+        None => dials().await?,
+    };
     let (follows, loss) = (Follows::default(), Loss::default());
     let open = Open {
         unasked: follows.heads(),

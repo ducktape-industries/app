@@ -1,8 +1,9 @@
-//! Where a task runs where targets differ: the I/O loop (`spawn`), a thread that may hold a CPU (`worker`), an OS call (`blocking`), a job of OS calls that also waits (`blocking_on`).
-//! Natively the `views-kernel` thread's tokio runtime, a named thread blocking on it, tokio's blocking pool, and a thread of the job's own, since jobs that held every thread of the pool while they waited on it would never end.
+//! Where a task runs where targets differ: the I/O loop (`spawn`), a thread that may hold a CPU (`worker`), an OS call (`blocking`), a job of OS calls that also waits (`blocking_on`), work that several wait for (`joint`).
+//! Natively the `views-kernel` thread's tokio runtime, a named thread blocking on it, tokio's blocking pool, a thread of the job's own, since jobs that held every thread of the pool while they waited on it would never end, and whoever waits.
 //! In a browser each is a task on the page's one thread.
 
 use crate::MaybeSend;
+use futures::future::{FutureExt as _, Shared, WeakShared};
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -127,6 +128,21 @@ pub fn blocking_on<T: MaybeSend + 'static, F: Future<Output = T> + 'static>(
         started.map_err(|_| Lost)?;
         told.await.map_err(|_| Lost)
     }
+}
+
+/// One piece of work for everyone who waits for it, given up with the last of them. Any of them carries it on, so it
+/// stands still for none while another does something else.
+pub type Joint<T> = Shared<Carried<T>>;
+pub type WeakJoint<T> = WeakShared<Carried<T>>;
+
+#[cfg(not(target_family = "wasm"))]
+pub type Carried<T> = futures::future::BoxFuture<'static, Result<T, Lost>>;
+
+#[cfg(not(target_family = "wasm"))]
+pub fn joint<T: Clone + Send + Sync + 'static>(
+    work: impl Future<Output = T> + MaybeSend + 'static,
+) -> Joint<T> {
+    work.map(Ok).boxed().shared()
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -259,6 +275,38 @@ pub fn blocking_on<T: MaybeSend + 'static, F: Future<Output = T> + 'static>(
 ) -> impl Future<Output = Result<T, Lost>> {
     let ran = job();
     async move { Ok(ran.await) }
+}
+
+/// What the page's task tells, since what a page waits for is not `Send` and who waits may have to be.
+#[cfg(target_family = "wasm")]
+pub struct Carried<T>(futures::channel::oneshot::Receiver<T>);
+
+#[cfg(target_family = "wasm")]
+impl<T> Future for Carried<T> {
+    type Output = Result<T, Lost>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.0)
+            .poll(cx)
+            .map(|told| told.map_err(|_| Lost))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+pub fn joint<T: Clone + Send + Sync + 'static>(
+    work: impl Future<Output = T> + MaybeSend + 'static,
+) -> Joint<T> {
+    use futures::future::{Either, select};
+    let (mut tell, told) = futures::channel::oneshot::channel();
+    wasm_bindgen_futures::spawn_local(async move {
+        let work = std::pin::pin!(work);
+        let done = match select(work, tell.cancellation()).await {
+            Either::Left((done, _)) => done,
+            Either::Right(_) => return,
+        };
+        let _ = tell.send(done);
+    });
+    Carried(told).shared()
 }
 
 #[cfg(target_family = "wasm")]

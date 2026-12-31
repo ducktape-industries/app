@@ -594,6 +594,8 @@ pub struct Session {
     _refusals: Task<()>,
     /// Each key that read since the views last started over.
     readers: BTreeMap<Vec<u8>, Reader>,
+    /// The node the views read next, until it is settled who reads ([`Session::hands_over`]).
+    to_hand: Option<(backend::RpcClient, backend::NetworkSeat)>,
     client: Option<backend::RpcClient>,
     armed: Option<abi::Roles>,
     watch: fn(&backend::RpcClient, &str) -> crate::runtime::Writes,
@@ -635,6 +637,7 @@ impl Session {
         })
         .detach();
         cx.observe(&account, |this, _, cx| {
+            this.hands_over(cx);
             this.hears_as_its_reader(None, cx);
             this.vouch(cx);
         })
@@ -684,6 +687,7 @@ impl Session {
             heard: Vec::new(),
             _refusals: refusals,
             readers: BTreeMap::new(),
+            to_hand: None,
             client: None,
             armed: None,
             watch: crate::runtime::writes,
@@ -783,35 +787,49 @@ impl Session {
         seat: &backend::NetworkSeat,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.hands_runtime {
-            let verified = self.state.verify_everything;
-            if let Err(other) = self.network.connected(client, seat, verified) {
-                let origin = client.endpoint();
-                let said = phrase!(
-                    origin_is_node_of_reached,
-                    origin,
-                    reached = other.reached,
-                    bound = other.bound
-                );
-                self.disconnect(cx);
-                self.connect_failed(origin, said, cx);
-                return false;
-            }
-            self.client = Some(client.clone());
-            self.armed = None;
-            self.heard.clear();
-            self.reads_now(seat, cx);
-            let roles = self
-                .chain
-                .read(cx)
-                .node
-                .as_ref()
-                .map(|node| node.roles.clone());
-            if let Some(roles) = roles {
-                self.follow_roles(&roles, cx);
-            }
+        if !self.hands_runtime {
+            return true;
         }
+        if let Err(other) = self.network.bind(seat.chain()) {
+            let origin = client.endpoint();
+            let said = phrase!(
+                origin_is_node_of_reached,
+                origin,
+                reached = other.reached,
+                bound = other.bound
+            );
+            self.disconnect(cx);
+            self.connect_failed(origin, said, cx);
+            return false;
+        }
+        self.to_hand = Some((client.clone(), seat.clone()));
+        self.hands_over(cx);
         true
+    }
+
+    /// The views read the node they are to be handed once it is settled who reads. While this device's own key is on
+    /// its way they ask nothing: a node that answers its own alone would refuse whoever stands in for that key, and all
+    /// of it would be asked again.
+    fn hands_over(&mut self, cx: &mut Context<Self>) {
+        if self.account.read(cx).key_is_on_its_way() {
+            return;
+        }
+        let Some((client, seat)) = self.to_hand.take() else {
+            return;
+        };
+        let verified = self.state.verify_everything;
+        if self.network.connected(&client, &seat, verified).is_err() {
+            return;
+        }
+        self.client = Some(client);
+        self.armed = None;
+        self.heard.clear();
+        self.reads_now(&seat, cx);
+        let node = self.chain.read(cx).node.as_ref();
+        let roles = node.map(|node| node.roles.clone());
+        if let Some(roles) = roles {
+            self.follow_roles(&roles, cx);
+        }
     }
 
     fn elsewhere(
@@ -1079,9 +1097,10 @@ impl Session {
             let pump = async move {
                 use futures::SinkExt as _;
                 loop {
-                    client.learn_block_time().await;
+                    let block_time = client.learn_block_time();
+                    let (heads, ()) = futures::future::join(client.heads_kept(), block_time).await;
                     let mut opened = false;
-                    let lost = match client.heads_kept().await {
+                    let lost = match heads {
                         Ok(mut heads) => {
                             opened = true;
                             while let Some(Ok(head)) = heads.next().await {
@@ -1541,6 +1560,8 @@ impl Session {
         let Some((client, seat)) = in_hand else {
             return;
         };
+        self.account
+            .update(cx, |account, cx| account.open_device_key(cx));
         if !self.hand_runtime(&client, &seat, cx) {
             return;
         }
@@ -1548,7 +1569,6 @@ impl Session {
             origin: origin.to_owned(),
         });
         self.account.update(cx, |account, cx| {
-            account.open_device_key(cx);
             if saved.signed_in {
                 account.presume(cx);
             }
@@ -1830,13 +1850,14 @@ impl Session {
         );
         self.apply_status(&status, cx);
         self.starts_views_over_after_a_long_silence();
+        self.account
+            .update(cx, |account, cx| account.open_device_key(cx));
         if !self.hand_runtime(&client, &seat, cx) {
             return;
         }
         cx.emit(SessionEvent::Connected { origin });
         let lands_on_its_desk = signed_in && starts_afresh;
         self.account.update(cx, |account, cx| {
-            account.open_device_key(cx);
             if lands_on_its_desk {
                 account.presume(cx);
             }
@@ -2653,6 +2674,7 @@ impl Session {
         }
         self.heard.clear();
         self.readers.clear();
+        self.to_hand = None;
         self.client = None;
         self.armed = None;
         self.roster.clear();

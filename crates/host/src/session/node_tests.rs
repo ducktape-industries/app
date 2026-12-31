@@ -1123,6 +1123,7 @@ async fn a_computer_that_slept_follows_its_node_over_a_connection_opened_since(
         let (followed, _) = node.accept().await.unwrap();
         tokio_tungstenite::accept_async(followed).await.unwrap()
     };
+    client.heard_capabilities(Default::default());
     let followed = futures::future::join(client.heads_kept(), says_nothing_more);
     let (heads, _stands) = on_runtime(followed).await;
     let mut heads = heads.unwrap();
@@ -1993,6 +1994,31 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
     cx.run_until_parked();
     assert!(!key(cx).is_empty(), "Unlock did not open the key again");
     assert!(seat.seated());
+}
+
+#[gpui_kit::test]
+fn the_views_read_a_node_once_this_devices_key_is_open_and_at_once_where_the_person_is_asked(
+    cx: &mut TestAppContext,
+) {
+    use crate::contract::testing::each_key_asks_for_test;
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:55";
+    for asks_the_person in [false, true] {
+        each_key_asks_for_test(asks_the_person);
+        saved(SAVED, true, [0; 32]);
+        let session = cx.update(session);
+        let _asked = asked_by(&session, cx);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.on_its_runtime();
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        let network = session.read_with(cx, |session, _| session.network().clone());
+        assert_eq!(network.reached().is_some(), asks_the_person, "it opens");
+        cx.run_until_parked();
+        assert!(network.reached().is_some(), "nothing is read with the key");
+    }
+    each_key_asks_for_test(false);
 }
 
 #[gpui_kit::test]

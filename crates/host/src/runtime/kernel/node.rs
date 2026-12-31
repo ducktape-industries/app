@@ -938,9 +938,10 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
     });
     let mut away = false;
     loop {
-        client.learn_block_time().await;
+        let asked = futures::future::join(client.heads_kept(), client.learn_block_time());
+        let (heads, ()) = asked.await;
         let mut opened = false;
-        let lost = match client.heads_kept().await {
+        let lost = match heads {
             Ok(mut heads) => {
                 (away, opened) = (false, true);
                 while let Some(Ok(head)) = heads.next().await {

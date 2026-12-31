@@ -482,7 +482,7 @@ impl Network {
         }
         self.notifiers.reached();
         super::kernel::say_kept(self, &snapshot);
-        spawn_roster_read(self.clone(), snapshot, || {});
+        self.read_roster(snapshot);
         Ok(())
     }
 
@@ -513,9 +513,8 @@ impl Network {
     pub fn deployments_checked(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;
         self.checked.fetch_add(1, Ordering::SeqCst);
-        if self.reads.asked() {
-            self.read_roster_again();
-        }
+        let asked_of = lock(&self.connection).clone();
+        self.read_roster(asked_of);
     }
 
     /// Everything is asked again, so why a view or the list was not read is over until that read ends.
@@ -574,19 +573,20 @@ impl Network {
         (lock(&self.opened).iter()).any(|opened| self.roster.current(opened) == program)
     }
 
-    fn read_roster_again(self: &Arc<Self>) {
-        let snapshot = lock(&self.connection).clone();
-        let read = self.clone();
-        let done = move || read.roster_read_ended();
-        let started = snapshot.client.is_some() && spawn_roster_read(self.clone(), snapshot, done);
-        if !started {
-            self.reads.unstarted();
+    fn read_roster(self: &Arc<Self>, asked_of: Connection) {
+        let rev = asked_of.rev;
+        if asked_of.client.is_none() || !self.reads.asked(rev) {
+            return;
         }
-    }
-
-    fn roster_read_ended(self: &Arc<Self>) {
-        if self.reads.ended() {
-            self.read_roster_again();
+        let network = self.clone();
+        let ended = move || {
+            if network.reads.ended(rev) {
+                let now = lock(&network.connection).clone();
+                network.read_roster(now);
+            }
+        };
+        if !spawn_roster_read(self.clone(), asked_of, ended) {
+            self.reads.ended(rev);
         }
     }
 
@@ -596,7 +596,8 @@ impl Network {
 
     pub fn head_reached(self: &Arc<Self>, height: u64) {
         self.reached.send_modify(|reached| reached.head = height);
-        if self.roster.due(height) {
+        // a read under way says itself when the next one is due
+        if self.roster.due(height) && !self.reads.under_way() {
             self.deployments_checked();
         }
     }
@@ -1115,11 +1116,12 @@ enum Due {
     At(u64),
 }
 
-/// A network's roster reads: one in flight at most, and one asked for during it follows it.
+/// A network's roster reads: for each connect one in flight at most, its first included, and one asked for during it
+/// follows it. A new connect waits for no read of the node before.
 #[derive(Default)]
-struct RosterReads(Mutex<RosterRead>);
+struct RosterReads(Mutex<(u64, RosterRead)>);
 
-/// Where a network's roster read stands.
+/// Where the roster reads of the newest connect stand.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum RosterRead {
     /// No read is in flight.
@@ -1132,28 +1134,29 @@ enum RosterRead {
 }
 
 impl RosterReads {
-    fn asked(&self) -> bool {
-        let mut read = lock(&self.0);
-        let starts = *read == RosterRead::Idle;
-        *read = match starts {
-            true => RosterRead::Reading,
-            false => RosterRead::AskedAgain,
+    /// Whether the read asked for at connect `rev` starts now.
+    fn asked(&self, rev: u64) -> bool {
+        let mut reads = lock(&self.0);
+        let (newest, read) = *reads;
+        if rev < newest {
+            return false;
+        }
+        let starts = rev > newest || read == RosterRead::Idle;
+        *reads = match starts {
+            true => (rev, RosterRead::Reading),
+            false => (rev, RosterRead::AskedAgain),
         };
         starts
     }
 
-    fn ended(&self) -> bool {
-        let mut read = lock(&self.0);
-        let follows = *read == RosterRead::AskedAgain;
-        *read = match follows {
-            true => RosterRead::Reading,
-            false => RosterRead::Idle,
-        };
-        follows
+    /// The read in flight at connect `rev` ended; whether another was asked for meanwhile.
+    fn ended(&self, rev: u64) -> bool {
+        let mut reads = lock(&self.0);
+        reads.0 == rev && std::mem::take(&mut reads.1) == RosterRead::AskedAgain
     }
 
-    fn unstarted(&self) {
-        *lock(&self.0) = RosterRead::Idle;
+    fn under_way(&self) -> bool {
+        lock(&self.0).1 != RosterRead::Idle
     }
 }
 
@@ -2060,37 +2063,41 @@ async fn programs_read(
             Due::Unknown
         }
     };
-    let read = crate::perf::time(crate::perf::Key::Shell, "roster");
-    let listed =
-        crate::backend::views::listed(client, &asked_of.network, &*asked_of.signer()).await;
-    drop(read);
-    let (height, programs) = listed.map_err(|error| ("roster_unreadable", error))?;
-    if let Some(components) = &asked_of.components {
-        let refreshed = components
-            .refresh(&asked_of.network, &*asked_of.signer())
-            .await;
-        refreshed.map_err(|error| ("section_index_unreadable", error))?;
-        judge_contents(roster, components, &programs).await;
-        read_ids(roster, components, &programs).await;
-    }
+    let (network, signer) = (asked_of.network.as_str(), asked_of.signer());
+    let listed = async {
+        let _read = crate::perf::time(crate::perf::Key::Shell, "roster");
+        let listed = crate::backend::views::listed(client, network, &*signer).await;
+        listed.map_err(|error| ("roster_unreadable", error))
+    };
+    // A role is given or taken with no code moved.
+    let roles = async {
+        let roles = crate::backend::views::roles(client, network, &*signer).await;
+        roles.map_err(|error| ("roles_unreadable", error))
+    };
+    let ((height, programs), roles) = futures::try_join!(listed, roles)?;
     let listed_before = roster.codes();
     let newly_listed = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
-    // A role is given or taken with no code moved.
-    let roles = crate::backend::views::roles(client, &asked_of.network, &*asked_of.signer()).await;
-    let roles = roles.map_err(|error| ("roles_unreadable", error))?;
-    let renames = match newly_listed {
-        true => {
-            let read = crate::backend::views::renames(
-                client,
-                &asked_of.network,
-                &*asked_of.signer(),
-                height,
-            )
-            .await;
-            Some(read.map_err(|error| ("renames_unreadable", error))?)
+    let renames = async {
+        if !newly_listed {
+            return Ok(None);
         }
-        false => None,
+        let renames = crate::backend::views::renames(client, network, &*signer, height).await;
+        (renames.map(Some)).map_err(|error| ("renames_unreadable", error))
     };
+    let of_codes = async {
+        let Some(components) = asked_of.components.as_ref() else {
+            return Ok(());
+        };
+        if let Err(error) = components.refresh(&programs, network, &*signer).await {
+            return Err(("section_index_unreadable", error));
+        }
+        futures::join!(
+            judge_contents(roster, components, &programs),
+            read_ids(roster, components, &programs),
+        );
+        Ok(())
+    };
+    let (renames, ()) = futures::try_join!(renames, of_codes)?;
     let answered = Answered {
         programs: programs.clone(),
         roles: Some(roles),

@@ -826,6 +826,7 @@ async fn followed(
     Process,
     tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
 ) {
+    rpc.heard_capabilities(Default::default());
     let process = Process::follow(rpc);
     let (mut asked, _) = listener.accept().await.unwrap();
     let mut line = vec![0; 4096];

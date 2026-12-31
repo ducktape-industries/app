@@ -40,7 +40,7 @@ impl Capabilities {
 }
 
 impl Client {
-    pub async fn capabilities(&self) -> Result<Capabilities> {
+    pub(crate) async fn asked_capabilities(&self) -> Result<Capabilities> {
         let asked = answered::<Vec<String>>(self.reads().get(&self.url(route::CAPABILITIES))).await;
         let capabilities = match asked {
             Ok(names) => Capabilities(names),
@@ -52,22 +52,7 @@ impl Client {
     }
 
     pub fn heard_capabilities(&self, capabilities: Capabilities) {
-        *self
-            .served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(capabilities);
-    }
-
-    pub async fn known_capabilities(&self) -> Result<Capabilities> {
-        let known = self
-            .served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        match known {
-            Some(capabilities) => Ok(capabilities),
-            None => self.capabilities().await,
-        }
+        self.session.known().capabilities = Some(capabilities);
     }
 }
 
@@ -134,12 +119,7 @@ mod tests {
             let watch = capabilities.follow("chat", Writes::Every).socket();
             assert_eq!(watch, "/v1/watch/chat?keys");
             assert!(
-                client
-                    .served
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|kept| *kept == capabilities),
+                client.session.known().capabilities.as_ref() == Some(&capabilities),
                 "what the node answered is kept"
             );
         }
@@ -152,7 +132,7 @@ mod tests {
             let (client, served) = node_answering(status, page).await;
             assert!(client.known_capabilities().await.is_err(), "{status}");
             served.await.unwrap();
-            assert!(client.served.lock().unwrap().is_none(), "{status}");
+            assert!(client.session.known().capabilities.is_none(), "{status}");
         }
     }
 
@@ -160,10 +140,10 @@ mod tests {
     async fn a_node_that_does_not_answer_is_an_error_and_is_asked_again_next_time() {
         let client = Client::new("http://127.0.0.1:9");
         assert!(client.known_capabilities().await.is_err());
-        assert!(client.served.lock().unwrap().is_none());
+        assert!(client.session.known().capabilities.is_none());
         let (away, served) = node_answering("502 Bad Gateway", Vec::new()).await;
         assert!(away.known_capabilities().await.is_err());
         served.await.unwrap();
-        assert!(away.served.lock().unwrap().is_none());
+        assert!(away.session.known().capabilities.is_none());
     }
 }

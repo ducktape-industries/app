@@ -1126,6 +1126,13 @@ impl Account {
         self.signer().is_empty() & (is_opening | no_desk_yet)
     }
 
+    /// Whether this device is reading its own key with nobody asked for it, so that who reads the network is settled in
+    /// a moment.
+    pub(super) fn key_is_on_its_way(&self) -> bool {
+        let is_opening = self.key() == Some(backend::KeySeat::Opening);
+        is_opening && !contract::os().keys_may_ask()
+    }
+
     fn home_signs(&self, visit: &Visit) -> bool {
         visit.home_seat.key_seat() == backend::KeySeat::Open(visit.signer.clone())
     }

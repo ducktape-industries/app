@@ -390,8 +390,12 @@ programs and then moves the pin here.
   under a number the block may not give, and what a view asks is answered as if
   there were none. What a network takes from a key on no account is asked with
   whether it is on one (`Account::resolve`), so that step comes up knowing it.
-  The app reaches a node before its key opens, and before it has an account, so
-  there what it asks is refused at first. Said to a reader that only stands in
+  While this device reads its own key the views ask the node nothing, so that it
+  is settled first who reads (`Session::hands_over`,
+  `crates/host/src/session/node.rs`). Where that read may ask the person, as a
+  Mac's Touch ID does (`OsServices::keys_may_ask`), the app reaches a node before
+  its key opens, and anywhere it does before it has an account, so there what it
+  asks is refused at first. Said to a reader that only stands in
   for a key yet to open, that is no word of this device, and a view hears of it
   as of any other thing that waits for that key (`NetworkSeat::stood_in`,
   `Error::StandIn`): what it last heard stands, and so does a message it holds

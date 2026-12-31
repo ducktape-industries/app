@@ -534,6 +534,10 @@ struct Held {
     released: bool,
     roles_asked: usize,
     scheduled_asked: usize,
+    sections_asked: usize,
+    /// Whether it answers the list and the roles only once it was asked for both, and how many of the two it was.
+    answers_together: bool,
+    asked_together: usize,
     renames_asked: usize,
     renames_failing: usize,
     renames_unknown: bool,
@@ -740,13 +744,18 @@ fn answer(
         }
         let lists_now = held.lock().unwrap().lists_now.clone();
         let programs = lists_now.unwrap_or_else(|| answers.programs.clone());
-        let reply = match abi::decode(&frame.body.payload).unwrap() {
+        let query: ::programs::Query = abi::decode(&frame.body.payload).unwrap();
+        if matches!(query, ::programs::Query::Roster | ::programs::Query::Filled) {
+            answers_together(held, changed);
+        }
+        let reply = match query {
             ::programs::Query::Roster => ::programs::Reply::Roster {
                 height: 1,
                 programs,
                 views: answers.views.clone(),
             },
             ::programs::Query::Sections { .. } => {
+                held.lock().unwrap().sections_asked += 1;
                 ::programs::Reply::Sections(::programs::PageResponse {
                     height: 1,
                     next: None,
@@ -889,6 +898,15 @@ fn section_layout(framed: &[u8]) -> ::programs::SectionLayout {
         }
     }
     ::programs::SectionLayout::Module(sections)
+}
+
+fn answers_together(held: &Mutex<Held>, changed: &std::sync::Condvar) {
+    let mut asked = held.lock().unwrap();
+    asked.asked_together += 1;
+    changed.notify_all();
+    let waits =
+        |held: &mut Held| held.answers_together && held.asked_together < 2 && !held.released;
+    drop(changed.wait_while(asked, waits).unwrap());
 }
 
 fn hold_blob(held: &Mutex<Held>, changed: &std::sync::Condvar) {
@@ -1238,6 +1256,41 @@ fn the_roles_come_with_each_read_of_the_roster() {
     assert_eq!(roster.roles(), Some(every), "found by its role");
     let offices = abi::Roles::from_iter([identity]);
     assert_eq!(roster.offices(), Some(offices), "and asked nothing");
+}
+
+#[test]
+fn the_list_is_asked_for_beside_the_roles() {
+    let node = FakeNode::new(
+        vec![listed("roles-programs", "beside")],
+        Vec::new(),
+        Vec::new(),
+    );
+    node.held.lock().unwrap().answers_together = true;
+    let (roster, registry) = (Roster::default(), Registry::default());
+    handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
+    assert_eq!(roster.roles(), Some(roles()));
+}
+
+/// Where a code's sections lie never changes, so the index is read for a code that is new here alone.
+#[test]
+fn the_section_index_is_read_only_where_a_listed_code_is_new() {
+    const PROGRAM: &str = "seat-tests-index-read-once";
+    let (first, second) = (
+        packed(PROGRAM, "First", &[]),
+        packed(PROGRAM, "Second", &[]),
+    );
+    let blobs = vec![first.code, second.code];
+    let node = FakeNode::new(vec![first.entry], Vec::new(), blobs).by_section();
+    let (roster, registry) = (Roster::default(), Registry::default());
+    let reads = || {
+        let read = read_roster(node.asked_of.clone(), &roster, &registry);
+        assert!(handle().block_on(read).is_some());
+        node.held.lock().unwrap().sections_asked
+    };
+    assert_eq!(reads(), 1);
+    assert_eq!(reads(), 1, "nothing new is listed");
+    node.lists(vec![second.entry]);
+    assert_eq!(reads(), 2);
 }
 
 #[test]
@@ -1873,7 +1926,7 @@ fn loads_that_wait_for_their_code_hold_no_loader() {
 
 /// A load a node never answers does not hold the roster read that queued
 /// it: the read returns, and with it the per-block latch
-/// (`deployments_checked`'s `IN_FLIGHT`), so the next block is checked.
+/// (`RosterReads`), so the next block is checked.
 #[test]
 fn a_stalled_load_does_not_hold_the_roster_read() {
     let node = FakeNode::new(

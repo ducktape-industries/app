@@ -219,6 +219,7 @@ async fn heads_end_as_lost_when_the_node_drops_the_connection() {
             .unwrap();
     });
     let client = crate::Client::new(base);
+    client.heard_capabilities(Default::default());
     let mut heads = client.heads_kept().await.unwrap();
     let first = heads.next().await.map(|head| head.map(|head| head.height));
     assert!(matches!(first, Some(Ok(7))), "the first head: {first:?}");
@@ -240,6 +241,7 @@ async fn a_changes_stream_whose_node_drops_the_connection_ends_as_lost() {
         drop(tokio_tungstenite::accept_async(stream).await.unwrap());
     });
     let client = crate::Client::new(base);
+    client.heard_capabilities(Default::default());
     let mut changes = client.changes("chat").await.unwrap();
     let lost = changes
         .next()
@@ -262,11 +264,13 @@ async fn a_watch_whose_node_drops_the_connection_ends_as_lost() {
         drop(tokio_tungstenite::accept_async(stream).await.unwrap());
     });
     let client = crate::Client::new(base);
-    let (_watching, mut pushed) = client
+    client.heard_capabilities(Default::default());
+    let (_watching, mut heard) = client
         .watch("chat", crate::wire::Writes::Every)
         .await
         .unwrap();
-    let lost = pushed.next().await.map(|pushed| pushed.map(|_| ()));
+    assert!(matches!(heard.next().await, Some(Ok(crate::Heard::Stands))));
+    let lost = heard.next().await.map(|heard| heard.map(|_| ()));
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),
         "a dropped connection kept a watch: {lost:?}"

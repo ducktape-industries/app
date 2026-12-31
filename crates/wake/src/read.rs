@@ -8,7 +8,7 @@ use ducktape_locale::Phrase;
 use ed25519_dalek::{Signer as _, SigningKey};
 use futures::StreamExt as _;
 use noded_client::wire::{Layer, Outcome, Pushed, Watch, Writes};
-use noded_client::{Asked, Client, SignError, Signer, Watching};
+use noded_client::{Asked, Client, Heard, SignError, Signer, Watching};
 use notifications_role::{Panel, PanelsFor, Query, ROLE, Reply, Told};
 use push_role::{SaidBy, Says};
 use store::progress::{Progress, ProgressAsk};
@@ -278,8 +278,11 @@ pub async fn ended(network: &Network, ring: u64) -> bool {
             return false;
         }
         let mut heard = false;
-        while let Some(Ok(pushed)) = pushed.next().await {
-            let said = match answered(pushed) {
+        while let Some(Ok(told)) = pushed.next().await {
+            let Heard::Pushed(told) = told else {
+                continue;
+            };
+            let said = match answered(told) {
                 None => continue,
                 Some(Outcome::Refused(_)) => return false,
                 Some(Outcome::Moved) => Ok(None),

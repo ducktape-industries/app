@@ -2,6 +2,7 @@
 //! (`program.watch`), and a view hears every request it has on one feed through one joint, so one
 //! block lands in one redraw.
 use super::*;
+use noded_client::Heard;
 use noded_client::wire::{Outcome, Pushed, Tip, Watch, Writes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -303,23 +304,32 @@ impl Pushing<'_> {
         self.deliver(None, refused);
     }
 
+    /// Follows until that is lost, and says why, or why the node did not take the follow. One turned down for the block
+    /// its pass was signed over is asked for once more, under the pass of the next.
     async fn opened(&self, away: &mut bool) -> noded_client::Result<String> {
+        match self.followed(away).await {
+            Err(noded_client::Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR => {
+                self.followed(away).await
+            }
+            followed => followed,
+        }
+    }
+
+    async fn followed(&self, away: &mut bool) -> noded_client::Result<String> {
         let writes = self.hears.writes();
         match self.client.watch(self.program, writes).await {
-            Ok((watching, pushed)) => {
-                self.reopened(away).await;
-                Ok(self.watched(&watching, pushed).await)
-            }
+            Ok((watching, hears)) => self.watched(&watching, hears, away).await,
             Err(noded_client::Error::Failed { status: 404, .. }) => {
                 let changes = self.client.changed_keys(self.program).await?;
-                self.reopened(away).await;
+                self.reopened(away);
                 Ok(self.unwatched(changes).await)
             }
             Err(error) => Err(error),
         }
     }
 
-    async fn reopened(&self, away: &mut bool) {
+    /// The node tells of each change from here on: what was missed until now is read again.
+    fn reopened(&self, away: &mut bool) {
         if std::mem::take(away) {
             tracing::info!(target: "ducktape::app", program = self.program, "changes stream open again");
             let reread = Delivery {
@@ -328,36 +338,48 @@ impl Pushing<'_> {
             };
             lock(self.followers).send(reread);
         }
-        self.client.learn_block_time().await;
+        let client = self.client.clone();
+        drop(rt::task::spawn(
+            async move { client.learn_block_time().await },
+        ));
     }
 
+    /// The questions go out right behind the follow, before the node has said that it took it.
     async fn watched(
         &self,
         watching: &noded_client::Watching,
-        mut pushed: impl futures::Stream<Item = noded_client::Result<Pushed>> + Unpin,
-    ) -> String {
+        mut hears: impl futures::Stream<Item = noded_client::Result<Heard>> + Unpin,
+        away: &mut bool,
+    ) -> noded_client::Result<String> {
         use futures::StreamExt as _;
         let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
         let mut heads = None;
+        let mut stands = false;
         loop {
-            if !self.asked(watching, &mut sent, &mut parked).await {
-                return "the socket closed".to_owned();
+            let open = self.asked(watching, &mut sent, &mut parked).await;
+            if stands && !open {
+                return Ok("the socket closed".to_owned());
             }
             if !parked.is_empty() {
                 heads.get_or_insert_with(|| heads_feed(self.client));
             }
-            let pushed = tokio::select! {
-                pushed = pushed.next() => pushed,
+            let heard = tokio::select! {
+                heard = hears.next() => heard,
                 () = self.standings.moved.notified() => continue,
                 () = next_head(heads.as_ref()), if !parked.is_empty() => {
                     parked.clear();
                     continue;
                 }
             };
-            match pushed {
-                Some(Ok(pushed)) => self.heard(pushed, &mut sent, &mut parked).await,
-                Some(Err(error)) => return error.to_string(),
-                None => return "the socket closed".to_owned(),
+            match heard {
+                Some(Ok(Heard::Stands)) => {
+                    stands = true;
+                    self.reopened(away);
+                }
+                Some(Ok(Heard::Pushed(pushed))) => self.heard(pushed, &mut sent, &mut parked).await,
+                Some(Err(error)) if !stands => return Err(error),
+                Some(Err(error)) => return Ok(error.to_string()),
+                None => return Ok("the socket closed".to_owned()),
             }
         }
     }

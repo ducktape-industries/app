@@ -195,7 +195,8 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
     }
     let (line, body) = read_request(&mut stream);
     let path = line.split(' ').nth(1).unwrap_or_default();
-    if path == noded_client::wire::route::CAPABILITIES {
+    use noded_client::wire::route::{CAPABILITIES, SESSION};
+    if [CAPABILITIES, SESSION].contains(&path) {
         return respond(&mut stream, "404 Not Found", b"");
     }
     let Some((_, mode)) = routes.iter().find(|(route, _)| path.starts_with(route)) else {

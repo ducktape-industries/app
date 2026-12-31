@@ -206,6 +206,10 @@ impl Node {
         if opening[..read].starts_with(b"GET /v1/watch") {
             return self.follow(stream).await;
         }
+        let looks_for_a_session = opening[..read].starts_with(b"GET /v1/session");
+        if looks_for_a_session {
+            return;
+        }
         while let Some((path, pass, body)) = request(&mut stream).await {
             if self.is_down() {
                 return;

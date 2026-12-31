@@ -28,8 +28,10 @@ impl Components {
         }
     }
 
+    /// Made ready for a list just read: the section index holds each program's code, read now where one is new to it.
     pub async fn refresh(
         &self,
+        listed: &[super::Program],
         network: &str,
         signer: &dyn noded_client::Signer,
     ) -> Result<(), Fetch> {
@@ -37,10 +39,19 @@ impl Components {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clear();
-        match self.verified {
+        match self.verified || self.holds_each(listed) {
             true => Ok(()),
             false => self.read_index(network, signer).await,
         }
+    }
+
+    fn holds_each(&self, listed: &[super::Program]) -> bool {
+        let known = self.layouts.lock().unwrap_or_else(|p| p.into_inner());
+        let mut codes = listed.iter().filter(|program| !program.bare);
+        codes.all(|program| match known.get(&program.code) {
+            None | Some(SectionLayout::Unread(_)) => false,
+            Some(SectionLayout::Module(_) | SectionLayout::NoModule) => true,
+        })
     }
 
     async fn read_index(

@@ -1,5 +1,5 @@
 //! Each half's tasks, told the same story: one ends, one aborted is lost and drops what it held, a dropped one runs on,
-//! a blocking job answers, a worker runs its task. Natively under `#[test]`, in a browser under wasm-bindgen-test.
+//! joint work goes on while anyone waits, a blocking job answers, a worker runs its task. Natively under `#[test]`, in a browser under wasm-bindgen-test.
 
 use super::*;
 use futures::channel::oneshot;
@@ -45,6 +45,32 @@ async fn a_blocking_job_answers() {
     assert_eq!(told.await, Ok(Ok(7)));
 }
 
+async fn joint_work_outlives_whoever_leaves_and_ends_with_the_last() {
+    let (go, gone) = oneshot::channel::<()>();
+    let (held, dropped) = oneshot::channel::<()>();
+    let work = joint(async move {
+        let _held = held;
+        gone.await.map_or(0, |()| 7)
+    });
+    let mut leaves = work.clone();
+    assert!(futures::poll!(&mut leaves).is_pending());
+    drop(leaves);
+    let _ = go.send(());
+    assert_eq!(work.await, Ok(7));
+    assert_eq!(dropped.await, Err(oneshot::Canceled));
+
+    let (held, dropped) = oneshot::channel::<()>();
+    let mut never = joint(async move {
+        let _held = held;
+        std::future::pending::<()>().await
+    });
+    assert!(futures::poll!(&mut never).is_pending());
+    let weak = never.downgrade().expect("it goes on");
+    drop(never);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(dropped.await, Err(oneshot::Canceled));
+}
+
 async fn a_worker_runs_its_task() -> Option<String> {
     let (tell, told) = oneshot::channel();
     worker("rt-test-worker", async move {
@@ -71,6 +97,11 @@ mod native {
     #[test]
     fn a_dropped_task_runs_on() {
         block_on(super::a_dropped_task_runs_on());
+    }
+
+    #[test]
+    fn joint_work_outlives_whoever_leaves_and_ends_with_the_last() {
+        block_on(super::joint_work_outlives_whoever_leaves_and_ends_with_the_last());
     }
 
     #[test]
@@ -159,6 +190,11 @@ mod web {
     #[wasm_bindgen_test]
     async fn a_dropped_task_runs_on() {
         super::a_dropped_task_runs_on().await;
+    }
+
+    #[wasm_bindgen_test]
+    async fn joint_work_outlives_whoever_leaves_and_ends_with_the_last() {
+        super::joint_work_outlives_whoever_leaves_and_ends_with_the_last().await;
     }
 
     #[wasm_bindgen_test]

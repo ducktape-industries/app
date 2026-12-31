@@ -232,7 +232,7 @@ fn counted_changes_node(
             let (taken, gone, paced) = (taken.clone(), gone.clone(), paced.clone());
             tokio::spawn(async move {
                 let line = request_line(&stream).await;
-                if line.contains(noded::route::CAPABILITIES) {
+                if looks_for_a_session(&line) {
                     return answer(&mut stream, "404 Not Found", b"").await;
                 }
                 let heads = line.contains(noded::route::HEADS);
@@ -376,8 +376,7 @@ fn flaky_changes_node() -> Flaky {
                     };
                     return answer(&mut stream, "200 OK", &abi::encode(&status)).await;
                 }
-                let unserved =
-                    line.contains(noded::route::WATCH) || line.contains(noded::route::CAPABILITIES);
+                let unserved = line.contains(noded::route::WATCH) || looks_for_a_session(&line);
                 if unserved {
                     return answer(&mut stream, "404 Not Found", b"").await;
                 }
@@ -475,6 +474,7 @@ fn a_feed_whose_node_goes_away_opens_again_once_it_answers() {
     follow_changes(&mut view, 1, flaky.node.clone(), "chat".into());
     flaky.blocks.send(5).unwrap();
     assert_eq!(drained(&view, 1), [change_item(Some(5))]);
+    handle().block_on(flaky.node.client.learn_block_time());
     let mut changes = view.replies.changes();
     flaky.up.store(false, SeqCst);
     flaky.cut.notify_one();
@@ -871,6 +871,13 @@ enum Told {
     Changes,
 }
 
+/// Whether `line` asks for what a node that serves no session answers 404.
+fn looks_for_a_session(line: &str) -> bool {
+    [noded::route::CAPABILITIES, noded::route::SESSION]
+        .iter()
+        .any(|route| line.contains(route))
+}
+
 fn told_on(line: &str) -> Option<Told> {
     let heads = format!("GET {} ", noded::route::HEADS);
     let changes = format!("GET {}/", noded::route::CHANGES);
@@ -888,7 +895,7 @@ async fn serve_put(mut stream: tokio::net::TcpStream, mut put: Put) {
     let mut head = [0; 64];
     let read = stream.peek(&mut head).await.unwrap();
     let line = String::from_utf8_lossy(&head[..read]).into_owned();
-    if line.contains(noded::route::CAPABILITIES) {
+    if looks_for_a_session(&line) {
         return answer(&mut stream, "404 Not Found", b"").await;
     }
     if let Some(told) = told_on(&line) {
@@ -1610,7 +1617,7 @@ async fn serve_unanswered_put(
     let mut head = [0; 64];
     let read = stream.peek(&mut head).await.unwrap();
     let line = String::from_utf8_lossy(&head[..read]).into_owned();
-    if line.contains(noded::route::CAPABILITIES) {
+    if looks_for_a_session(&line) {
         return answer(&mut stream, "404 Not Found", b"").await;
     }
     if let Some(told) = told_on(&line) {
@@ -1904,7 +1911,7 @@ fn heads_node(tip: u64) -> HeadsNode {
             let (told, mut heads) = (told.clone(), heads.clone());
             tokio::spawn(async move {
                 let line = request_line(&stream).await;
-                if line.contains(noded::route::CAPABILITIES) {
+                if looks_for_a_session(&line) {
                     return answer(&mut stream, "404 Not Found", b"").await;
                 }
                 let Ok(socket) = tokio_tungstenite::accept_async(stream).await else {
@@ -2334,6 +2341,9 @@ fn watch_node_at(
                 }
                 if line.contains(noded::route::HEADS) {
                     return serve_heads(stream, heads).await;
+                }
+                if looks_for_a_session(&line) {
+                    return answer(&mut stream, "404 Not Found", b"").await;
                 }
                 let watching = line.contains(noded::route::WATCH);
                 let served = line.contains(noded::route::CHANGES) || (watching && routed);

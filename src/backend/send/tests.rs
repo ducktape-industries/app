@@ -94,6 +94,7 @@ fn unserved(path: &str) -> ! {
     std::process::abort()
 }
 
+/// A node from before sessions, which has no such route.
 fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -126,7 +127,10 @@ fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
                 }
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
-                let (status, reply) = answer(&path, &body);
+                let (status, reply) = match path.as_str() {
+                    route::SESSION => ("404 Not Found", Vec::new()),
+                    _ => answer(&path, &body),
+                };
                 let _ = heard.send((path, body));
                 write!(
                     stream,

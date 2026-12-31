@@ -425,6 +425,7 @@ async fn a_socket_that_ends_or_is_let_go_leaves_the_route_to_be_settled_again() 
         hold(&base, opener.clone(), At::Node(NODE));
         let held = of(&base).unwrap();
         let client = Client::new(base.clone());
+        client.heard_capabilities(Default::default());
         let mut heads = client.heads_kept().await.unwrap();
         assert_eq!(held.route(), Route::Address);
         if ends {
@@ -488,7 +489,9 @@ async fn a_socket_opens_at_the_port_its_nodes_home_says() {
     hold(&base, opener.clone(), At::Node(HOME));
     let (address, served) = node_with_heads(HOME, true).await;
     answers_at(HOME, address);
-    let mut heads = Client::new(base.clone()).heads_kept().await.unwrap();
+    let client = Client::new(base.clone());
+    client.heard_capabilities(Default::default());
+    let mut heads = client.heads_kept().await.unwrap();
     assert!(matches!(heads.next().await, Some(Err(_)) | None));
     release(&base, &opener);
     served.await.unwrap();

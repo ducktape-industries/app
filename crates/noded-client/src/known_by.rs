@@ -37,10 +37,13 @@ impl KnownBy {
         seated.expect("a trust lock is never poisoned").clone()
     }
 
-    /// The block to sign over at a node whose newest is `newest`.
-    pub(crate) async fn anchor(&self, client: &Client, newest: Tip) -> Result<Tip> {
+    /// The block to sign over at a node whose newest is `newest`, or, where none was heard, what was heard of it by the
+    /// time whoever proves one has it.
+    pub(crate) async fn anchor(&self, client: &Client, newest: Option<Tip>) -> Result<Tip> {
         let mut anchor = self.anchor.lock().await;
-        let near = anchor.filter(|held| newest.height <= held.height + TRAILS);
+        let newest = newest.or_else(|| client.session.known().newest);
+        let near = anchor
+            .filter(|held| newest.is_some_and(|newest| newest.height <= held.height + TRAILS));
         if let Some(held) = near {
             return Ok(held);
         }
@@ -55,24 +58,28 @@ impl KnownBy {
         anchor.take_if(|held| *held == refused);
     }
 
-    async fn proven(&self, client: &Client) -> Result<Tip> {
-        let newest = newest(client).await?;
-        let tip = light::tip(&newest).map_err(another)?;
-        let mut walk = Walk::begun(self.seated(), newest).map_err(another)?;
-        let followed = loop {
-            walk = match walk {
-                Walk::There(followed) => break followed,
-                Walk::Between(walking) => {
-                    let page = changes(client, walking.after()).await?;
-                    walking.heard(&page).map_err(another)?
-                }
+    /// Boxed, since whoever signs a question holds this walk in its own future.
+    fn proven<'a>(&'a self, client: &'a Client) -> rt::Fut<'a, Result<Tip>> {
+        Box::pin(async move {
+            let newest = newest(client).await?;
+            let tip = light::tip(&newest).map_err(another)?;
+            let mut walk = Walk::begun(self.seated(), newest).map_err(another)?;
+            let followed = loop {
+                walk = match walk {
+                    Walk::There(followed) => break followed,
+                    Walk::Between(walking) => {
+                        let page = changes(client, walking.after()).await?;
+                        walking.heard(&page).map_err(another)?
+                    }
+                };
             };
-        };
-        if followed.close.is_none() {
-            return Err(Error::Another(phrase!(this_node_hasnt_caught_up)));
-        }
-        self.follows(followed.trust);
-        Ok(tip)
+            if followed.close.is_none() {
+                return Err(Error::Another(phrase!(this_node_hasnt_caught_up)));
+            }
+            self.follows(followed.trust);
+            client.heard(tip);
+            Ok(tip)
+        })
     }
 
     fn follows(&self, trust: Trust) {

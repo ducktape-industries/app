@@ -202,6 +202,7 @@ impl Chain {
                 }
             }
             noded::route::CAPABILITIES => ("200 OK", abi::encode(&vec!["tx_find".to_owned()])),
+            noded::route::SESSION => ("404 Not Found", Vec::new()),
             noded::route::STATUS | noded::route::HEADS => ("503 Service Unavailable", Vec::new()),
             other => panic!("{other}"),
         }

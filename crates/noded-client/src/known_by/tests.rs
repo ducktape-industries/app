@@ -249,6 +249,17 @@ async fn a_node_behind_what_the_device_has_seen_gets_nothing_signed() {
 }
 
 #[tokio::test]
+async fn a_block_is_proven_once_for_all_who_are_to_sign_over_one() {
+    let node = Node::at(9, header(2, KNOWN)).await;
+    let (client, _) = node.known_by(seated(0, KNOWN));
+    let beside = Client::new(&node.base);
+    let (one, other) = tokio::join!(client.anchor(), beside.anchor());
+    assert_eq!(one.unwrap(), other.unwrap());
+    assert_eq!(node.chain.lock().unwrap().asked, [route::PROVE]);
+    let_go(&node.base);
+}
+
+#[tokio::test]
 async fn a_block_the_node_turned_down_is_not_signed_over_again() {
     let first = header(2, KNOWN);
     let later = header(3, KNOWN);
@@ -273,9 +284,6 @@ async fn a_read_is_not_asked_by_nobody_where_its_block_was_not_proven() {
     node.chain.lock().unwrap().hangs_up_on_proofs = true;
     let cut = client.whereabouts().await.err().unwrap();
     assert!(cut.unanswered(), "{cut}");
-    assert_eq!(
-        node.chain.lock().unwrap().asked,
-        [route::STATUS, route::PROVE]
-    );
+    assert_eq!(node.chain.lock().unwrap().asked, [route::PROVE]);
     let_go(&node.base);
 }

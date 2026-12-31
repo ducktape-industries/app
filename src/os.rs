@@ -229,6 +229,11 @@ impl OsServices for DesktopOs {
         opened_in_turn(keyring, crate::backend::device_key::open_unasked)
     }
 
+    /// A Mac asks for Touch ID, and another desktop to unlock its keyring.
+    fn keys_may_ask(&self) -> bool {
+        !crate::backend::device_key::file_only()
+    }
+
     fn make_device_key(
         &self,
         keyring: &str,

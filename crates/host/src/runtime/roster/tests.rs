@@ -130,7 +130,7 @@ fn a_notifier_no_node_could_give_starts_at_the_next_block() {
     let sections = asked_of.components.clone().unwrap();
     let indexed = async {
         let signer = asked_of.signer();
-        sections.refresh(&asked_of.network, &*signer).await
+        sections.indexed(&code, &asked_of.network, &*signer).await
     };
     handle().block_on(indexed).unwrap();
     network.roster.bound().due = Due::Never;
@@ -189,14 +189,38 @@ fn a_program_is_found_by_the_id_its_code_was_written_as_and_still_with_no_node()
 #[test]
 fn a_read_asked_for_while_one_is_in_flight_follows_it() {
     let reads = RosterReads::default();
-    assert!(reads.asked());
-    assert!(!reads.asked());
-    assert!(!reads.asked());
-    assert!(reads.ended());
-    assert!(!reads.ended());
-    assert!(reads.asked());
-    reads.unstarted();
-    assert!(reads.asked());
+    assert!(reads.asked(1));
+    assert!(!reads.asked(1));
+    assert!(!reads.asked(1));
+    assert!(reads.ended(1));
+    assert!(reads.asked(1));
+    assert!(!reads.ended(1));
+    assert!(reads.asked(1));
+}
+
+#[test]
+fn a_new_connect_waits_for_no_read_of_the_node_before() {
+    let reads = RosterReads::default();
+    assert!(reads.asked(1));
+    assert!(!reads.asked(1));
+    assert!(reads.asked(2), "the node before may never answer");
+    assert!(!reads.ended(1), "what it was asked again is over with it");
+    assert!(reads.under_way());
+    assert!(!reads.asked(1));
+    assert!(!reads.ended(2));
+    assert!(!reads.under_way());
+}
+
+/// Until a read ended the roster doesn't know what is due next, and every block finds it due.
+#[test]
+fn a_block_that_comes_while_the_roster_is_read_asks_for_no_read_beside_it() {
+    let network = Network::new();
+    assert!(network.reads.asked(0));
+    network.head_reached(5);
+    assert_eq!(network.checked(), 0);
+    network.reads.ended(0);
+    network.head_reached(6);
+    assert_eq!(network.checked(), 1);
 }
 
 #[test]
