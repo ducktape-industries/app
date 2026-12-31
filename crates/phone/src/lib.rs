@@ -37,7 +37,7 @@ pub mod shell;
 
 pub use ducktape_artifact_fence::{
     CONTENT_SECURITY_POLICY as artifact_content_security_policy,
-    webkit_content_rules as artifact_content_rules,
+    framed_policy as artifact_framed_policy, webkit_content_rules as artifact_content_rules,
 };
 
 ducktape_locale::sentences!();

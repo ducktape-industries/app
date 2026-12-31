@@ -33,44 +33,6 @@ enum Fence {
   }
 }
 
-/// The `duck` scheme of an artifact's web view: each request is the host's read of its address.
-final class Pages: NSObject, WKURLSchemeHandler {
-  private static var reading: [UInt64: WKURLSchemeTask] = [:]
-  private static var requests: UInt64 = 0
-
-  func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-    guard let url = task.request.url else {
-      task.didFailWithError(URLError(.badURL))
-      return
-    }
-    Pages.requests += 1
-    let request = Pages.requests
-    Pages.reading[request] = task
-    url.absoluteString.withCString { ducktape_phone_artifact_read(request, $0) }
-  }
-
-  func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
-    Pages.reading = Pages.reading.filter { $0.value !== task }
-  }
-
-  static func served(_ request: UInt64, status: Int, mime: String, body: Data) {
-    guard let task = reading.removeValue(forKey: request), let url = task.request.url else { return }
-    let headers = [
-      "Content-Type": mime,
-      "Cache-Control": "no-store",
-      "Content-Security-Policy": String(cString: ducktape_phone_artifact_policy()),
-    ]
-    guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
-    else {
-      task.didFailWithError(URLError(.cannotParseResponse))
-      return
-    }
-    task.didReceive(response)
-    task.didReceive(body)
-    task.didFinish()
-  }
-}
-
 /// The isolated world's word that the person tapped a link, with its address.
 private final class Taps: NSObject, WKScriptMessageHandler {
   weak var sheet: Artifact?

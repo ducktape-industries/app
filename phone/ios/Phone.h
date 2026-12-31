@@ -92,12 +92,12 @@ void ducktape_phone_kept(uint64_t ticket, uint8_t kept, const char *error);
 
 uint8_t ducktape_phone_keep_shows(uint64_t ticket);
 
-// The artifact sheet (`Artifact.swift`, `crates/phone/src/os/ios/artifact.rs`): the fence's content rules as WebKit's
-// JSON and the pages' response policy, alive for the process; the read `request` of `address`, answered on
-// `ducktape_phone_artifact_served`; 1 when the host serves `address`; the address the sheet `ticket` is at; a link the
-// person tapped, for the app; the sheet `ticket` closed. Main thread.
+// The artifact sheet (`Artifact.swift`, `Pages.swift`, `crates/phone/src/os/ios/artifact.rs`): the fence's content rules as WebKit's
+// JSON and the response policy of a page, or of what stands in one (`framed` not 0), alive for the process; the read
+// `request` of `address`, answered on `ducktape_phone_artifact_served`; 1 when the host serves `address`; the address
+// the sheet `ticket` is at; a link the person tapped, for the app; the sheet `ticket` closed. Main thread.
 const char *ducktape_phone_artifact_rules(void);
-const char *ducktape_phone_artifact_policy(void);
+const char *ducktape_phone_artifact_policy(uint8_t framed);
 void ducktape_phone_artifact_read(uint64_t request, const char *address);
 uint8_t ducktape_phone_artifact_serves(const char *address);
 void ducktape_phone_artifact_at(uint64_t ticket, const char *address);

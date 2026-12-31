@@ -21,6 +21,8 @@ way and have no detents (`crates/phone/src/shell/sheet.rs`).
 
 - **A notice's face:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`) and asks what iOS is told of a message: whatever stands under the sender, the picture iOS draws it with is the sender's face, and a picture that was sent goes to iOS as the file it is, since reading it there takes most of the 24 MB iOS gives such an extension. On a Mac in seconds, and first in the TestFlight archive too. What iOS draws of it shows on a phone or a simulator alone.
 
+- **A page and what it frames:** `make -C phone ios-pages-test` plays WebKit's requests to `ios/Pages.swift` and asks how each is answered: the page a web view shows as itself, all that page asks for, the files it frames among it, with the framed policy, and a page of the web with nothing. On a Mac in seconds, and first in the TestFlight archive too. It plays what WebKit names as the main document, and doesn't run WebKit.
+
 - **Widget times:** `make -C phone ios-widget-test` checks the Mac and iPhone widgets’ local clock (`ios/Widgets/Moment.swift`) against fixed times in Auckland, in English and Korean, on a Mac without a simulator.
 
 ## What a screen reader and a keyboard meet
@@ -316,7 +318,11 @@ on one screen writes one as its battery moves, and the time the app was ended in
 On iOS an artifact piece is a card, in a message as in the view of the program that keeps the page, and its press opens
 the page full screen in WebKit, since a hand needs the whole screen for one: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact.rs`, the host's `contract::Artifacts`.
 - Every `duck://` request is the host's read (`runtime::artifact`), answered with `crates/artifact-fence`'s policy and
-  `no-store`; `duck` is the only scheme registered, and the data store is the sheet's own and not kept.
+  `no-store` (`ios/Pages.swift`); `duck` is the only scheme registered, and the data store is the sheet's own and not kept.
+- WebKit asks the person itself when a page wants the camera or the microphone, and the app keeps no answer. All files of
+  a network have one origin, so a file the page frames would use what that page was given: whatever a page asks for gets
+  `framed_policy`, whose sandbox gives a framed file an origin of its own. WebKit names the page it shows as each
+  request's main document, and the page itself is the request whose address that is.
 - The fence's content rule list, compiled once a launch, is on the web view before its first load; a list that does
   not compile shows why and loads nothing.
 - The main frame stays on an address the host serves. A link the person taps (a trusted click, heard in an isolated
@@ -333,7 +339,9 @@ when the piece is not painted (another tab, a pane away). `crates/web`'s feature
 (`ducktape_web::loads`): https, or http on this device; anything else the page asks for goes to the app as a link, so
 a `duck://` address opens in the artifact sheet. A piece's own `duck://` page opens in place:
 each request is the host's read, as in the sheet, behind the same fence (its
-content rules, policy, no WebRTC, no stored data). A popup a person's tap asks for goes to the view when it takes new
+content rules, policies, no WebRTC, no stored data). A link in it to the web opens in the same web view, so
+`ios/Pages.swift` reads only what a page of a network asks for: a request whose main document isn't a `duck://` page is
+refused unread, or any site such a page leads to could read the network's files. A popup a person's tap asks for goes to the view when it takes new
 windows (the Browser opens a tab), else loads in place.
 A page its view wrote itself (`data:text/html`, `ducktape_web::owned`) opens as the page's own address and as no
 navigation the page makes. On iOS a page's WebSockets to an address its view serves (`Web::serves`) are its view's: a
@@ -373,7 +381,7 @@ The dispatch runs three jobs:
 1. **archive** (a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
    number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`
-   and the Swift tests (`make -C phone ios-store-test ios-wake-test`),
+   and the Swift tests (`make -C phone ios-store-test ios-wake-test ios-pages-test`),
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned. An unsigned archive has no team, and the export

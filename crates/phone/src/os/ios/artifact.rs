@@ -31,6 +31,8 @@ static RULES: LazyLock<CString> =
     LazyLock::new(|| CString::new(crate::artifact_content_rules()).unwrap_or_default());
 static POLICY: LazyLock<CString> =
     LazyLock::new(|| CString::new(crate::artifact_content_security_policy).unwrap_or_default());
+static FRAMED: LazyLock<CString> =
+    LazyLock::new(|| CString::new(crate::artifact_framed_policy()).unwrap_or_default());
 
 fn sheets() -> MutexGuard<'static, Sheets<Showing, Following>> {
     SHEETS.lock().unwrap_or_else(PoisonError::into_inner)
@@ -66,8 +68,11 @@ extern "C" fn ducktape_phone_artifact_rules() -> *const c_char {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn ducktape_phone_artifact_policy() -> *const c_char {
-    POLICY.as_ptr()
+extern "C" fn ducktape_phone_artifact_policy(framed: u8) -> *const c_char {
+    match framed {
+        0 => POLICY.as_ptr(),
+        _ => FRAMED.as_ptr(),
+    }
 }
 
 #[unsafe(no_mangle)]
