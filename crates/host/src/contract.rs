@@ -1002,9 +1002,21 @@ pub trait Secrets: Send + Sync {
     fn set(&self, name: &str, value: Option<Vec<u8>>) -> rt::Fut<'static, Result<(), KeyRefusal>>;
 }
 
-/// OS banners. Both calls block on the OS: a view's run through
-/// `notify::in_order`, the host's own on a thread of their own.
+/// Raises the notice a banner waited for ([`Banners::read_first`]), as [`Banners::post`] raises one that waits for
+/// nothing.
+pub type Raise = Box<dyn FnOnce(&Notice, Option<Click>) -> bool + Send>;
+
+/// OS banners. `post`, a [`Raise`] and `withdraw` block on the OS: a view's run
+/// through `notify::in_order`, the host's own on a thread of their own.
 pub trait Banners: Send + Sync {
+    /// Reads what the OS shows of `notice` beside its words, such as the face of who said it, and answers what then
+    /// raises it. `None`, the default, for one that goes up at once, by `post`. It may take as long as a network does, so
+    /// each notice is read by itself, outside the queue that orders what goes up and comes down, and holds up no other.
+    /// Any thread, a window's too.
+    fn read_first(&self, _notice: &Notice) -> Option<rt::Fut<'static, Raise>> {
+        None
+    }
+
     /// Raises `notice`; a click on it comes back as `click` through
     /// [`Signal::BannerClick`]. Whether it went up. A banner stands under
     /// its chain and tag ([`Notice::chain`]): two listed networks'
@@ -1531,6 +1543,21 @@ pub mod testing {
     /// read ([`banners_asked`]), and none is raised.
     pub struct NoBanners;
 
+    #[cfg(test)]
+    type Reads = std::collections::HashMap<String, tokio::sync::oneshot::Receiver<()>>;
+
+    #[cfg(test)]
+    static READS: std::sync::LazyLock<std::sync::Mutex<Reads>> =
+        std::sync::LazyLock::new(Default::default);
+
+    /// The next notice titled `title` is read first, until what this answers is dropped.
+    #[cfg(test)]
+    pub(crate) fn banner_reads(title: &str) -> tokio::sync::oneshot::Sender<()> {
+        let (reads, read) = tokio::sync::oneshot::channel();
+        READS.lock().unwrap().insert(title.to_owned(), read);
+        reads
+    }
+
     static ASKED: std::sync::Mutex<Vec<Notice>> = std::sync::Mutex::new(Vec::new());
 
     #[cfg(test)]
@@ -1568,6 +1595,16 @@ pub mod testing {
     }
 
     impl Banners for NoBanners {
+        #[cfg(test)]
+        fn read_first(&self, notice: &Notice) -> Option<rt::Fut<'static, Raise>> {
+            let read = READS.lock().unwrap().remove(&notice.title)?;
+            Some(Box::pin(async move {
+                let _ = read.await;
+                let raise: Raise = Box::new(|notice, click| NoBanners.post(notice, click));
+                raise
+            }))
+        }
+
         fn post(&self, notice: &Notice, _: Option<Click>) -> bool {
             ASKED
                 .lock()

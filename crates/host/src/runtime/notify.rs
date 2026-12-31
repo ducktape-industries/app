@@ -204,14 +204,27 @@ fn deliver(
             );
         }
         let (tell, told) = tokio::sync::oneshot::channel();
-        in_order(&queue_of(program), move || {
-            let click = entry.map(|row| Click::Row {
-                chain: notice.chain.clone(),
-                row,
-                opens_in: None,
-            });
-            let _ = tell.send(banners().post(&notice, click));
+        let queue = queue_of(program);
+        let click = entry.map(|row| Click::Row {
+            chain: notice.chain.clone(),
+            row,
+            opens_in: None,
         });
+        match banners().read_first(&notice) {
+            None => in_order(&queue, move || {
+                let _ = tell.send(banners().post(&notice, click));
+            }),
+            Some(read) => {
+                let center = center.clone();
+                drop(rt::task::spawn(async move {
+                    let raise = read.await;
+                    in_order(&queue, move || {
+                        let tells = |row| center.lock().still_tells(row, &notice, wall());
+                        let _ = tell.send(entry.is_some_and(tells) && raise(&notice, click));
+                    });
+                }));
+            }
+        }
         told
     });
     Some((posted, raised))
@@ -669,7 +682,9 @@ fn banners() -> &'static dyn crate::contract::Banners {
 
 /// The queue a program's banners run through in order, so a later banner
 /// under a tag never lands before the one it replaces, whichever network
-/// runs the program.
+/// runs the program. The OS alone is asked in it: what a banner reads first
+/// ([`Banners::read_first`](crate::contract::Banners::read_first)) is read
+/// before it is queued.
 fn queue_of(program: &str) -> String {
     format!("{program}@banners")
 }

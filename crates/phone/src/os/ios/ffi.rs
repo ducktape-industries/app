@@ -71,6 +71,8 @@
 //!   banners with them. Any thread.
 //! - `ducktape_phone_show(json)`: a push read again (`os::show`), in the
 //!   place of its first words. Any thread.
+//! - `ducktape_phone_pictured() -> path`: the folder a notice's pictures are
+//!   drawn from (`Pictured.folder`), from `strdup`. Any thread.
 //! - `ducktape_phone_sent(id, title, why)`: the words typed on the notice
 //!   `id` were sent, both others null; or were not, and what says so. Any
 //!   thread.
@@ -99,7 +101,7 @@ use ducktape_host::contract::{KeepDone, Unkeep};
 use ducktape_host::files::CopiesDone;
 use ducktape_host::locale::Tongue;
 use std::collections::BTreeMap;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -305,9 +307,11 @@ unsafe extern "C" {
     fn ducktape_phone_call_failed(id: *const c_char);
     fn ducktape_phone_withdraw_notices(chain: *const c_char, tags: *const c_char);
     fn ducktape_phone_show(json: *const c_char);
+    fn ducktape_phone_pictured() -> *mut c_char;
     fn ducktape_phone_sent(id: *const c_char, title: *const c_char, why: *const c_char);
     fn ducktape_phone_allow_notices();
     fn ducktape_phone_banner(json: *const c_char) -> u8;
+    fn free(pointer: *mut c_void);
 }
 
 fn text(text: &str) -> Option<CString> {
@@ -337,6 +341,17 @@ pub(crate) fn show(json: &str) {
         // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the call, any thread.
         unsafe { ducktape_phone_show(json.as_ptr()) }
     }
+}
+
+/// The folder Swift draws a notice's pictures from, by the names `crates/wake` keeps them under there.
+pub(crate) fn pictured() -> PathBuf {
+    // SAFETY: a Swift `@_cdecl` entry taking nothing, any thread; it answers a string from `strdup`.
+    let path = unsafe { ducktape_phone_pictured() };
+    // SAFETY: NUL-terminated, and alive until it is freed below.
+    let folder = unsafe { text_from_optional_nul_terminated_pointer(path) };
+    // SAFETY: allocated by `strdup` (malloc), freed once, here.
+    unsafe { free(path.cast()) };
+    folder.unwrap_or_default().into()
 }
 
 pub(crate) fn allow_notices() {

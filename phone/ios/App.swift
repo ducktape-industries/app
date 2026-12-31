@@ -225,11 +225,12 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
 ///
 /// While the app is in front a notice is the OS's own banner all the same, once: this phone runs the notifiers of the
 /// chain in hand, and what they post Rust raises as a banner of this phone's own (`ducktape_phone_banner`, a push's
-/// payload); a push for that chain then shows nothing, and one for another chain shows (Rust answers which). The
-/// notifiers leave alone what the person is looking at, which a push cannot know. As the person leaves the app or comes
-/// back to it the push and the banner of one notice can both come, in either order, and only the first rings: Rust
-/// raises no banner for a push that came (`Teller` in `crates/phone/src/os.rs`), and a push that comes after a banner
-/// takes its place in the list without a sound (`Woken.replaces`, the `Wake` extension's).
+/// payload), drawn by what its push would say (`Message`); a push for that chain then shows nothing, and one for another
+/// chain shows (Rust answers which). The notifiers leave alone what the person is looking at, which a push cannot know.
+/// As the person leaves the app or comes back to it the push and the banner of one notice can both come, in either
+/// order, and only the first rings: Rust raises no banner for a push that came (`Teller` in `crates/phone/src/os.rs`),
+/// and a push that comes after a banner takes its place in the list without a sound (`Woken.replaces`, the `Wake`
+/// extension's).
 final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNotificationCenterDelegate {
   static let shared = Ring()
   private var observer: NSObjectProtocol?
@@ -412,7 +413,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     content.userInfo = reply.notice.userInfo
     content.threadIdentifier = reply.notice.threadIdentifier
     content.categoryIdentifier = reply.notice.categoryIdentifier
-    content.sound = quack
+    content.sound = Message.quack
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) {
       if let error = $0 { NSLog("ducktape ring: a reply not sent was not said: \(error)") }
       DispatchQueue.main.async(execute: over)
@@ -435,48 +436,39 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
       let content = UNMutableNotificationContent()
       content.title = said["title"] ?? ""
       content.body = "\(says)\n\(said["why"] ?? "")"
-      content.sound = quack
+      content.sound = Message.quack
       let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
       do { try await UNUserNotificationCenter.current().add(request) } catch { NSLog("ducktape widgets: a press not sent was not said: \(error)") }
     }
     HomeScreen.reads()
   }
 
-  private static let quack = UNNotificationSound(named: UNNotificationSoundName(rawValue: "quack.wav"))
-
-  /// This phone's own banner of a program's notice (Rust's, the app in front): `payload` as its `userInfo`, so a tap on
-  /// it is a pushed one's (`didReceive`) and it is taken down as one (`withdraw`, `over`); stacked with its group's and
-  /// under its id (`Notice::os_id`), so the same notice raised again replaces it.
+  /// This phone's own banner of a program's notice (Rust's, the app in front), drawn as its push is (`Message`) and with
+  /// a payload like that one's, so a tap on it is a pushed one's (`didReceive`) and it is taken down as one (`withdraw`,
+  /// `over`); stacked with its group's and under the payload's id (`Notice::os_id`), so the same notice raised again
+  /// replaces it.
   static func banner(_ payload: [String: Any]) {
-    let content = UNMutableNotificationContent()
-    content.title = payload["title"] as? String ?? ""
-    content.subtitle = payload["network"] as? String ?? ""
-    content.body = payload["body"] as? String ?? ""
-    content.threadIdentifier = Woken.thread(payload)
-    if payload["attention"] as? Bool == true {
-      content.interruptionLevel = .timeSensitive
-      content.relevanceScore = 1
-    }
-    content.sound = quack
-    content.userInfo = payload
+    let message = Message(banner: payload)
+    message.tellSystem()
     let id = payload["id"] as? String ?? UUID().uuidString
-    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) {
+    let request = UNNotificationRequest(identifier: id, content: message.saying(), trigger: nil)
+    UNUserNotificationCenter.current().add(request) {
       if let error = $0 { NSLog("ducktape ring: a banner did not go up: \(error)") }
     }
   }
 
   /// What a push that could not be read says now that it was (Rust's `os::show`), in the place of its first words and
   /// without a sound; nothing where the person has taken those out of the list.
-  static func again(_ said: Woken) {
+  static func again(_ message: Message) {
+    guard let id = message.id else { return }
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in
-      let standing = delivered.filter { $0.request.content.userInfo["id"] as? String == said.id }
+      let standing = delivered.filter { $0.request.content.userInfo["id"] as? String == id }
       guard !standing.isEmpty else { return }
       center.removeDeliveredNotifications(withIdentifiers: standing.map { $0.request.identifier })
-      if said.kind == "over" { return }
-      let content = UNMutableNotificationContent()
-      said.dress(content)
-      center.add(UNNotificationRequest(identifier: said.id, content: content, trigger: nil)) {
+      if message.isOver { return }
+      message.tellSystem()
+      center.add(UNNotificationRequest(identifier: id, content: message.saying(), trigger: nil)) {
         if let error = $0 { NSLog("ducktape ring: a notice read again did not go up: \(error)") }
       }
     }
@@ -745,11 +737,16 @@ public func ducktapePhoneCallFailed(_ id: UnsafePointer<CChar>) {
   DispatchQueue.main.async { Ring.shared.failed(id) }
 }
 
-/// A push no handler could read, read now (Rust's `os::show`), as `Woken`'s JSON. Any thread.
+/// A push no handler could read, read now (Rust's `os::show`), as `crates/wake`'s `Message` in JSON. Any thread.
 @_cdecl("ducktape_phone_show")
 public func ducktapePhoneShow(_ json: UnsafePointer<CChar>) {
-  if let said = Woken(json: String(cString: json)) { Ring.again(said) }
+  Ring.again(Message(again: String(cString: json)))
 }
+
+/// The folder a notice's pictures are drawn from (`Pictured.folder`), for Rust to keep them in. Freed by the caller. Any
+/// thread.
+@_cdecl("ducktape_phone_pictured")
+public func ducktapePhonePictured() -> UnsafeMutablePointer<CChar>? { strdup(Pictured.folder.path) }
 
 @_cdecl("ducktape_phone_sent")
 public func ducktapePhoneSent(

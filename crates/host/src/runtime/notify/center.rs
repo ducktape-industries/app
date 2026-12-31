@@ -64,6 +64,10 @@ impl Notice {
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
+    fn is_stale(&self, seconds: u64) -> bool {
+        self.until != 0 && self.until <= seconds
+    }
+
     /// Its title with its network after it, for an OS with no line for that.
     pub fn headline(&self) -> String {
         match (self.title.as_str(), self.network.as_str()) {
@@ -518,8 +522,7 @@ impl Center {
         log.alert_logged(alert);
         log.message_logged(&notice.link);
         self.touch();
-        let stale = until != 0 && until <= seconds;
-        let raises_nothing = shown || read || heard || stale;
+        let raises_nothing = shown || read || heard || notice.is_stale(seconds);
         if raises_nothing {
             return (Delivery::Logged, None);
         }
@@ -549,6 +552,15 @@ impl Center {
         }
         log.raised(&notice);
         (Delivery::Banner, Some(notice))
+    }
+
+    /// Whether the banner of `notice`, posted into the row `id`, is still to go up at `wall`, after what it shows was
+    /// read (`Banners::read_first`): its row stands unread and tells no later change, and the notice is not stale.
+    pub(super) fn still_tells(&self, id: u64, notice: &Notice, wall: i64) -> bool {
+        let log = self.chains.get(&notice.chain);
+        let row = log.and_then(|log| log.rows.get(id));
+        let told = row.is_some_and(|row| !row.read && row.change == notice.change);
+        told && !notice.is_stale(u64::try_from(wall).unwrap_or(0))
     }
 
     /// The host's timer at `until` for the banner raised under `tag` on

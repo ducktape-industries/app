@@ -35,6 +35,8 @@ targets:
       - Pictured.swift
       - WakeStore.swift
       - Woken.swift
+      # how a notice is drawn, a push's by the extension and the app's own banner alike
+      - Wake/Message.swift
       # a push's words where the Wake extension never got to it
       - Words
       # what a widget's button does, which iOS runs in the app

@@ -167,6 +167,13 @@ reader key in them, which reads as the account and signs nothing for it:
   `once.rs`): the app raises no banner for a push that came, also one the person has swiped away since, and a push that
   comes after the banner takes its place in the list without a sound. The app is never silent for a push it only
   expects, so a network that sends none, or a relay that is down, costs no notice.
+  Whichever tells it, a notice looks the same. What is drawn has one reader, `crates/wake` (`message` for a push,
+  `told_here` for the app's banner, `told_again` for a push the app reads again), which asks the notice's own network, and
+  one drawer, `ios/Wake/Message.swift`, which the app and the extension both compile. So the app's banner waits for the
+  sender's face and the picture they sent as a push does, for as long as its network takes. Each is read by itself
+  (`Banners::read_first`), so it holds up no other notice and no call, and it goes up no more where its notice was read,
+  taken back or stale by then. Where the network gives nothing the banner goes up in the words the notifier filed. A
+  call rings at once, in its own words. Each side keeps the pictures it read in its own caches (`Pictured.folder`).
 - **The widgets** (`ios/Widgets`, iOS 17), on the home screen and the lock screen. What they show is made elsewhere: the
   panels the programs of a network make (`RegisterPanels` of its notifications role), read as one answer (`wake::glance`),
   so a program adds one with no build of this app, and this app names none.

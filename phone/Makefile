@@ -66,7 +66,8 @@ ios-check:
 	mkdir -p $(IOS_OUT)
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
 		-import-objc-header Phone.h App.swift Artifact.swift CardAttributes.swift Cards.swift InlinePages.swift \
-		DeviceKeyStore.swift Lock.swift Pages.swift PersonKeys.swift Pictured.swift WakeStore.swift Woken.swift Widgets/PressIntent.swift
+		DeviceKeyStore.swift Lock.swift Pages.swift PersonKeys.swift Pictured.swift WakeStore.swift Woken.swift \
+		Wake/Message.swift Widgets/PressIntent.swift
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
 		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift Pictured.swift WakeStore.swift Woken.swift
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,16.2) \

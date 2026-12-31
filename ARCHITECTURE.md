@@ -1021,8 +1021,11 @@ none yet, its newest few rows are kept and the view's window asks for one, thoug
 call still rings; blocked, it is dropped; silent, it is filed alone. Then the device's
 banners switch has its say. A later notice under a tag takes the banner before it and
 folds into its row with a count. A notice with an `until` is never raised past it, and
-its banner comes down then. A view reads away only what it posted itself (`notify.seen`,
-`notify.seen_all`).
+its banner comes down then. What goes up and comes down is asked of the OS in one order.
+Where an OS shows more of a notice than its words, as an iPhone does the face of who said
+it, that is read before (`Banners::read_first`), each notice by itself. It goes up no more
+if by then the person read it, it was taken back or went stale, or a later one took its
+row. A view reads away only what it posted itself (`notify.seen`, `notify.seen_all`).
 
 Where the OS asks the person whether the app's notices show (`OsFacts::os_asks_notices`: macOS,
 a phone, a browser; Linux asks nobody), that one question is the only one: no window asks, and a

@@ -937,6 +937,109 @@ fn filed(
     center.post_about(chain, settings, "chat", "Sidebar", notice, about, 160)
 }
 
+fn on_the_chain() -> super::Posting {
+    super::Posting {
+        stale: false,
+        chain: CHAIN.into(),
+    }
+}
+
+/// Hands `center` a notice of the `change` as a view's is. Done once its banner went to the OS, or is to go no more.
+fn handed(center: &CenterHandle, title: &str, tag: &str, change: u64) -> impl Future<Output = ()> {
+    let allowed = settings(Some(Permission::Allow));
+    let about = super::center::About {
+        change: Some(change),
+        ..super::center::About::default()
+    };
+    let parts = ("chat", "Chat");
+    let handed = super::deliver(
+        &on_the_chain(),
+        center,
+        &allowed,
+        parts,
+        post(title, tag),
+        about,
+    );
+    let (posted, raised) = handed.unwrap();
+    assert_eq!(posted, Delivery::Banner);
+    async move {
+        super::delivered(posted, raised).await;
+    }
+}
+
+fn asked_of(titles: [&str; 2]) -> Vec<String> {
+    let asked = crate::contract::testing::banners_asked().into_iter();
+    let asked = asked.map(|notice| notice.title);
+    asked
+        .filter(|title| titles.contains(&title.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_banner_that_reads_first_holds_up_none_after_it_and_no_taking_down() {
+    let (center, waits) = (CenterHandle::default(), crate::runtime::kernel::handle());
+    let titles = ["reads its photo", "reads nothing"];
+    let reads = crate::contract::testing::banner_reads(titles[0]);
+    let photo = handed(&center, titles[0], "first/1", 1);
+    waits.block_on(handed(&center, titles[1], "first/2", 2));
+    assert_eq!(asked_of(titles), [titles[1]]);
+
+    super::take_down(&on_the_chain(), [("chat".to_owned(), "first/2".to_owned())]);
+    let (tell, told) = std::sync::mpsc::channel();
+    in_order(&super::queue_of("chat"), move || tell.send(()).unwrap());
+    told.recv().unwrap();
+    let down = (CHAIN.to_owned(), "chat/first/2".to_owned());
+    assert!(crate::contract::testing::banners_withdrawn().contains(&down));
+
+    drop(reads);
+    waits.block_on(photo);
+    assert_eq!(asked_of(titles), [titles[1], titles[0]]);
+}
+
+#[test]
+fn a_banner_goes_up_no_more_once_its_notice_was_read_meanwhile() {
+    let (center, waits) = (CenterHandle::default(), crate::runtime::kernel::handle());
+    let titles = ["read while it reads", "unread while it reads"];
+    let reads = titles.map(crate::contract::testing::banner_reads);
+    let read = handed(&center, titles[0], "meanwhile/1", 1);
+    let unread = handed(&center, titles[1], "meanwhile/2", 2);
+    assert!(center.lock().read_change(CHAIN, "meanwhile/1").1);
+    drop(reads);
+    waits.block_on(read);
+    waits.block_on(unread);
+    assert_eq!(asked_of(titles), [titles[1]]);
+}
+
+#[test]
+fn a_notice_is_still_to_be_told_while_its_row_tells_it_unread_and_it_is_not_stale() {
+    let allowed = settings(Some(Permission::Allow));
+    let mut center = Center::default();
+    let asks = |center: &mut Center, change: u64, until: u64| {
+        let notice = Notification {
+            until,
+            ..post("ada asks", "ask/1")
+        };
+        let (_, banner) = filed(center, CHAIN, &allowed, change, notice);
+        (center.logged(CHAIN).unwrap(), banner.unwrap())
+    };
+    let (row, first) = asks(&mut center, 1, 200);
+    assert!(center.still_tells(row, &first, 199));
+    assert!(!center.still_tells(row, &first, 200), "stale");
+
+    let (later, second) = asks(&mut center, 2, 0);
+    assert!(
+        !center.still_tells(row, &first, 199),
+        "a later one took its place"
+    );
+    assert!(center.still_tells(later, &second, 199));
+    center.read_change(CHAIN, "ask/1");
+    assert!(!center.still_tells(later, &second, 199), "read");
+
+    let (row, third) = asks(&mut center, 3, 0);
+    center.let_go(CHAIN, &[row]);
+    assert!(!center.still_tells(row, &third, 199), "let go of");
+}
+
 fn rows(center: &Center) -> Vec<(String, u32, bool, i64)> {
     rows_in(center, CHAIN)
 }

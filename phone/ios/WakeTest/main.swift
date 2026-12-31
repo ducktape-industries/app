@@ -1,7 +1,8 @@
-// `make -C phone ios-wake-test`: a push as iOS is told of it (`Wake/Message.swift`), over Mac Catalyst's Intents. Whatever
-// line stands under the sender, the one picture iOS draws the message with is the sender's face. A picture that was sent
-// goes to iOS as the file it is, and no picture costs a notice its words. Whether iOS draws it shows in a simulator or on a
-// phone: a Mac's confined test process is refused every picture, a png with its name too.
+// `make -C phone ios-wake-test`: a notice as iOS is told of it (`Wake/Message.swift`), over Mac Catalyst's Intents, the same
+// by its push and by the app itself. Whatever line stands under the sender, the one picture iOS draws the message with is
+// the sender's face. A picture that was sent goes to iOS as the file it is, and no picture costs a notice its words.
+// Whether iOS draws it shows in a simulator or on a phone: a Mac's confined test process is refused every picture, a png
+// with its name too.
 import Intents
 import UIKit
 import UserNotifications
@@ -18,7 +19,7 @@ let side = CGSize(width: 8, height: 8)
 let drawn = UIGraphicsImageRenderer(size: side).pngData { $0.fill(CGRect(origin: .zero, size: side)) }
 try drawn.write(to: file)
 
-func message(network: String, room: String, who: [String: Any]?, picture: String = "") throws -> Message {
+func stood(network: String, room: String, who: [String: Any]?, picture: String = "") -> [String: Any] {
   var said = [
     "kind": "notice", "id": "far-1/7", "chain": "far-1", "program": "chat", "tag": "chat/message/7", "group": "chat/dm",
     "title": "chief", "body": "chief: hello", "link": "", "by": "21", "room": "", "text": "hello", "picture": "",
@@ -26,7 +27,11 @@ func message(network: String, room: String, who: [String: Any]?, picture: String
   ]
   said["network"] = network
   said["room"] = room
-  let stood: [String: Any] = ["said": said, "who": who ?? NSNull(), "picture": picture]
+  return ["said": said, "who": who ?? NSNull(), "picture": picture]
+}
+
+func message(network: String, room: String, who: [String: Any]?, picture: String = "") throws -> Message {
+  let stood = stood(network: network, room: room, who: who, picture: picture)
   let json = try JSONSerialization.data(withJSONObject: stood)
   var message = Message(nil, over: UNNotificationContent())
   message.stands(String(decoding: json, as: UTF8.self))
@@ -58,6 +63,37 @@ expect(unsaid.saying().userInfo[Woken.replaces] == nil, "one no banner told ring
 let told = unsaid.saying(replaces: true)
 expect(told.sound == nil && told.interruptionLevel == .passive, "one the app's own banner told makes no sound")
 expect(told.userInfo[Woken.replaces] != nil && told.body == "chief: hello", "and stands in that banner's place with its words")
+
+// one notice, raised by the app itself and by its push
+func looks(_ message: Message) -> [String] {
+  let (shown, sent) = (message.saying(), message.sent(in: message.place))
+  let face = sent?.image(forParameterNamed: \.speakableGroupName) != nil
+  return [
+    shown.title, shown.subtitle, shown.body, shown.threadIdentifier, shown.categoryIdentifier,
+    sent?.sender?.displayName ?? "nobody", sent?.speakableGroupName?.spokenPhrase ?? "", face ? "a face" : "no face",
+  ]
+}
+
+let filed: [String: Any] = [
+  "kind": "notice", "id": "hashed", "chain": "far-1", "program": "chat", "tag": "chat/message/7", "group": "chat/dm",
+  "title": "chief", "network": "far", "body": "chief: hello", "link": "", "until": 0, "change": 7, "attention": true,
+]
+for who in [chief, nil] {
+  let drawn = stood(network: "far", room: "design", who: who)
+  let banner = Message(banner: filed.merging(["drawn": drawn]) { $1 })
+  let pushed = try message(network: "far", room: "design", who: who)
+  expect(looks(banner) == looks(pushed), "the app's own banner looks as its push does: \(looks(banner)), \(looks(pushed))")
+  let shown = banner.saying()
+  expect(shown.sound != nil && shown.interruptionLevel == .timeSensitive, "it rings, past Focus where it needs the person")
+  let info = shown.userInfo
+  expect(info["id"] as? String == "far-1/7" && info["change"] as? Int == 7, "it is found as its push is")
+  expect(info["drawn"] == nil && JSONSerialization.isValidJSONObject(info), "and hands Rust its payload alone")
+  let json = String(decoding: try JSONSerialization.data(withJSONObject: drawn), as: UTF8.self)
+  let again = Message(again: json)
+  expect(looks(again) == looks(pushed) && again.saying().sound == nil, "read again it looks the same and makes no sound")
+}
+let untold = Message(banner: filed)
+expect(untold.sent(in: "far") == nil && untold.saying().body == "chief: hello", "one no network told keeps its words")
 
 let sent = "sent-\(UUID().uuidString)"
 let kept = Pictured.folder.appendingPathComponent(sent)

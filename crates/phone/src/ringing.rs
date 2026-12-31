@@ -202,6 +202,16 @@ pub(crate) fn opens(id: String, letter: String) {
     });
 }
 
+/// `said`, a push no handler could read, read now: it takes the place of its first words once who said it is read too.
+#[cfg(target_os = "ios")]
+pub(crate) fn again(said: Woken) {
+    std::thread::spawn(move || {
+        let (items, folder) = (crate::device::items(), crate::os::ios::ffi::pictured());
+        let told = wake::told_again(&*items, said, &folder);
+        crate::os::show(&block_on(rt::task::entered(told)));
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,7 +391,7 @@ mod tests {
         let raised = |change: u64| {
             crate::os::BANNERED.with(|bannered| bannered.borrow_mut().clear());
             let notice = said("org/talk/message/8", change);
-            crate::os::posted(Some(&items), &notice, true, true);
+            crate::os::posted(Some(&items), &notice, true, true, None);
             crate::os::BANNERED.with(|bannered| bannered.borrow().len())
         };
         let folder = tempfile::tempdir().unwrap();
@@ -389,6 +399,31 @@ mod tests {
         waited(wake::message(&items, &push, "en", folder.path(), &|_| {})).unwrap();
         assert_eq!(raised(65), 0, "told by its push and by the app");
         assert_eq!(raised(66), 1, "silent for a push that never came");
+    }
+
+    #[test]
+    fn what_the_apps_own_banner_shows_is_read_wherever_that_tells_the_notice() {
+        let items = enrolled();
+        let folder = tempfile::tempdir().unwrap();
+        let id = |change: u64| format!("net#00000001/{change}");
+        let reads = |change: u64, front| crate::os::tells_itself(&items, &id(change), front);
+        let comes = |change: u64| {
+            let push = letter(change, push_role::What::Notice);
+            waited(wake::message(&items, &push, "en", folder.path(), &|_| {})).unwrap();
+        };
+        let shows = |change: u64| crate::os::push_tells(&id(change), "org/talk", true);
+
+        assert!(reads(70, true), "nothing told it");
+        assert!(!reads(70, false), "behind, its push tells it");
+
+        comes(71);
+        assert!(!shows(71), "a push in front beside the app's banner");
+        assert!(reads(71, true), "bannered with no face, for its push came");
+        assert!(reads(71, false), "and as the app went behind");
+
+        comes(72);
+        assert!(!reads(72, true), "read for nothing: its push tells it");
+        assert!(shows(72), "neither its push nor the app's banner tells it");
     }
 
     #[test]
@@ -400,7 +435,7 @@ mod tests {
             block_on(wake::bannered(&items, &id))
         };
         for change in [67, 68] {
-            crate::os::posted(Some(&items), &notice(change), true, true);
+            crate::os::posted(Some(&items), &notice(change), true, true, None);
         }
         assert_eq!(banner(67), None, "taken down under the eyes of its person");
         let came = serde_json::json!({ "kind": "notice", "id": "net#00000001/68", "chain": "net#00000001" });
@@ -418,7 +453,7 @@ mod tests {
     fn the_end_of_a_notice_bannered_here_names_the_banner() {
         let items = enrolled();
         let notice = said("org/talk/message/7", 61);
-        crate::os::posted(None, &notice, true, true);
+        crate::os::posted(None, &notice, true, true, None);
         let end = letter(62, push_role::What::Over { added: 61 });
         assert_eq!(ended(&items, &end).unwrap().tag, "org/talk/message/7");
         assert_eq!(opened(&items, &end, "en").tag, "");

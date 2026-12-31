@@ -54,7 +54,10 @@ impl Device for Handset {
     }
 
     fn show(&self, woken: Woken) {
-        crate::os::show(&woken);
+        #[cfg(target_os = "ios")]
+        crate::ringing::again(woken);
+        #[cfg(not(target_os = "ios"))]
+        tracing::debug!(target: "ducktape::phone", ?woken, "a push read again");
     }
 
     fn allow(&self) -> Option<Box<dyn Fn()>> {

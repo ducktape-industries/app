@@ -235,7 +235,7 @@ async fn worded(
     Woken::worded(network, change, says.as_ref(), opened, voice)
 }
 
-/// A push as a system draws a message: what it says, who said it and the picture that came with it.
+/// A notice as a system draws a message: what it says, who said it and the picture that came with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Message {
     pub said: Woken,
@@ -243,6 +243,16 @@ pub struct Message {
     pub who: Option<Face>,
     /// The name of a file, empty until it is read.
     pub picture: String,
+}
+
+impl From<Woken> for Message {
+    fn from(said: Woken) -> Self {
+        Message {
+            said,
+            who: None,
+            picture: String::new(),
+        }
+    }
 }
 
 struct Standing<'a> {
@@ -257,9 +267,7 @@ impl Standing<'_> {
     }
 }
 
-/// What a push says, as `woken` says it, and who said it where its letter names them; then who said it where
-/// it does not, with their face, and beside them the picture it came with, each read over one connection and
-/// none that stands in `folder`, where the pictures are files. `stands` is told the message at its words and
+/// What a push says, as `woken` says it, drawn (`drawn_as_said`). `stands` is told the message at its words and
 /// again each time more of it came, so a handler shows what there is when its system gives it no more time.
 pub async fn message(
     items: &dyn Items,
@@ -269,14 +277,9 @@ pub async fn message(
     stands: &dyn Fn(&Message),
 ) {
     let tongue = tongue(items, languages).await;
-    let of = |said| Message {
-        said,
-        who: None,
-        picture: String::new(),
-    };
     let heard = match heard(items, carried, tongue).await {
         Ok(heard) => heard,
-        Err(said) => return stands(&of(said)),
+        Err(said) => return stands(&Message::from(said)),
     };
     if let Err(error) = once::tells(items, &heard.network, &heard.opened).await {
         let error = error.english();
@@ -289,12 +292,57 @@ pub async fn message(
         let error = error.english();
         tracing::warn!(target: "ducktape::wake", %error, "what is unread is not kept as a push told it");
     }
-    let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
     let told = heard.says_alone().ok().and_then(|says| says.by);
-    let told = told.map(Who::from);
+    let said = (said, told.map(Who::from));
+    drawn_as_said(&client, &heard.network, folder, said, stands).await;
+}
+
+/// What `message` makes of the push of the notice `id` (`Woken::id`), for the app that tells that notice itself, so
+/// that it is drawn alike whichever tells it. Its network is asked for all of it, and nothing is kept as if a push had
+/// come. None where that network gives no words for it; one taken back since is over.
+pub async fn told_here(items: &dyn Items, id: &str, folder: &Path) -> Option<Message> {
+    let (network, change) = item_of(items, id).await?;
+    let client = read::client(&network);
+    let told = match read::asked(&client, &network, change).await {
+        Ok(told) => told,
+        Err(untold) => {
+            let error = untold.said().english();
+            tracing::info!(target: "ducktape::wake", %error, "a notice told here is not read from its network");
+            return None;
+        }
+    };
+    let voice = voice(items, &network, tongue(items, "").await).await;
+    let said = worded(items, &network, change, told.and_then(Says::of), &voice).await;
+    if said.kind == Kind::Unread {
+        return None;
+    }
+    Some(drawn_as_said(&client, &network, folder, (said, None), &|_| {}).await)
+}
+
+/// `said`, a notice read again (`read_again`), as `message` draws it.
+pub async fn told_again(items: &dyn Items, said: Woken, folder: &Path) -> Message {
+    match item_of(items, &said.id).await {
+        Some((network, _)) => {
+            let client = read::client(&network);
+            drawn_as_said(&client, &network, folder, (said, None), &|_| {}).await
+        }
+        None => Message::from(said),
+    }
+}
+
+/// `said` with who said it, whom `told` names where a letter did, and their face, and beside them the picture it came
+/// with, each read over one connection and none that stands in `folder`, where the pictures are files.
+async fn drawn_as_said(
+    client: &Client,
+    network: &Network,
+    folder: &Path,
+    (said, told): (Woken, Option<Who>),
+    stands: &dyn Fn(&Message),
+) -> Message {
+    let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
     let message = Message {
         who: told.as_ref().map(Who::unpictured),
-        ..of(said)
+        ..Message::from(said)
     };
     stands(&message);
     let standing = Standing {
@@ -305,21 +353,22 @@ pub async fn message(
         let who = match told {
             Some(who) => who,
             None => {
-                let who = read::who(&client, &heard.network, by.ok()?).await?;
+                let who = read::who(client, network, by.ok()?).await?;
                 standing.takes(|message| message.who = Some(who.unpictured()));
                 who
             }
         };
-        let face = panels::face(&client, folder, who).await;
+        let face = panels::face(client, folder, who).await;
         standing.takes(|message| message.who = Some(face));
         Some(())
     };
     let picture = async {
-        let file = pictures::kept(&client, folder, &spelled).await?;
+        let file = pictures::kept(client, folder, &spelled).await?;
         standing.takes(|message| message.picture = file);
         Some(())
     };
     futures::join!(sender, picture);
+    standing.message.into_inner()
 }
 
 /// The notices no handler could read as they came, read now, each as `woken` says it.

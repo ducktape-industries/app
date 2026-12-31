@@ -3,9 +3,11 @@ import Intents
 import UIKit
 import UserNotifications
 
-/// What a push says, as iOS draws a message: the sender's face with the app's icon on it, their name, under it the network
-/// it came from and the room, and the picture they sent. A notice nobody said, or whose sender is not known yet, keeps its
-/// title and body.
+/// What a notice says, as iOS draws a message: the sender's face with the app's icon on it, their name, under it the
+/// network it came from and the room, and the picture they sent. A notice nobody said, or whose sender is not known yet,
+/// keeps its title and body. All that iOS shows of a notice goes by this, whichever side raises it, so that one notice
+/// looks the same from both: a push (`NotificationService`), the app's own banner and a push read again (`App.swift`'s
+/// `Ring`).
 struct Message {
   /// `crates/wake`'s `Message`: each picture the name of a file in `Pictured.folder`, empty until it is read.
   private struct Stood: Decodable {
@@ -31,9 +33,40 @@ struct Message {
     self.pushed = pushed
   }
 
+  /// The app's own banner of a notice, `payload` as Rust hands it over (`crates/phone`'s `banner_payload`). What its push
+  /// would say is under `drawn`, where Rust read that. The rest is the banner's `userInfo`, by which a press opens it and
+  /// a read or an end takes it down as they do a push, and without `drawn` its words too.
+  init(banner payload: [String: Any]) {
+    var payload = payload
+    let drawn = payload.removeValue(forKey: "drawn")
+    let content = UNMutableNotificationContent()
+    content.title = payload["title"] as? String ?? ""
+    content.subtitle = payload["network"] as? String ?? ""
+    content.body = payload["body"] as? String ?? ""
+    content.threadIdentifier = Woken.thread(payload)
+    if payload["attention"] as? Bool == true {
+      content.interruptionLevel = .timeSensitive
+      content.relevanceScore = 1
+    }
+    content.sound = Message.quack
+    content.userInfo = payload
+    self.init(nil, over: content)
+    if let drawn, let json = try? JSONSerialization.data(withJSONObject: drawn) { stands(json) }
+  }
+
+  /// A push that no handler could read, read by the app since (`json` as `stands` takes it): without a sound.
+  init(again json: String) {
+    self.init(nil, over: UNMutableNotificationContent())
+    stands(json)
+  }
+
+  static let quack = UNNotificationSound(named: UNNotificationSoundName(rawValue: "quack.wav"))
+
   /// Takes in the message as Rust says it stands now.
-  mutating func stands(_ json: String) {
-    guard let stood = try? JSONDecoder().decode(Stood.self, from: Data(json.utf8)) else { return }
+  mutating func stands(_ json: String) { stands(Data(json.utf8)) }
+
+  private mutating func stands(_ json: Data) {
+    guard let stood = try? JSONDecoder().decode(Stood.self, from: json) else { return }
     said = stood.said
     sender = stood.who
     if face == nil, let sender { face = Pictured.image(sender.picture, side: 180) }
@@ -42,6 +75,7 @@ struct Message {
 
   /// `Woken`'s, once the push was opened.
   var id: String? { said?.id }
+  var isOver: Bool { said?.kind == "over" }
 
   /// `replaces` the app's own banner of the same notice, which rang: it then stands in the list alone.
   func saying(replaces: Bool = false) -> UNNotificationContent {

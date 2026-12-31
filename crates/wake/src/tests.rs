@@ -1193,6 +1193,87 @@ async fn a_push_that_came_is_known_here_until_the_app_was_told_of_its_notice() {
     assert!(came(44).await && came(45).await);
 }
 
+/// The app tells a notice itself while it is in front, and its push tells the next: they are drawn alike.
+#[tokio::test]
+async fn a_notice_the_app_tells_itself_is_drawn_as_its_push_is_and_counts_as_no_push() {
+    const NOTICE: &str = "net#00000001/43";
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let folder = tempfile::tempdir().unwrap();
+    let ours = async |id: &str| told_here(&items, id, folder.path()).await;
+    let user = || identity::Control::User { keys: Vec::new() };
+    node.knows(5, "ada", user());
+    node.knows_wearing(6, "bo", user(), None);
+    let photo = node.holds(b"a duck");
+    let said = |by: Option<u64>, room: Option<&str>, chunks: Vec<BlobId>| Drawn {
+        by,
+        room: room.map(str::to_owned),
+        text: "is this ready?".into(),
+        picture: (!chunks.is_empty()).then(|| Picture {
+            content_type: "image/png".into(),
+            size: 6,
+            chunks,
+        }),
+        answer: Some(vec![7, 1]),
+        sealed: Grown(None),
+    };
+    let ada = said(Some(5), Some("#design"), vec![photo]);
+    let bo = said(Some(6), None, vec![]);
+    let nobody = said(None, None, vec![]);
+    let cases = [
+        (Some(ada), Some("ada"), ["ada", "a duck"]),
+        (Some(bo), Some("bo"), ["lent", ""]),
+        (Some(nobody), None, ["", ""]),
+        (None, None, ["", ""]),
+    ];
+    for (said, name, pictures) in cases {
+        node.says(43, message(true, Some(words()), said));
+        let ours = ours(NOTICE).await.unwrap();
+        let of_a_push = tempfile::tempdir().unwrap();
+        let push = Kept::default();
+        kept(&push, &row(&node.url)).await;
+        let push = stood(&push, &carried(43, What::Notice), of_a_push.path()).await;
+        assert_eq!(Some(&ours), push.last(), "said by {name:?}");
+        assert_eq!(ours.who.as_ref().map(|who| who.name.as_str()), name);
+        let face = ours.who.map(|who| who.picture).unwrap_or_default();
+        let read = [face, ours.picture].map(|name| match name.as_str() {
+            "" => String::new(),
+            name => std::fs::read_to_string(folder.path().join(name)).unwrap(),
+        });
+        assert_eq!(read, pictures);
+    }
+    assert!(!came(&items, CHAIN, 43).await, "the app would not tell it");
+    assert_eq!(unread(&items, CHAIN).await.len(), 0);
+
+    node.says(43, told(false, Some(words())));
+    assert_eq!(ours(NOTICE).await.unwrap().said.kind, Kind::Over);
+    node.says(45, Open::carried(vec![0xff; 64]));
+    for untold in ["net#00000001/45", "net#00000001/46", "other#00000002/43"] {
+        assert_eq!(ours(untold).await, None, "{untold} has no words here");
+    }
+}
+
+#[tokio::test]
+async fn a_push_read_again_is_drawn_as_one_read_as_it_came() {
+    let node = Node::started().await;
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    let folder = tempfile::tempdir().unwrap();
+    let (told, _) = said_by_ada(node.holds(b"ada"));
+    node.knows(5, "ada", identity::Control::User { keys: Vec::new() });
+    node.says(43, told);
+    let push = carried(43, What::Notice);
+    let first = stood(&items, &push, folder.path()).await.pop().unwrap();
+    assert_eq!((first.said.kind, first.who), (Kind::Unread, None));
+
+    let network = row(&node.url);
+    kept(&items, &network).await;
+    let mut read = read_again(&items, &network, Tongue::ENGLISH).await;
+    let again = told_again(&items, read.pop().unwrap(), folder.path()).await;
+    let as_it_came = stood(&items, &push, folder.path()).await.pop().unwrap();
+    assert_eq!(again, as_it_came);
+    assert_eq!(again.who.map(|who| who.name).as_deref(), Some("ada"));
+}
+
 #[tokio::test]
 async fn who_said_a_message_stands_while_its_picture_is_still_on_its_way() {
     let node = Node::started().await;
@@ -1355,6 +1436,9 @@ async fn what_was_said_sealed_shows_the_words_it_opens_to_with_what_the_app_lent
     let (body, text) = shown().await;
     assert_eq!(body, "ada: is this ready?");
     assert_eq!(text, "is this ready?\nI think so");
+    let folder = tempfile::tempdir().unwrap();
+    let ours = told_here(&items, "net#00000001/43", folder.path()).await;
+    assert_eq!(ours.unwrap().said.text, text, "told by the app itself");
     let sealed = node.told.lock().unwrap()[&43].clone();
     let alone = opened(&items, &saying(&sealed, None), "en").await;
     assert_eq!((alone.body.as_str(), alone.text), (&*body, text));
