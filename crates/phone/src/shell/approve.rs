@@ -153,7 +153,7 @@ pub fn content(
                         step("approve/types", say!(t, then_type_code_it_shows))
                             .pt(px(look::gap::XS)),
                     ),
-                None => body.child(said(say!(t, on_new_device_choose_add))),
+                None => body.child(said(adding.by_an_invite(t))),
             };
             body.child(field).child(next.w_full())
         }

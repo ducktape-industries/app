@@ -10,7 +10,6 @@ use finding::testkit::{self, FIRST, SECOND, founded_by};
 use finding::{Card, Known};
 use futures::FutureExt as _;
 use gpui_kit::TestAppContext;
-use node_seal::reach::Pass;
 use noded_client::identity::WaysThere;
 use noded_client::wire::Whereabouts;
 use tokio::sync::watch;
@@ -22,7 +21,7 @@ use crate::backend::{
     open_access,
 };
 use crate::runtime::{Network, ProgramList};
-use crate::session::node_tests::{a_key_opened_at, access_to, watched, written};
+use crate::session::node_tests::{access_to, watched, written};
 use crate::session::tests::{session, source, status};
 use crate::session::{AccountState, AccountStep, Brings};
 
@@ -215,83 +214,37 @@ fn a_link_that_adds_a_device_shows_its_code_and_back_from_there_stays_back(
     assert_eq!(nobody_holds_it(cx), NAMES_ITSELF);
 }
 
-/// The screen of a device whose key holds no account at the node at `url`, held one before if `had`, and is told whether
-/// it is `uninvited`.
-async fn holds_no_account(
-    url: &str,
-    had: Option<u64>,
-    uninvited: bool,
-    cx: &mut TestAppContext,
-) -> Screen {
-    let session = cx.update(session);
-    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-    let had = had.map(|number| (number, "ada".to_owned()));
-    a_key_opened_at(url, had, &account, cx).await;
-    screen.update(cx, |screen, cx| {
-        screen.set(Screen::Unlock { awaiting: true }, cx)
-    });
-    account.update(cx, |account, cx| {
-        let key = account.get().signer_key().to_owned();
-        account.invite_wanted(Ok(uninvited), cx);
-        account.resolved(url, &key, None, cx);
-    });
-    screen.read_with(cx, |screen, _| *screen.get())
-}
-
+/// The computers of a network turn down a device that no account holds and no invite vouches for, so what a node says of
+/// itself brings none.
 #[gpui_kit::test]
-async fn access_info_shows_the_code_of_a_device_that_nothing_but_an_account_there_lets_in(
+fn another_device_is_brought_by_an_address_that_opens_on_it_and_never_by_access_info(
     cx: &mut TestAppContext,
 ) {
-    cx.executor().allow_parking();
-    let by_access = open_access(access_to(8));
-    let comes_new = holds_no_account(&by_access, None, true, cx).await;
-    assert_eq!(comes_new, SHOWS_A_CODE);
-    let may_join = holds_no_account(&by_access, None, false, cx).await;
-    assert_eq!(may_join, NAMES_ITSELF, "whatever is known of the network");
-    let was_taken_off = holds_no_account(&by_access, Some(18), true, cx).await;
-    assert_eq!(was_taken_off, NAMES_ITSELF);
-
-    let by_link = open_link(&typed()).unwrap();
-    for else_opened in [by_link.as_str(), "http://192.168.0.7:8080"] {
-        let comes_new = holds_no_account(else_opened, None, true, cx).await;
-        assert_eq!(comes_new, NAMES_ITSELF, "{else_opened}");
-    }
-}
-
-/// An address of this very computer leads another device nowhere, so what the node says of itself brings it instead.
-#[gpui_kit::test]
-fn another_device_is_brought_by_nothing_that_opens_on_this_computer_alone(cx: &mut TestAppContext) {
     const HERE: &str = "http://127.0.0.1:1";
     const ON_THE_WIFI: &str = "http://192.168.0.7:8080";
     let session = cx.update(session);
-    let says = access_to(7);
-    let mut brings = |url: &str, says: Option<Pass>| {
+    let by_access = open_access(access_to(7));
+    let mut brings = |url: &str| {
         session.update(cx, |session, cx| {
             let reached = SessionState {
                 connected: true,
                 connected_rpc: url.to_owned(),
+                direct: Some(Direct::Open),
                 ..SessionState::default()
             };
             session.seed(reached, cx);
-            session.pass = says;
+            session.pass = Some(access_to(7));
             session.brings_a_device()
         })
     };
-    assert_eq!(brings(HERE, None), None);
-    assert!(says.invite.is_some(), "one this device has not spent");
-    let with_no_invite = Pass {
-        invite: None,
-        ..says.clone()
+    for opens_nowhere_else in [HERE, by_access.as_str()] {
+        assert_eq!(brings(opens_nowhere_else), None, "{opens_nowhere_else}");
+    }
+    let address = Brings {
+        opens: ON_THE_WIFI.to_owned(),
+        by: LeadBy::Address,
     };
-    let brought = |opens: String, by| Some(Brings { opens, by });
-    assert_eq!(
-        brings(HERE, Some(says.clone())),
-        brought(with_no_invite.linked(), LeadBy::Link)
-    );
-    assert_eq!(
-        brings(ON_THE_WIFI, Some(says)),
-        brought(ON_THE_WIFI.to_owned(), LeadBy::Address)
-    );
+    assert_eq!(brings(ON_THE_WIFI), Some(address));
 }
 
 #[gpui_kit::test]

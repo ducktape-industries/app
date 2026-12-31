@@ -94,6 +94,21 @@ fn whoever_asks_is_told_the_address_the_network_registered() {
 }
 
 #[test]
+fn another_device_is_told_an_address_that_opens_on_it_whichever_way_this_one_came() {
+    let address =
+        |known: &NetworkRecord, url: &str| address_of_a_device(std::slice::from_ref(known), url);
+    let mut known = garage(&[HERE, AT_HOME, NAMED]);
+    assert_eq!(address(&known, AT_HOME).as_deref(), Some(AT_HOME));
+    for url in [HERE, NAMED, ""] {
+        assert_eq!(address(&known, url), None, "{url}");
+    }
+    known.on_the_web = Some(ON_THE_WEB.to_owned());
+    for url in [HERE, AT_HOME, NAMED] {
+        assert_eq!(address(&known, url).as_deref(), Some(ON_THE_WEB), "{url}");
+    }
+}
+
+#[test]
 fn who_gets_in_by_it_is_what_the_networks_card_says() {
     let joins = |record: &NetworkRecord| {
         let way_there = lead_to(std::slice::from_ref(record), ON_THE_WEB);

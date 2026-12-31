@@ -1311,7 +1311,6 @@ impl Account {
         if self.unanswered.take().is_some() {
             cx.notify();
         }
-        let was_on_an_account = self.last_account(cx).is_some();
         self.notes_account(account.clone(), cx);
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);
@@ -1362,12 +1361,8 @@ impl Account {
         if due {
             self.back_up_once_the_account_is_known(cx);
         }
-        // Access info names no person, so who opened it is told by this: only a device of somebody's own gets in where
-        // nobody joins without an invite and none is held.
-        let only_adding_lets_it_in =
-            backend::is_led_by_access(node) && self.state.uninvited && !was_on_an_account;
-        let comes_to_be_added = backend::adds_a_device(node) || only_adding_lets_it_in;
-        if comes_to_the_account_step && comes_to_be_added {
+        let came_to_be_added = comes_to_the_account_step && backend::adds_a_device(node);
+        if came_to_be_added {
             self.link_start(cx);
         }
     }

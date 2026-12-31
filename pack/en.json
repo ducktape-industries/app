@@ -821,7 +821,6 @@
     "on_device_already_signed_in_to": "On a device already signed in to {network}",
     "on_ducktape_downloads_every_program": "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.",
     "on_network": "On the network",
-    "on_new_device_choose_add": "On the new device, choose \"Add this device from another device\". Type the code it shows.",
     "on_this_computer": "On this computer",
     "one_line_adds_a_server": "One line pasted in its terminal adds a server.",
     "only_lowercase_letters_digits_and": "Only lowercase letters, digits and -.",

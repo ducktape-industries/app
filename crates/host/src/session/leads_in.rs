@@ -65,9 +65,7 @@ impl LeadsIn {
     /// not hear yet, and to whoever is on an account, what works instead.
     pub fn without_a_lead(&self, t: Tongue) -> (Words, Option<Words>) {
         let network = &self.network;
-        let instead = self
-            .adds_a_device
-            .then(|| say!(t, these_two_carry_the_way_here));
+        let instead = self.adds_a_device.then(|| say!(t, these_two_show_how));
         let is_unheard = self.way_there == WayThere::Unheard;
         let says = match is_unheard {
             true => say!(t, link_of_network_is_unheard, network),
@@ -114,5 +112,11 @@ impl Adding {
             adds_a_computer: placed.adds_a_computer,
             invites: placed.invites,
         }
+    }
+
+    /// What brings the new device here where this one knows neither a link nor an address that does.
+    pub fn by_an_invite(&self, t: Tongue) -> Words {
+        let network = &self.network;
+        say!(t, open_invite_on_new_device, network)
     }
 }

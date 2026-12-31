@@ -94,13 +94,13 @@ pub use access::{
     open_access, spend_invite,
 };
 #[cfg(feature = "reach")]
-pub use by_link::{adds_a_device, bare_link, is_led_by_access, is_led_by_the_link};
+pub use by_link::{adds_a_device, bare_link, is_led_by_the_link};
 #[cfg(feature = "known-by")]
 pub use finding::Card;
 #[cfg(feature = "known-by")]
 pub(crate) use known_by::note_card;
 #[cfg(feature = "known-by")]
-pub use leads_in::{lead_to, link_of_a_device, note_ways_there};
+pub use leads_in::{address_of_a_device, lead_to, link_of_a_device, note_ways_there};
 #[cfg(feature = "reach")]
 pub(crate) use networks::note_node;
 #[cfg(feature = "reach")]
@@ -168,11 +168,6 @@ pub fn adds_a_device(_: &str) -> bool {
 }
 
 #[cfg(not(feature = "reach"))]
-pub fn is_led_by_access(_: &str) -> bool {
-    false
-}
-
-#[cfg(not(feature = "reach"))]
 pub fn is_led_by_the_link(_: &[NetworkRecord], _: &str) -> bool {
     false
 }
@@ -184,6 +179,11 @@ pub fn lead_to(_: &[NetworkRecord], _: &str) -> WayThere {
 
 #[cfg(not(feature = "known-by"))]
 pub fn link_of_a_device(_: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(feature = "known-by"))]
+pub fn address_of_a_device(_: &[NetworkRecord], _: &str) -> Option<String> {
     None
 }
 

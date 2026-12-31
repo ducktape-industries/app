@@ -325,12 +325,6 @@ pub fn adds_a_device(url: &str) -> bool {
     brings.is_some_and(|brings| brings.lets == Lets::OwnDevice)
 }
 
-/// Whether the node at `url` was opened by its access info, which leads there whoever it was handed to and says of
-/// nobody whether they are new.
-pub fn is_led_by_access(url: &str) -> bool {
-    !has_address(url) && opened_at(url).is_none()
-}
-
 /// What the network of `chain` is known as to this device's reach, where that leads there from now on and the device's
 /// key `key` did not let in the one the device links by there. It does where an introducer finds the network by its link,
 /// and where this device goes itself to the computer whose card it took last.

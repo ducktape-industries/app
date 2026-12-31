@@ -255,7 +255,6 @@
     "nodes_router_opened_way_in": "The node's router opened a way in",
     "not_now": "Not now",
     "ok": "OK",
-    "on_new_device_choose_add": "On the new device, choose \"Add this device from another device\" (on a phone, \"Add this phone from another device\"). Type the code it shows.",
     "on_signed_in_computer_open": "On a signed-in computer, open the account menu and choose Add a device…; on a signed-in phone, Settings › Add a device. Type this code there, and approve only if both screens show the same fingerprint.",
     "on_that_mac_turn_on": "On that Mac, turn on Ducktape node in {page}.",
     "on_this_phone_checks_everything": "On: this phone checks everything itself. Off: it trusts this node.",

@@ -3,6 +3,7 @@
 
 use abi::role::halo::Coordinator;
 use ducklink::{ChainId, Computer, Lets, NetworkLink};
+use noded_client::endpoint::{address_now, is_on_this_computer};
 use noded_client::hex::hex_decode;
 use noded_client::identity::WaysThere;
 
@@ -77,6 +78,16 @@ pub fn link_into(records: &[NetworkRecord], url: &str, lets: Lets) -> Option<Str
 /// The link that adds another device, or a computer, of whoever this device is on the network of the node at `url`.
 pub fn link_of_a_device(url: &str) -> Option<String> {
     link_into(&networks(), url, Lets::OwnDevice)
+}
+
+/// The address that another device of whoever this device is opens the network of the node at `url` by: one that opens
+/// from anywhere, else the one in use where that opens on another device too.
+pub fn address_of_a_device(records: &[NetworkRecord], url: &str) -> Option<String> {
+    let record = records.iter().find(|record| record.holds(url));
+    let opens_there = !url.is_empty() && has_address(url) && !is_on_this_computer(url);
+    let in_use = || opens_there.then(|| address_now(url));
+    let on_the_web = record.and_then(|record| web_address(record, url));
+    on_the_web.or_else(in_use)
 }
 
 /// Whether the network of `record` lists nobody who introduces a device to it. None before it gave a card.

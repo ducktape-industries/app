@@ -901,11 +901,11 @@ Networks on a phone, and beside the network's tile where a bar leaves the name o
 gets in by it. Every view is told the same (`Session::lead` of view-wire), since only the app knows which
 introducer it asks. Add a device shows another thing, what brings one more device of the same person here
 (`Session::brings_a_device`): the link that has it show its code at once, else an address that opens
-elsewhere, else the node's access info, with no invite in it. A device that opens that access info on a
-network where identity says nobody joins without an invite, holds none and never was on an account there
-shows its code at once, since nothing else would let it in (`Account::resolved`,
-`crates/host/src/session/account.rs`). An address opens in a browser as well, whose page shows no
-code by itself, so the words under it say what to choose there (`Brings::by_address`).
+there too. An address opens in a browser as well, whose page shows no code by itself, so the words under it say
+what to choose there (`Brings::by_address`). The node's access info is never shown for it: a network's computers
+turn down a device that no account holds and no invite vouches for. Where this device knows neither a link nor
+an address, the dialog says to open an invite on the new device and to choose there to add it from another one
+(`Adding::by_an_invite`).
 
 What is known of it stands in the network's record (`ByLink`, `crates/host/src/backend/networks.rs`), whose node
 goes by the URL `https://tls-65e87242.invalid`, which no address answers. A device that came in by a node's

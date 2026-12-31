@@ -1043,6 +1043,10 @@
     "Open in this window",
     "지금 창에서 열기"
   ],
+  "open_invite_on_new_device": [
+    "On the new device, open an invite to {network}. Choose there to add it from another device instead of making an account, and type the code it shows here.",
+    "새 기기에서 {network} 네트워크의 초대를 여세요. 계정을 만드는 대신 다른 기기에서 추가하는 쪽을 고른 뒤, 거기 나온 코드를 여기에 입력하세요."
+  ],
   "open_it_in_any_browser": [
     "Open it in any browser, or type it into Ducktape.",
     "어느 브라우저에서나 열리고, Ducktape에 적어도 됩니다."
@@ -1451,9 +1455,9 @@
     "the type is too small",
     "글씨가 너무 작아요"
   ],
-  "these_two_carry_the_way_here": [
-    "A device of yours and people you invite still get in: what these two give them carries the way here.",
-    "그래도 내 기기와 초대한 사람은 들어올 수 있습니다. 아래 두 가지에는 들어오는 길이 함께 담겨 있습니다."
+  "these_two_show_how": [
+    "A device of yours and people you invite still get in. These two show how.",
+    "그래도 내 기기와 초대한 사람은 들어올 수 있습니다. 방법은 아래 두 가지에 나옵니다."
   ],
   "these_words_open_old_messages": [
     "These words open old messages, and this link alone doesn't show that it leads to the {network} they are from. Open an invite link from someone on {network}, then type the words again.",

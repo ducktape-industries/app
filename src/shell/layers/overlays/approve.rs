@@ -19,6 +19,7 @@ use noded_client::join::said;
 const WIDE: f32 = 660.;
 const NARROW: f32 = 440.;
 const TALL: f32 = 520.;
+const MIDDLING: f32 = 440.;
 const LOW: f32 = 300.;
 const CODE: f32 = 200.;
 
@@ -108,19 +109,16 @@ impl OverlayLayer {
         cx: &App,
     ) -> Step {
         let Some(brings) = &adding.brings else {
-            let how = ink::note(
-                "approve-instruction",
-                say!(t, on_new_device_choose_add),
-                ink.muted,
-            );
+            let how = ink::note("approve-instruction", adding.by_an_invite(t), ink.muted);
             let body = stacked()
                 .child(how)
-                .child(self.types_the_code(adding, ink, t, window, cx));
+                .child(self.types_the_code(adding, ink, t, window, cx))
+                .children(self.other_ways_in(adding, ink, t));
             return Step {
                 title: say!(t, add_device),
                 body: body.into_any_element(),
                 wide: NARROW,
-                tall: LOW,
+                tall: MIDDLING,
             };
         };
         let step = |id: &'static str, said: Words| sans(500, 14.).child(ink::words(id, said));

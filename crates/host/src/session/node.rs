@@ -2041,22 +2041,14 @@ impl Session {
     }
 
     /// What brings another device of this account's person here: the link that has it show its code at once, where one
-    /// leads into the network, else an address that opens on another device too, else where the node says it is.
+    /// leads into the network, else an address that opens on it too. Never the access info, since the computers turn
+    /// down a device that no account holds and no invite vouches for.
     pub fn brings_a_device(&self) -> Option<Brings> {
         let url = &self.state.connected_rpc;
-        let is_an_address = !url.is_empty() && backend::has_address(url);
-        let opens_elsewhere = is_an_address && !noded_client::endpoint::is_on_this_computer(url);
-        let says = || self.access_to_scan();
         let brings = |by| move |opens| Brings { opens, by };
-        let link = backend::link_of_a_device(url);
-        (link.or_else(|| self.is_open_directly().then(says).flatten()))
-            .map(brings(LeadBy::Link))
-            .or_else(|| opens_elsewhere.then(|| brings(LeadBy::Address)(address_now(url))))
-            .or_else(|| says().map(brings(LeadBy::Link)))
-    }
-
-    fn is_open_directly(&self) -> bool {
-        self.state.direct == Some(Direct::Open)
+        let link = backend::link_of_a_device(url).map(brings(LeadBy::Link));
+        let address = || backend::address_of_a_device(&backend::networks(), url);
+        link.or_else(|| address().map(brings(LeadBy::Address)))
     }
 
     pub fn joined_by(&self) -> Option<String> {
@@ -2074,30 +2066,11 @@ impl Session {
 
     #[cfg(feature = "reach")]
     fn access_reached(&self) -> Option<String> {
-        if !self.is_open_directly() {
+        if self.state.direct != Some(Direct::Open) {
             return None;
         }
         let link = backend::link_of_a_device(&self.state.connected_rpc);
         link.or_else(|| Some(self.access_known()?.write()))
-    }
-
-    #[cfg(not(feature = "reach"))]
-    fn access_to_scan(&self) -> Option<String> {
-        None
-    }
-
-    /// The access info as the text another device's camera reads. An invite this device holds unspent stays here: it would
-    /// have the other make an account of its own.
-    #[cfg(feature = "reach")]
-    fn access_to_scan(&self) -> Option<String> {
-        let known = self.access_known()?;
-        Some(
-            Pass {
-                invite: None,
-                ..known
-            }
-            .linked(),
-        )
     }
 
     /// The access info that this device reached the node in hand by, else what that node says of itself.

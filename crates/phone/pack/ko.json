@@ -767,10 +767,6 @@
     "OK",
     "확인"
   ],
-  "on_new_device_choose_add": [
-    "On the new device, choose \"Add this device from another device\" (on a phone, \"Add this phone from another device\"). Type the code it shows.",
-    "새 기기에서 \"다른 기기에서 이 기기 추가\"(휴대폰에서는 \"다른 기기에서 이 휴대폰 추가\")를 고르고, 거기 나온 코드를 입력하세요."
-  ],
   "on_signed_in_computer_open": [
     "On a signed-in computer, open the account menu and choose Add a device…; on a signed-in phone, Settings › Add a device. Type this code there, and approve only if both screens show the same fingerprint.",
     "로그인된 컴퓨터에서는 계정 메뉴를 열고 기기 추가…를 고르고, 로그인된 휴대폰에서는 설정 › 기기 추가를 고르세요. 거기에 이 코드를 입력하고, 두 화면의 지문이 같을 때만 승인하세요."

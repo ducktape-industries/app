@@ -71,6 +71,12 @@ fn a_network_nothing_leads_to_says_so_and_what_works_instead(cx: &mut TestAppCon
     assert!(!holds(&nodes, "Image", CODE), "a code of nothing");
     show(&view, Some(Overlay::Approve), &mut native);
     let nodes = native.update(draw);
+    find(
+        &nodes,
+        "Label",
+        "On the new device, open an invite to testkit. Choose there to add it from another device instead of making an \
+         account, and type the code it shows here.",
+    );
     find(&nodes, "TextInput", "Code");
     assert!(
         !holds(&nodes, "Image", CODE),
