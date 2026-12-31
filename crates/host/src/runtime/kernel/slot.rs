@@ -3,7 +3,7 @@
 //! run on every network, hears of the text typed in Search or asked beside it and hands back for it. What
 //! the person presses for that notifier to do is in [`errands`].
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub mod errands;
 
@@ -30,6 +30,7 @@ struct Slot {
     listened: u64,
     boards: HashMap<String, errands::Board>,
     opened: Hearers,
+    greeted: BTreeSet<String>,
 }
 
 /// What the notifier that listens on a network found last for the text typed, what it answered each ask
@@ -135,6 +136,25 @@ pub(in crate::runtime) fn seated(view: &View) -> bool {
         .seats
         .get(&(view.program, view.instance))
         .is_some_and(|(chain, _)| *chain == view.connection.chain)
+}
+
+/// Whether the app greets a new account on `chain` and has yet to show it anything. What the network's
+/// sidebar opens by itself then takes nobody from anywhere.
+pub fn publish_greeting(chain: &str, greets: bool) {
+    let mut slot = slot();
+    if greets {
+        slot.greeted.insert(chain.to_owned());
+    } else {
+        slot.greeted.remove(chain);
+    }
+}
+
+pub fn greets_on(chain: &str) -> bool {
+    slot().greeted.contains(chain)
+}
+
+pub(super) fn greets(view: &View) -> bool {
+    seated(view) && greets_on(&view.connection.chain)
 }
 
 pub fn publish_windows(chain: &str, front: Option<u32>, windows: Vec<methods::SlotWindow>) {

@@ -132,7 +132,7 @@ pub(crate) struct Windows {
     /// Each window's own entities, made as the window is asked for and
     /// dropped as it closes.
     by_window: BTreeMap<WindowKey, WindowEntities>,
-    followed: BTreeMap<WindowKey, [Subscription; 4]>,
+    followed: BTreeMap<WindowKey, [Subscription; 5]>,
     covered: Vec<Covered>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
@@ -718,6 +718,7 @@ impl Windows {
             AccountEvent::Welcome => {
                 self.welcomes.push(net);
                 self.welcome(cx);
+                cx.notify();
             }
             AccountEvent::Done(_)
             | AccountEvent::Failed(_)
@@ -727,23 +728,60 @@ impl Windows {
         }
     }
 
-    fn welcome(&mut self, cx: &mut Context<Self>) {
+    /// Greets who came with a new account, once it is known where the network takes them: by what its
+    /// sidebar opens, or else by the app's own help.
+    pub(super) fn welcome(&mut self, cx: &mut Context<Self>) {
+        let welcomed = std::mem::take(&mut self.welcomes).into_iter();
         let (now, later): (Vec<_>, Vec<_>) =
-            (std::mem::take(&mut self.welcomes).into_iter()).partition(|net| welcomes_now(net, cx));
+            welcomed.partition(|net| welcomes_now(net, cx) && self.its_sidebar_has_come(net, cx));
         self.welcomes = later;
         for net in now {
             self.welcome_on(&net, cx);
+            cx.notify();
         }
     }
 
-    fn has_a_program_open(&self, net: &Net, cx: &App) -> bool {
+    pub(crate) fn greets(&self, net: &Net, cx: &App) -> bool {
+        self.welcomes.contains(net) && self.shows_nothing_yet(net, cx)
+    }
+
+    /// Something opened, or is on its way: the sidebar hears that its network greets nobody any more.
+    fn moved_while_greeting(&self, cx: &mut Context<Self>) {
+        if !self.welcomes.is_empty() {
+            cx.notify();
+        }
+    }
+
+    /// Whether the sidebar in `net`'s console opened what it opens by itself: it says so before it has
+    /// come. One whose manifest names where a window starts has said it already.
+    fn its_sidebar_has_come(&self, net: &Net, cx: &App) -> bool {
+        let console = self.console_showing(net);
+        let Some(own) = console.and_then(|key| self.by_window.get(&key)) else {
+            return true;
+        };
+        let is_drawn = *own.layout.read(cx).get() != DrawnLayout::Bar;
+        let may_open_something =
+            is_drawn && net.rail.read(cx).slotted().is_some() && starting(net, cx).is_none();
+        let hosted = own.sidebar.read(cx).hosted();
+        let seat = hosted.and_then(|hosted| net.seats.read(cx).seat(hosted.instance));
+        !may_open_something || seat.is_some_and(|seat| seat.read(cx).has_come())
+    }
+
+    fn shows_nothing_yet(&self, net: &Net, cx: &App) -> bool {
+        let is_on_its_way = (self.link_that_waits.iter()).any(|(link, _)| link.on == *net)
+            || (self.held.iter()).any(|held| held.on.as_ref().unwrap_or(self.home()) == net);
         let its_own = self.by_window.values().filter(|own| own.net == *net);
-        (its_own.flat_map(|own| &own.desk.read(cx).get().panes))
-            .any(|pane| pane.program().is_some())
+        let mut panes = its_own.flat_map(|own| &own.desk.read(cx).get().panes);
+        !is_on_its_way && panes.all(Pane::is_empty)
+    }
+
+    fn hold(&mut self, link: HeldLink, cx: &mut Context<Self>) {
+        self.held.push(link);
+        self.moved_while_greeting(cx);
     }
 
     fn welcome_on(&mut self, net: &Net, cx: &mut Context<Self>) {
-        if self.has_a_program_open(net, cx) {
+        if !self.shows_nothing_yet(net, cx) {
             return;
         }
         let start = match starting(net, cx) {
@@ -1158,11 +1196,15 @@ impl Windows {
         }
         self.show_for_a_notice(&net, opens_in, cx);
         let took = self.took_apart(&net, link, cx);
-        self.held.push(HeldLink {
-            on: Some(net),
-            link: link.to_owned(),
-            opens: Opens::Desk(None),
-        });
+        let link = link.to_owned();
+        self.hold(
+            HeldLink {
+                on: Some(net),
+                link,
+                opens: Opens::Desk(None),
+            },
+            cx,
+        );
         self.open_held(cx);
         took
     }
@@ -1621,6 +1663,7 @@ impl Windows {
                 }
                 this.keep(key, cx);
                 this.sync_consent(cx);
+                this.moved_while_greeting(cx);
             })
         };
         let dialog = matches!(kind, WindowKind::Dialog(_));
@@ -1657,11 +1700,20 @@ impl Windows {
             this.keep_questions_in_sight(cx);
         });
         let drawn_moved = cx.observe(&own.overlay, |this, _, cx| this.keep_questions_in_sight(cx));
+        let layout_moved = cx.observe(&own.layout, |this, _, cx| this.welcome(cx));
         let ending_moved = cx.observe(&own.net.teardown, |this, _, cx| {
             this.keep_questions_in_sight(cx)
         });
-        self.followed
-            .insert(key, [desk_moved, overlays_moved, drawn_moved, ending_moved]);
+        self.followed.insert(
+            key,
+            [
+                desk_moved,
+                overlays_moved,
+                drawn_moved,
+                ending_moved,
+                layout_moved,
+            ],
+        );
         self.by_window.insert(key, own);
         self.set_front(key, cx);
     }
@@ -3965,11 +4017,14 @@ impl Windows {
                 _ => false,
             };
             if !opens_its_network {
-                self.held.push(HeldLink {
-                    on: None,
-                    link,
-                    opens: Opens::Desk(None),
-                });
+                self.hold(
+                    HeldLink {
+                        on: None,
+                        link,
+                        opens: Opens::Desk(None),
+                    },
+                    cx,
+                );
             }
         }
         let nothing_asked = self.held.is_empty() & self.held_addresses.is_empty();
@@ -4166,11 +4221,14 @@ impl Windows {
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => return self.refused(said, cx),
             Opening::Waiting => {
-                return self.held.push(HeldLink {
-                    on: Some(on.clone()),
-                    link: link.to_owned(),
-                    opens,
-                });
+                return self.hold(
+                    HeldLink {
+                        on: Some(on.clone()),
+                        link: link.to_owned(),
+                        opens,
+                    },
+                    cx,
+                );
             }
         }
         if let Some(instance) = opens.source() {
@@ -4521,6 +4579,7 @@ impl Windows {
             route,
         };
         self.link_that_waits = Some((link, pressed));
+        self.moved_while_greeting(cx);
         let waits_for_a_busy_view = row.is_some() && !is_answered_next;
         if waits_for_a_busy_view {
             self.open_the_link_that_waits(cx);

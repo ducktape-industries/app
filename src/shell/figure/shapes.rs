@@ -251,28 +251,6 @@ pub(super) fn room() -> Vec<Dot> {
     dots
 }
 
-pub(super) fn message() -> Vec<Dot> {
-    let (w, h, round, up) = (1.064, 0.694, 0.29, 0.134);
-    let corner = |x: f32, y: f32, from: f32| {
-        across(from, from + TAU / 4., 16)
-            .map(move |u| [x + round * u.cos(), y - up + round * u.sin()])
-    };
-    let (x, y) = (w - round, h - round);
-    let tail = [[-0.2, h - up], [-0.69, h - up + 0.38], [-0.69, h - up]];
-    let bubble: Contour = corner(x, y, 0.)
-        .chain(tail)
-        .chain(corner(-x, y, TAU / 4.))
-        .chain(corner(-x, -y, TAU / 2.))
-        .chain(corner(x, -y, TAU * 0.75))
-        .collect();
-    let written = |x: f32, y: f32| {
-        let lines = [(-0.29, 0.69), (0., 0.45), (0.29, 0.11)];
-        let on = |(at, to): (f32, f32)| (y + up - at).abs() < 0.067 && x > -0.69 && x < to;
-        lit(!lines.into_iter().any(on), 0.3)
-    };
-    extruded(&[bubble], 0.134, written)
-}
-
 fn put(dots: Vec<Dot>, turn: Rotation, to: [f32; 3], scale: f32) -> Vec<Dot> {
     let put = |dot: Dot| Dot {
         at: add(turn.apply(dot.at.map(|v| v * scale)), to),

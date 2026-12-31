@@ -868,7 +868,10 @@ fn visit_link(view: &mut View, id: u64, payload: &[u8]) {
         let refused = format!("`{kind}` opens a duck:// or https:// link, or an email address");
         return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
     }
-    if !view.take_activation() {
+    let is_a_page_here =
+        place == methods::LinkPlace::Here && super::roster::stays_on(&view.connection.chain, &link);
+    let is_where_they_start = is_a_page_here && slot::greets(view);
+    if !is_where_they_start && !view.take_activation() {
         let refused = format!("`{kind}` needs a press or key");
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }

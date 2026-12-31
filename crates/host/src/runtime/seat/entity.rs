@@ -2592,9 +2592,9 @@ impl Seat {
         } else if self.holding {
             self.keys_wait.end_with_the_draw(answered);
         }
-        self.comes_once_it_is_whole(cx);
         let intents = self.says_where_it_is(intents);
         self.hand_on(intents, &heard, cx);
+        self.comes_once_it_is_whole(cx);
         self.arm_clock(next_tick, cx);
         let has_more_to_hear = again || done > 0;
         if has_more_to_hear {

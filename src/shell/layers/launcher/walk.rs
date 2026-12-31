@@ -194,7 +194,6 @@ pub(super) enum Kind {
     Person,
     Agent,
     Room,
-    Message,
 }
 
 #[derive(Debug, PartialEq)]
@@ -210,7 +209,6 @@ impl Kind {
             "person" => Some(Self::Person),
             "agent" => Some(Self::Agent),
             "room" => Some(Self::Room),
-            "message" => Some(Self::Message),
             _ => None,
         }
     }
@@ -396,21 +394,24 @@ mod tests {
     fn a_stop_says_what_the_founder_has_yet_to_get() {
         let mut failing = stage(
             "Making your team",
-            &[("chief", Progress::Done), ("greeting", Progress::Failed)],
+            &[
+                ("chief", Progress::Done),
+                ("First things to do", Progress::Failed),
+            ],
             Progress::Failed,
         );
-        failing.caption = "chief hasn't greeted you yet".into();
+        failing.caption = "Your first pages aren't there yet".into();
         let made = "The network is already made. Try again, or open the desk first.";
         let stop = on(attached(vec![failing.clone()], stopped()));
         assert_eq!(
             unmade(&stop, T),
-            Some(said("chief hasn't greeted you yet", Some(made)))
+            Some(said("Your first pages aren't there yet", Some(made)))
         );
         let failed = Waiting::Failed("no room left".into());
         let failed = on(attached(vec![failing.clone()], failed));
         assert_eq!(
             unmade(&failed, T),
-            Some(said("chief hasn't greeted you yet", None))
+            Some(said("Your first pages aren't there yet", None))
         );
         failing.caption = String::new();
         let quiet = on(attached(vec![failing], stopped()));
@@ -492,7 +493,11 @@ mod tests {
             stage("Making it", &[("pond", Done), ("ada", Done)], Done),
             stage(
                 "Making your team",
-                &[("chief", Done), ("#founders", Running), ("greeting", Not)],
+                &[
+                    ("chief", Done),
+                    ("#founders", Running),
+                    ("First things to do", Not),
+                ],
                 Failed,
             ),
         ];
@@ -513,7 +518,6 @@ mod tests {
     fn a_part_is_what_its_pack_says_it_is_wherever_it_stands() {
         let said = [
             ("room", Some(Kind::Room)),
-            ("message", Some(Kind::Message)),
             ("person", Some(Kind::Person)),
             ("agent", Some(Kind::Agent)),
             ("network", Some(Kind::Network)),

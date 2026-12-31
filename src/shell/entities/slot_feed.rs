@@ -1,11 +1,11 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
-//! rail, which of its programs have no door of their own, and its notification centre's unread
-//! items, published to `runtime::slot` as their slices move (never a block); and what the slots of
-//! each window seat: a console's sidebar the `sidebar` role, its bell the view that lists the
-//! person's notices (`Rail::notices`), ahead of the first press there, and over every screen of it
-//! the view the network keeps there (`Rail::over_all`), but in the control center, which has no
-//! screens. Another window's bell seats its view as it is first opened. A network covered in its
-//! console keeps its slots' views, which hear of no window of its own.
+//! rail, which of its programs have no door of their own, its notification centre's unread items, and
+//! whether the app still greets a new account there, published to `runtime::slot` as their slices move
+//! (never a block); and what the slots of each window seat: a console's sidebar the `sidebar` role, its
+//! bell the view that lists the person's notices (`Rail::notices`), ahead of the first press there, and
+//! over every screen of it the view the network keeps there (`Rail::over_all`), but in the control
+//! center, which has no screens. Another window's bell seats its view as it is first opened. A network
+//! covered in its console keeps its slots' views, which hear of no window of its own.
 use super::{Derived, Nets, Overlay, Overlays, Popover, Reads, Windows};
 use crate::runtime::{ProgramList, WindowKey, slot};
 use crate::shell::WindowKind;
@@ -122,6 +122,7 @@ impl SlotFeed {
                 }
             }
             slot::publish_windows(&chain, front.map(number), shown);
+            slot::publish_greeting(&chain, windows.read(cx).greets(&net, cx));
             publish_rail(&chain, net.rail.read(cx), Tongue::of(cx));
             publish_unread(net.notifications.read(cx));
         }

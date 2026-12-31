@@ -1366,6 +1366,48 @@ fn a_link_opens_where_its_view_says_and_beside_what_is_read_with_the_secondary_k
 }
 
 #[test]
+fn the_sidebar_opens_a_page_of_its_network_with_no_press_only_while_the_app_greets_a_new_account() {
+    let room = "duck://greeting-0a1b2c3d/chat/room/7";
+    let mut view = view();
+    view.program = "greeting-sidebar";
+    let chain = "greeting#0a1b2c3d".to_owned();
+    view.connection.chain = chain.clone();
+    let (program, instance) = (view.program, view.instance);
+    let needs_a_press = Some(refusal::NEEDS_GESTURE);
+    let mut asks = |id, link: &str, place| {
+        view.answer(visit_request(id, link, place), &None);
+        (refusal_code(&mut view), std::mem::take(&mut view.intents))
+    };
+    slot::publish_greeting(&chain, true);
+    let (refused, _) = asks(1, room, methods::LinkPlace::Here);
+    assert_eq!(refused.as_deref(), needs_a_press, "it is no sidebar");
+    slot::seat(&chain, program, instance, 1);
+    for (id, page) in [(2, room), (3, "duck://chat/room/7")] {
+        let opened = asks(id, page, methods::LinkPlace::Here);
+        assert_eq!(opened, (None, vec![Intent::OpenLink(page.into())]));
+    }
+    let elsewhere = "duck://harbor-0a1b2c3d/chat/room/7";
+    for (id, link, place) in [
+        (4, room, methods::LinkPlace::Beside),
+        (5, room, methods::LinkPlace::Window),
+        (6, "https://example.com/a", methods::LinkPlace::Here),
+        (7, elsewhere, methods::LinkPlace::Here),
+        #[cfg(feature = "reach")]
+        (8, "duck://harbor-0a1b2c3d", methods::LinkPlace::Here),
+        #[cfg(feature = "reach")]
+        (9, "duck://#AB", methods::LinkPlace::Here),
+    ] {
+        let (refused, opened) = asks(id, link, place);
+        assert_eq!(refused.as_deref(), needs_a_press, "{link} {place:?}");
+        assert!(opened.is_empty(), "{link} {place:?}");
+    }
+    slot::publish_greeting(&chain, false);
+    let (refused, _) = asks(10, room, methods::LinkPlace::Here);
+    assert_eq!(refused.as_deref(), needs_a_press, "they were greeted");
+    slot::unseat(program, instance);
+}
+
+#[test]
 fn a_pressed_link_opens_aside_under_the_secondary_key_and_is_left_to_preview_otherwise() {
     let room = "duck://chat/room/7";
     let press = |id| wire::Request {

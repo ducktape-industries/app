@@ -265,7 +265,7 @@ impl Rail {
         &self.placed
     }
 
-    pub(super) fn slotted(&self) -> Option<&'static str> {
+    pub fn slotted(&self) -> Option<&'static str> {
         self.roster.slotted()
     }
 

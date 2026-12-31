@@ -34,10 +34,9 @@ pub(super) enum Figure {
     DuckAndTwo,
     DuckAndThree,
     Room,
-    Message,
 }
 
-const FIGURES: usize = Figure::Message as usize + 1;
+const FIGURES: usize = Figure::Room as usize + 1;
 
 /// What a point belongs to, which says how it moves and what it is painted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +90,6 @@ impl Figure {
                 Self::DuckAndTwo => shapes::ducks(2),
                 Self::DuckAndThree => shapes::ducks(3),
                 Self::Room => shapes::room(),
-                Self::Message => shapes::message(),
             })
         })
     }
@@ -107,7 +105,6 @@ impl Figure {
                 Some(rotation(0., 0.3 * sway, 0.))
             }
             Self::Room => Some(rotation(0.1, 0.7 * sway, 0.)),
-            Self::Message => Some(rotation(0., 0.55 * sway, 0.)),
         }
     }
 }
@@ -353,7 +350,6 @@ mod tests {
         Figure::DuckAndTwo,
         Figure::DuckAndThree,
         Figure::Room,
-        Figure::Message,
     ];
 
     fn inked(cells: &[Cell]) -> usize {

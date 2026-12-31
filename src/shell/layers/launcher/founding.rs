@@ -2031,8 +2031,8 @@ mod tests {
             stage("Making it", "", "pond", Progress::Done),
             stage(
                 "Making your team",
-                "chief hasn't greeted you yet",
-                "greeting",
+                "Your first pages aren't there yet",
+                "First things to do",
                 Progress::Failed,
             ),
         ];
@@ -2042,7 +2042,7 @@ mod tests {
         };
         attached.accept(at_steps(1, steps, stopped));
         let shown = show(Stage::Attached(Box::new(attached)), &app, &mut native);
-        let missing = at(&shown, "chief hasn't greeted you yet");
+        let missing = at(&shown, "Your first pages aren't there yet");
         let why = at(&shown, "The account is at its limit");
         assert!(missing.1 <= why.0, "{missing:?} {why:?}");
         for wanted in ["pond", "Open the desk", "Try again"] {

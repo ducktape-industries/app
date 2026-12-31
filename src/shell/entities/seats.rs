@@ -343,11 +343,13 @@ impl DeskSeats {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     desk.update(cx, |desk, cx| desk.came(*instance, cx));
                 }
+                windows.update(cx, |windows, cx| windows.welcome(cx));
             }
             SeatsEvent::Stopped(instance) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     desk.update(cx, |desk, cx| desk.stopped(*instance, cx));
                 }
+                windows.update(cx, |windows, cx| windows.welcome(cx));
             }
             SeatsEvent::CloseItem(instance, item) => {
                 windows.update(cx, |windows, cx| {

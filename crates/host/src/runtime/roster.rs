@@ -2336,6 +2336,14 @@ pub fn link_to(chain: &str, program: &str, showing: Option<&str>) -> Option<Stri
     ducklink::mint(chain, program, &route).or_else(|| ducklink::mint(chain, program, &[]))
 }
 
+/// Whether `link` opens a page of `chain`, and so leads neither onto another network nor into one.
+pub(super) fn stays_on(chain: &str, link: &str) -> bool {
+    let named = ducklink::Link::parse(link).map(|link| link.chain.to_string());
+    let names_another = named.is_ok_and(|named| named != chain);
+    let is_of_a_network = link.starts_with("duck://") && !crate::backend::opens_a_network(link);
+    is_of_a_network && !names_another
+}
+
 fn local_seat_route(link: &str, rows: &[RailRow]) -> Option<(&'static str, String)> {
     let (seat, route) = link.strip_prefix("duck://")?.split_once('/')?;
     let program = local_seat(&format!("duck://{seat}"), rows)?;

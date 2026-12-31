@@ -158,7 +158,11 @@ programs and then moves the pin here.
   it files its notices, finds what the person looks for, says whom they can ask,
   and sends their questions (`runtime/kernel/slot/errands.rs`). The app draws each and offers only what that
   notifier answers. What a new window opens beside the app's help is that view's to
-  say, in its manifest (`Rail::starting`), and so is which program lists the notices
+  say, in its manifest (`Rail::starting`). A new account is greeted with that help only once
+  the view has read what it shows (`Windows::welcome`): until then, and only while nothing else
+  is open or opening there, the view may open a page of its own network with no press, which the
+  kernel lets nobody else do (`slot::greets`), and the person begins there and not at the help.
+  The view also says in its manifest which program lists the notices
   this device holds (`Rail::notices`): the app seats that program's view under the
   bell and in the phone's Notifications tab, or the copy it carries
   (`assets/notices`) where none is named or the network lists none of that name.

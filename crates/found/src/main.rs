@@ -1,5 +1,5 @@
 //! ducktape-found: the founding a node runs, answered from a terminal or by an agent through the
-//! library the app answers it with, from its first question to the team's greeting.
+//! library the app answers it with, from its first question to the network it opens.
 
 use ducktape_locale::Phrase;
 use std::io::{IsTerminal as _, Write as _};
@@ -72,7 +72,7 @@ struct Args {
         long,
         requires = "at",
         conflicts_with = "restart",
-        help = "open the desk without waiting for the greeting"
+        help = "open the network with what a stopped founding made so far"
     )]
     open_desk: bool,
     #[arg(long, help = "run a stopped founding again from where it stopped")]
@@ -354,8 +354,10 @@ async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
         }
         Shown::Stopped(why) => {
             println!("The founding stopped: {why}");
-            match prompt("Try again, or open the desk without the greeting? [retry/open/leave] ")?
-                .as_str()
+            match prompt(
+                "Try again, or open the network with what is made so far? [retry/open/leave] ",
+            )?
+            .as_str()
             {
                 "retry" => Ok(Then::Restarting),
                 "open" => Ok(Then::Opening),

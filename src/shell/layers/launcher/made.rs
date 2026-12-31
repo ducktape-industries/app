@@ -25,7 +25,6 @@ pub(super) fn figures(made: &[Made], opens: bool) -> Vec<Figure> {
                 Figure::followed(agents)
             }
             Some(Kind::Room) => Figure::Room,
-            Some(Kind::Message) => Figure::Message,
             None => stands,
         };
         stands
@@ -93,10 +92,8 @@ mod tests {
 
     #[test]
     fn everything_made_has_its_figure_and_the_duck_ends_it() {
-        use Kind::{Agent, Computer, Message, Network, Person, Room};
-        let team = [
-            Computer, Network, Person, Agent, Agent, Agent, Agent, Room, Message,
-        ];
+        use Kind::{Agent, Computer, Network, Person, Room};
+        let team = [Computer, Network, Person, Agent, Agent, Agent, Agent, Room];
         let team = team.map(Some);
         let drawn = [
             Figure::Roll,
@@ -108,7 +105,6 @@ mod tests {
             Figure::DuckAndThree,
             Figure::DuckAndThree,
             Figure::Room,
-            Figure::Message,
             Figure::Duck,
         ];
         assert_eq!(figures(&made(&team), true), drawn);
