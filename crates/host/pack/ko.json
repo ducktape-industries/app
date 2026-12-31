@@ -1341,7 +1341,7 @@
   ],
   "sign_an_invite_for_a_full_node": [
     "Sign an invite for a full node?",
-    "전체 노드 초대장에 서명할까요?"
+    "풀 노드 초대장에 서명할까요?"
   ],
   "sign_in_did_not_come": [
     "The sign-in did not come back to this computer: {error}",

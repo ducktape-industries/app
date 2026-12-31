@@ -86,6 +86,8 @@ fn a_validator_invite_needs_its_own_yes_for_the_actual_signer() {
         let mut permission = (ask(7).unwrap().confirm)([0xab; 32]);
         assert!(permission.as_mut().now_or_never().is_none());
         let (id, words) = consent::front().unwrap();
+        let korean = words.said(crate::locale::Tongue::brought("ko"));
+        assert!(korean.head.contains("풀 노드"));
         let card = words.said(crate::locale::Tongue::ENGLISH);
         let facts = card
             .facts
