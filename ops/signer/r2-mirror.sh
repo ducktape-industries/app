@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the Mac build's symbols, which a run keeps only until the next release, the archives and installers, and last the channel file, which installed apps and the site's list of builds (landing) read.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the Mac build's symbols, which a run keeps only until the next release, the archives and installers, under app/releases/ a copy of the channel file and the name of those symbols, by which r2-clear keeps the last releases, and last the channel file, which installed apps and the site's list of builds (landing) read.
 # It keeps the sequence the mirror offered as it came (offered.json, for announce.sh), mirrors only over an older one, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -70,5 +70,8 @@ while read -r name; do
   esac
   r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
 done < <(sed '$d' "$staged/order")
+printf 'app/symbols/%s\n' "$(basename "$symbols")" > "$staged/symbols"
+r2 s3 cp "$staged/symbols" "s3://$bucket/app/releases/$channel/$sequence.symbols" --cache-control "public, max-age=60"
+r2 s3 cp "$staged/$channel.json" "s3://$bucket/app/releases/$channel/$sequence.json" --cache-control "public, max-age=60"
 r2 s3 cp "$staged/$channel.json" "s3://$bucket/app/$channel.json" --cache-control "public, max-age=60"
 echo "r2-mirror: $mirror/$channel.json publishes $sequence"

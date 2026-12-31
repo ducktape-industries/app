@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, outside-testers.sh, announce.sh, over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw; and for the release workflows' jobs, read from their files.
+# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, r2-clear.sh, ducktape-mirror.sh, testflight.sh, outside-testers.sh, announce.sh, over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw; and for the release workflows' jobs, read from their files.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, tar and bash 5 or later first on PATH, which each tool runs under by its path as the signer runs it.
 import base64
 import hashlib
@@ -131,7 +131,19 @@ log("aws", sent=sent)
 fails_to = os.environ.get("STUB_AWS_FAILS_TO")
 if fails_to and args[:2] == ["s3", "cp"] and args[3].endswith(fails_to):
     sys.exit(1)
-if args[:2] == ["s3api", "get-object"]:
+bucket = os.environ.get("STUB_BUCKET")
+if bucket:
+    held = json.loads(Path(bucket).read_text())
+    if args[:2] == ["s3api", "list-objects-v2"]:
+        print(json.dumps({"Contents": [{"Key": key, "Size": len(text), "LastModified": "%08d" % at} for key, (at, text) in held.items()]}))
+    if args[:2] == ["s3api", "get-object"]:
+        Path(args[args.index("--key") + 2]).write_text(held[args[args.index("--key") + 1]][1])
+    if args[:2] == ["s3api", "delete-objects"]:
+        asked = json.loads(Path(args[args.index("--delete") + 1].removeprefix("file://")).read_text())
+        log("deleted", keys=[item["Key"] for item in asked["Objects"]])
+        if os.environ.get("STUB_DELETE_REFUSED"):
+            print(json.dumps({"Errors": [{"Key": asked["Objects"][0]["Key"], "Code": "AccessDenied"}]}))
+elif args[:2] == ["s3api", "get-object"]:
     fails = os.environ.get("STUB_BUCKET_FAILS")
     held = os.environ.get("STUB_BUCKET_RELEASE")
     if fails:
@@ -195,7 +207,7 @@ class Rig:
         root = self.root
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh",
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "r2-clear.sh", "ducktape-mirror.sh", "testflight.sh",
                      "outside-testers.sh", "r2.sh", "announce.sh", "announce.py"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
         (self.repo / "publisher.env").write_text("# who\nDOWNLOADS=https://downloads.test\nAPPLE_TEAM=TEAM123\n")
@@ -380,6 +392,15 @@ class ReleaseWorkflows(unittest.TestCase):
         for workflow, job in mirrors.items():
             self.assertIn("macos", job["needs"], f"{workflow}: the build's own outputs go with the next release")
 
+    def test_every_mirrored_release_clears_out_what_it_outdates_and_nothing_waits_for_that(self):
+        for file, parsed in self.workflows.items():
+            mirrors = [job["id"] for job in parsed["jobs"] if job["steps"] == ["r2-mirror"]]
+            clears = [job for job in parsed["jobs"] if job["steps"] == ["r2-clear"]]
+            self.assertEqual([job["needs"] for job in clears], [[mirror] for mirror in mirrors], file)
+            for clear in clears:
+                waiting = [job["id"] for job in parsed["jobs"] if clear["id"] in job.get("needs", [])]
+                self.assertEqual(waiting, [], f"{file}: a failed clean-up holds back no release")
+
     def test_a_stable_release_is_neither_tagged_nor_offered_before_its_notes_are_read(self):
         jobs = {job["steps"][0]: job for job in self.workflows["release-stable.toml"]["jobs"]}
         self.assertIn("notes", jobs["release-manifest"]["needs"], "a dispatch's payload may be refused, and a tag can't be taken back")
@@ -396,7 +417,7 @@ class ReleaseWorkflows(unittest.TestCase):
 
 class Modes(unittest.TestCase):
     def test_each_tool_the_signer_runs_is_executable(self):
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "outside-testers.sh", "announce.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "r2-clear.sh", "ducktape-mirror.sh", "testflight.sh", "outside-testers.sh", "announce.sh"):
             self.assertTrue(os.access(HERE / tool, os.X_OK), f"the signer runs {tool} by its path, so it must be executable")
 
 
@@ -522,8 +543,14 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="development")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
-        self.assertEqual(len(uploads), 5, "the symbols and the release")
+        self.assertEqual(len(uploads), 7, "the symbols, the release, the copy of its channel file and the name of its symbols")
         symbols, *uploads = uploads
+        named = uploads.pop(-3)
+        record = uploads.pop(-2)
+        self.assertEqual(named["argv"][3], "s3://ducktape-bucket/app/releases/development/1792500000.symbols")
+        self.assertEqual(named["sent"], f"app/symbols/{MAC_BUILD}.dSYM.tar.gz\n", "r2-clear keeps what the last releases' names say")
+        self.assertEqual(record["argv"][3], "s3://ducktape-bucket/app/releases/development/1792500000.json", "r2-clear keeps what the last copies name")
+        self.assertEqual(record["sent"], (self.rig.inputs / "publish" / "development.json").read_text())
         self.assertEqual(symbols["argv"][3], f"s3://ducktape-bucket/app/symbols/{MAC_BUILD}.dSYM.tar.gz", "found by the UUID a crash report gives")
         self.assertEqual(Path(symbols["argv"][2]).read_bytes(), b"macos symbols")
         names = [Path(entry["argv"][2]).name for entry in uploads]
@@ -559,7 +586,7 @@ class Mirror(unittest.TestCase):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.rig.entries("aws")), 5)
+        self.assertEqual(len(self.rig.entries("aws")), 7)
         self.assertEqual(json.loads((self.rig.out / "offered.json").read_text()), {"sequence": 1792499999})
 
     def test_a_release_whose_build_kept_no_symbols_mirrors_nothing(self):
@@ -601,6 +628,123 @@ class Mirror(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("CHANNEL", ran.stderr)
         self.assertEqual(self.rig.entries(), [])
+
+
+def digest(number):
+    return f"{number:064x}"
+
+
+def build(number):
+    return f"app/Ducktape-{digest(number)}-linux-x86_64.tar.gz"
+
+
+def naming(number):
+    artifacts = {"linux-x86_64": {"sha256": digest(number), "url": f"https://downloads.test/{build(number)}"}}
+    return json.dumps({"manifest": json.dumps({"sequence": number, "artifacts": artifacts}), "signature": "00"})
+
+
+class Clear(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rig = Rig(Path(self.temp.name))
+        self.bucket = {}
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def put(self, key, text="x"):
+        self.bucket[key] = (len(self.bucket), text)
+
+    def released(self, channel, *numbers, builds=True):
+        for number in numbers:
+            if builds:
+                self.put(build(number))
+            self.put(f"app/releases/{channel}/{number}.json", naming(number))
+        self.put(f"app/{channel}.json", naming(numbers[-1]))
+
+    def clear(self, **env):
+        held = self.rig.root / "bucket.json"
+        held.write_text(json.dumps(self.bucket))
+        return self.rig.run("r2-clear.sh", STUB_BUCKET=str(held), **env)
+
+    def deleted(self, **env):
+        ran = self.clear(**env)
+        self.assertEqual(ran.returncode, 0, said(ran))
+        return sorted(key for entry in self.rig.entries("deleted") for key in entry["keys"])
+
+    def test_it_keeps_what_channel_files_name_and_the_last_five_releases_of_each_channel(self):
+        self.put(build(200))
+        self.put("app/nightly.json", naming(200))
+        self.put(build(999))
+        self.put("app/index.html")
+        self.released("stable", *range(1, 8))
+        self.released("development", *range(101, 108))
+        self.put("app/releases/stable/1.symbols", "app/symbols/past.dSYM.tar.gz\n")
+        self.assertEqual(self.deleted(), sorted([*(build(number) for number in (1, 2, 101, 102, 999)),
+                                                 "app/releases/stable/1.json", "app/releases/stable/2.json", "app/releases/stable/1.symbols",
+                                                 "app/releases/development/101.json", "app/releases/development/102.json"]))
+        cleared = json.loads((self.rig.out / "cleared.json").read_text())
+        self.assertEqual(cleared["deleted"], 10)
+
+    def test_it_deletes_no_build_or_symbols_until_each_channel_has_five_releases_recorded(self):
+        self.put(build(999))
+        for number in range(101):
+            self.put(f"app/symbols/{number}.dSYM.tar.gz")
+        self.released("stable", *range(1, 5))
+        self.released("development", *range(101, 108))
+        self.assertEqual(self.deleted(), [])
+
+    def test_it_keeps_the_newest_symbols_and_packs_and_every_web_archive_and_binary(self):
+        symbols = [f"app/symbols/{number}.dSYM.tar.gz" for number in range(102)]
+        packs = [f"ducktape/programs-{digest(number)}.tar.zst" for number in range(8)]
+        for key in [*symbols, *packs, f"ducktape/web-{digest(0)}.tar.zst", "ducktape/ducktape-linux-x86_64", "tools/cmake.tar.gz"]:
+            self.put(key)
+        self.released("stable", *range(1, 6))
+        self.released("development", *range(101, 106))
+        self.put("app/releases/stable/1.symbols", f"{symbols[0]}\n")
+        self.put("ducktape/release.json", json.dumps({"pack": packs[0].split("/")[1]}))
+        source = [f"source/core/objects/pack/pack-{number:040x}" for number in range(8)]
+        for stem in source:
+            self.put(f"{stem}.idx")
+            self.put(f"{stem}.pack")
+        self.put("source/core/objects/info/packs", f"P {source[0].rsplit('/', 1)[1]}.pack\n\n")
+        self.assertEqual(self.deleted(), sorted([symbols[1], *packs[1:3],
+                                                 *(f"{stem}{suffix}" for stem in source[1:3] for suffix in (".idx", ".pack"))]))
+
+    def test_what_does_not_read_deletes_nothing(self):
+        self.put(build(999))
+        self.released("stable", *range(1, 8))
+        self.released("development", *range(101, 108))
+        whole = dict(self.bucket)
+        for broken in ({"app/stable.json": (0, "half a file")}, {"app/releases/development/107.json": (0, "{}")},
+                       {"ducktape/release.json": (0, "{}")}, {"source/core/objects/info/packs": (0, "\n")}):
+            self.bucket = {**whole, **broken}
+            ran = self.clear()
+            self.assertNotEqual(ran.returncode, 0, broken)
+            self.assertEqual(self.rig.entries("deleted"), [], broken)
+        self.bucket = {key: held for key, held in whole.items() if key != "app/development.json"}
+        ran = self.clear()
+        self.assertIn("holds no app/development.json", ran.stderr)
+        self.assertEqual(self.rig.entries("deleted"), [])
+        for value in SECRETS.values():
+            self.assertNotIn(value, said(ran))
+
+    def test_a_refused_deletion_fails_the_job(self):
+        self.put(build(999))
+        self.released("stable", *range(1, 6))
+        self.released("development", *range(101, 106))
+        ran = self.clear(STUB_DELETE_REFUSED="1")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("R2 did not delete 1 files", ran.stderr)
+        self.assertFalse((self.rig.out / "cleared.json").exists(), "it says what went only once it did")
+
+    def test_a_batch_an_earlier_run_left_behind_is_never_sent(self):
+        self.released("stable", 1)
+        self.released("development", 101)
+        left = self.rig.out.parent / "clear" / "delete-7.json"
+        left.parent.mkdir()
+        left.write_text(json.dumps({"Objects": [{"Key": "app/stable.json"}]}))
+        self.assertEqual(self.deleted(), [])
 
 
 class DucktapeMirror(unittest.TestCase):

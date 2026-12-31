@@ -752,11 +752,12 @@ binary's dSYM, its symbols), then the signer's
 README) sign the Mac app, sign the channel file, publish the release record as
 the forge tag `release/<channel>/<sequence>`, with a stable's archives under
 `/shared/releases/app/stable/` in files, each in the place of the last one (R2 keeps
-every release of both channels), and only then mirror to R2. Nothing
+the last five releases of both channels), and only then mirror to R2 and clear out of it what no
+release still needs (`r2-clear`). Nothing
 is signed there until the signer serves the `sign:dev.ducktape.app` label.
 A Mac crash report names no function of the app, only offsets, and the build they are in by its UUID
-(`ducktape-app` under `Binary Images`). `r2-mirror` keeps the symbols of every Mac release at
-`app/symbols/<UUID>.dSYM.tar.gz` under `publisher.env`'s `DOWNLOADS`, since a run's own outputs go with the next release, which is
+(`ducktape-app` under `Binary Images`). `r2-mirror` puts the symbols of every Mac release at
+`app/symbols/<UUID>.dSYM.tar.gz` under `publisher.env`'s `DOWNLOADS`, where the newest 100 and those of the last five releases of each channel stay, since a run's own outputs go with the next release, which is
 when people still send reports of the one before it. Unpacked, they name an offset with
 `llvm-symbolizer --obj=ducktape-app.dSYM/Contents/Resources/DWARF/<file> $((0x100000000 + <offset>))`, or on a Mac with `atos`;
 put beside the app, `sample`, `heap` and `malloc_history` name the frames by themselves.
@@ -805,8 +806,8 @@ finds every place of one:
 - **Where core and the programs are read from**: the `duck://` sources in `Cargo.toml` and
   `deny.toml`.
 - **Where a network's people get Ducktape from until its owners name another site**, to which the line that adds a
-  computer, the links to a guide and the help with `git clone` lead: `UNLESS_NAMED` in programs' `crates/traits/profile`,
-  in the programs you build. What has to answer under that site is in programs' `crates/app/profile/README.md`, "Say
+  computer, the links to a guide and the help with `git clone` lead: `UNLESS_NAMED` in programs `crates/traits/profile`,
+  in the programs you build. What has to answer under that site is in programs `crates/app/profile/README.md`, "Say
   where people here get Ducktape".
 
 Both ids name where an install keeps its device key, so they change only for an app nobody has yet.

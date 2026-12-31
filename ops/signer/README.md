@@ -1,8 +1,8 @@
 # The signer's tools for the app
 
 The signer (`signer/signer.py` of the network's infra repository, its manual in that `README.md`) runs
-only its own pinned tools. These three sign, publish and mirror the app's releases, for the release
-workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, a
+only its own pinned tools. These four sign, publish and mirror the app's releases and clear the old ones
+out of the mirror, for the release workflows' `macos-sign`, `publish`, `mirror` and `clear` jobs (`.forge/workflows/release-stable.toml`, a
 `stable` dispatch, and `release-development.toml`, each push to `main`). Each is called as
 `<tool> <inputs> <out>`, with every needed job's outputs at `inputs/<job>/<path>` and `SIGNER_*`
 set; what it writes in `out` the signer records as the check's outputs. A needed job that
@@ -11,7 +11,7 @@ each tool refuses by itself, before it signs or uploads anything, when a file it
 network, and the node's `/v1` wire only grows, so it goes out whatever any node runs or whether it
 answers (`signer-tools-test.py` reads the workflows for it). The jobs still run on duckpond's forge and
 fetch `duck://` sources from it. Every signer job names `signer-eddy`
-(account 63) as its only runner, so no other account can claim or report it. The fourth tool,
+(account 63) as its only runner, so no other account can claim or report it. The fifth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `release-phone.toml`'s
 `testflight` job (as soon as its `archive` passed): it uploads the phone archive
 that job kept, and builds nothing. `outside-testers.sh`, for the job of that name after it, gives the uploaded build to
@@ -34,7 +34,8 @@ harness's `post` first, which refuses what would not draw.
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist`, `widgets-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
-| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/macos/<UUID>.dSYM.tar.gz`, `SIGNER_ENV_CHANNEL` | `offered.json`, the sequence the mirror offered as it came; over an older one it uploads to R2 the Mac build's symbols, the archives and the DMG, and the channel file after them, so a failed upload is mirrored again by a rerun and whoever reads a channel file, an installed app or the site's list of builds (landing `worker.js`), finds every file it names |
+| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/macos/<UUID>.dSYM.tar.gz`, `SIGNER_ENV_CHANNEL` | `offered.json`, the sequence the mirror offered as it came; over an older one it uploads to R2 the Mac build's symbols, the archives and the DMG, and the channel file after them, so a failed upload is mirrored again by a rerun and whoever reads a channel file, an installed app or the site's list of builds (landing `worker.js`), finds every file it names; before it, a copy of the channel file goes to `app/releases/<channel>/<sequence>.json`, and the symbols' name beside it, `<sequence>.symbols` |
+| `r2-clear.sh` | nothing of `inputs/mirror/`, which the signer hands it: it reads R2 itself | `cleared.json`: how many files and bytes went and how many bytes stay; it deletes from R2 what no release still needs (below) |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>`, `ducktape-found-<platform>`, `git-remote-duck-<platform>` and `ducktape-sealed-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, and that build's `source.json`; `inputs/source/` (`core/`, `programs/` and `app/`, each a copy of that repository git reads from static files); `SIGNER_ENV_SOURCE`, the repository core's code is in | nothing; it refuses a `SIGNER_ENV_CHANNEL` other than `stable`, and uploads to R2 under `ducktape/` the programs pack and `ducktape-sealed` by `programs_time`, `anchors_time` and, when `release.json` names codes or a page, `codes_time` and `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. `release.signed.json` and `release.json` go last. |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job | once it has uploaded to TestFlight, `publish.json`, asking for the tag `testflight/<build>`, and `uploaded.json`, the bundle id and build number it uploaded |
 | `outside-testers.sh` | `inputs/testflight/uploaded.json` | `outside.json`: the build, and whether it was submitted to beta review, waits for the review of another build, was approved and is now released to the testers, or already stands past submission |
@@ -55,7 +56,7 @@ harness's `post` first, which refuses what would not draw.
   /shared/releases/app/` writes the release record. A stable's archives go into files too, each at
   `/shared/releases/app/stable/Ducktape-<platform>.tar.gz`, over the last one, so files holds one copy per
   platform. A development release puts none there: it comes with every landing, half a gigabyte each time that
-  every member would write, and R2 holds every release of both channels. The archives stay in the check's work folder
+  every member would write, and R2 holds the last five of both channels. The archives stay in the check's work folder
   beside `out`, which `publish.json` names, so the signer commits a stable's into files and pushes the
   tag `release/<channel>/<sequence>` without putting them twice. `upload-order` is what
   `publish-release` printed: each archive's name, then the DMG's, in the order R2 takes them, the
@@ -98,7 +99,7 @@ harness's `post` first, which refuses what would not draw.
   the published record naming other files.
   Before any of it goes the release's source, to `source/<repo>/`, which anyone clones with plain git and which
   `source`'s `repository` names: first, so no record ever names a copy that isn't there. Each copy goes up packs first
-  (immutable, by their own names, and never removed, since a clone may be under way), then the list of them, `HEAD` and `info/refs`, which no
+  (immutable, by their own names; `r2-clear` leaves the newest five, since a clone may be under way), then the list of them, `HEAD` and `info/refs`, which no
   cache keeps, so whoever reads a new commit finds its pack. A copy that isn't at the commit this release names for it is refused.
   A core that hands no source over publishes none.
   It reads that folder's `release.json`
@@ -124,6 +125,20 @@ harness's `post` first, which refuses what would not draw.
   matched to the one handed-over file whose sha256 it carries: archives and the DMG first (immutable cache)
   and the channel file last, and only when the mirror's `<channel>.json` publishes an older
   sequence.
+- **r2-clear** runs after each mirrored release, of either channel, and deletes what nothing needs any
+  more, since everything a release puts in R2 has a name of its own and nothing else takes it out. It
+  keeps every build that a channel file under `app/` names, an ended channel's included, and those of
+  the last five releases of stable and of development, which the copies `r2-mirror` leaves under
+  `app/releases/` name; older copies go with their builds. Of the Mac symbols it keeps the newest 100, and
+  those of the same last five releases, which `<sequence>.symbols` beside each copy names, so a stable
+  that stays current while development releases go by keeps its own. Until each channel has five copies
+  it deletes no build and no symbols. In each folder of `ducktape/` it keeps the programs
+  pack that folder's `release.json` names and the newest five, and of each copy under `source/` the pack
+  `objects/info/packs` lists and the newest five, so a clone under way finds its own. Web archives, the
+  binaries, channel files and whatever else the bucket holds stay. A deletion can't be taken back, so a
+  missing `stable.json` or `development.json`, a file that names what to keep and does not read, or a
+  list of packs that names none deletes nothing. It is a job of its own that no other needs, so a
+  failure holds back no release, and it prints every file it deletes to the signer's log.
 - **testflight** takes `inputs/archive/Ducktape.xcarchive.tar.gz` (the one release-phone's
   `archive` job packed with `ops/testflight-archive.sh` on the Mac release slot, handed over with
   the outputs that job's builder recorded) and refuses to go on without it, before any key is
@@ -151,16 +166,19 @@ ops/signer/dmgbuild-requirements.txt`), `swift`, `aws`, Xcode's tools and bash 5
 since cargo fetches app's `duck://` dependencies with it and an older one may not read the addresses `Cargo.toml` names.
 Moving the checkout ends with `cargo build --locked --release -p ducktape-updater --bins` in it, on the LaunchAgent's `PATH`:
 if that fails, no release can be signed from that commit.
-`r2-mirror` takes the channels' branches as `release-manifest` does:
+`r2-mirror` takes the channels' branches as `release-manifest` does, and `r2-clear`, which mirrors no
+channel of its own, names `main` alone:
 
 ```json
 "repos": {"app": {"developer-id": ["main"], "testflight": ["main"], "outside-testers": ["main"],
                   "release-manifest": {"stable": ["main"], "development": ["main"]},
                   "r2-mirror": {"stable": ["main"], "development": ["main"]},
+                  "r2-clear": ["main"],
                   "announce": ["main"]}},
 "tools": {"developer-id": ["<app checkout>/ops/signer/developer-id.sh"],
           "release-manifest": ["<app checkout>/ops/signer/release-manifest.sh"],
           "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"],
+          "r2-clear": ["<app checkout>/ops/signer/r2-clear.sh"],
           "testflight": ["<app checkout>/ops/signer/testflight.sh"],
           "outside-testers": ["<app checkout>/ops/signer/outside-testers.sh"],
           "announce": ["<app checkout>/ops/signer/announce.sh"]},
