@@ -1686,7 +1686,7 @@ fn a_frame_says_how_far_its_views_load_has_come(cx: &mut TestAppContext) {
     stand_in(&child, Standin::from(&half), &mut native);
     assert_eq!(
         load_said(&mut native).as_deref(),
-        Some("Downloading Frames loads child")
+        Some("Downloading the screen…")
     );
     stand_in(&child, Standin::from(&Slot::Compiling), &mut native);
     assert_eq!(
@@ -1718,6 +1718,10 @@ fn a_frame_that_fills_its_box_stands_as_rows_while_its_view_loads(cx: &mut TestA
         let (_parent, mut native) = opened(cx, &network, PARENT);
         assert!(load_said(&mut native).is_some(), "{lays_out:?}");
         native.update(|window, _| {
+            let words = window
+                .painted_words()
+                .any(|(words, _)| **words == *"Opening the screen…");
+            assert_eq!(words, lays_out == (false, false));
             let quads = window.painted_quads().into_iter();
             let fills = quads.filter_map(|quad| quad.background.as_solid());
             fills.filter(|fill| fill.a > 0.).count()
@@ -1726,7 +1730,7 @@ fn a_frame_that_fills_its_box_stands_as_rows_while_its_view_loads(cx: &mut TestA
     let (flows, fits, fills) = ((true, false), (false, true), (false, false));
     assert_eq!(shapes(flows, cx), 1);
     assert_eq!(shapes(fits, cx), 1);
-    let rows_in_the_window = 300 / 40;
+    let rows_in_the_window = (300 - 48) / 40;
     assert!(shapes(fills, cx) >= 2 * rows_in_the_window);
 }
 

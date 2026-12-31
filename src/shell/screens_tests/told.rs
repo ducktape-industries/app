@@ -118,7 +118,7 @@ fn a_screen_on_its_way_is_told(cx: &mut TestAppContext) {
         word(stage, "name"),
         word(stage, "live"),
     ];
-    assert_eq!(says, ["Status", "Opening Pane ax test", "polite"]);
+    assert_eq!(says, ["Status", "Opening the screen…", "polite"]);
 }
 
 #[gpui_kit::test]

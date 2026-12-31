@@ -88,6 +88,21 @@ fn is_headed(name: &str, after: u64, cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui_kit::test]
+fn an_open_page_waits_for_its_own_name(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "phone-unread-title";
+    let (root, _, cx) = phone(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    ducktape_host::runtime::seat_reading_for_test(&shared.net.network, PROGRAM, false);
+    pages::lists(&shared, &[PROGRAM], cx);
+    root.update(cx, |root, cx| root.open(PROGRAM, cx));
+    run_out(cx);
+    assert!(is_headed("Screen", 0, cx));
+    ducktape_host::runtime::seat_listed_for_test(&shared.net.network, PROGRAM, "News", false);
+    pages::lists(&shared, &[PROGRAM], cx);
+    assert!(is_headed("News", 0, cx));
+}
+
+#[gpui_kit::test]
 fn a_screen_sent_to_a_place_is_headed_by_its_program_only_once_that_is_a_wait(
     cx: &mut TestAppContext,
 ) {

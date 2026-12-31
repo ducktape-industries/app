@@ -3571,7 +3571,8 @@ impl Root {
                 let drawn = (seat.as_ref()).filter(|seat| seat.read(cx).standin().is_none());
                 let held = drawn.is_some_and(|seat| running::holds_the_controls(seat, cx));
                 let title = (!held).then(|| {
-                    let name = home::name_in(row.as_ref(), program).said(Tongue::of(cx));
+                    let title = runtime::RailRow::screen_name(row.as_ref(), program);
+                    let name = title.said(Tongue::of(cx));
                     let view = (network, program, instance);
                     running::title_row(name, seat.as_ref(), view, &self.controls, palette, cx)
                 });

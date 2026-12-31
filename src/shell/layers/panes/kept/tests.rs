@@ -266,6 +266,30 @@ fn opens_for_a_link(
 }
 
 #[gpui_kit::test]
+fn a_pane_waits_for_its_own_name(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "desk-unread-title";
+    let (app, _, view, mut native) = console(cx);
+    crate::runtime::seat_reading_for_test(&app.net.network, PROGRAM, false);
+    app.rail.update(&mut native, |rail, cx| {
+        rail.read_off(Roster::listing(&[PROGRAM]), cx)
+    });
+    opens(PROGRAM, &view, &mut native);
+    native.executor().advance_clock(LOADING_DELAY);
+    frames(&mut native);
+    let painted = words(&mut native);
+    assert!(painted.iter().any(|line| line == "Screen"), "{painted:?}");
+    assert!(
+        !painted
+            .iter()
+            .any(|line| line.contains("Desk unread title"))
+    );
+    crate::runtime::seat_listed_for_test(&app.net.network, PROGRAM, "News", false);
+    app.rail.update(&mut native, |rail, cx| rail.refresh(cx));
+    frames(&mut native);
+    assert_eq!(seen(&["News"], &mut native), Some("News"));
+}
+
+#[gpui_kit::test]
 fn a_tab_a_link_opened_turns_with_its_name(cx: &mut TestAppContext) {
     const FIRST: &str = "strip-named-from";
     const LINKED: &str = "strip-named-to";

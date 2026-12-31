@@ -60,13 +60,9 @@ fn a_list_to_come(cx: &App) -> Div {
     down_the_pane().children(rows_to_come(cx))
 }
 
-fn a_frame_to_come(layout: FrameLayout) -> Div {
+fn a_line_to_come(cx: &App) -> Div {
     use gpui_kit::ParentElement as _;
-    let shapes: fn(&App) -> Div = match layout {
-        FrameLayout::Fill => a_list_to_come,
-        FrameLayout::Flow | FrameLayout::Fit => |cx| div().p_2().child(bar(TITLE, 12., cx)),
-    };
-    div().size_full().child(crate::motion::pulses(shapes))
+    div().p_2().child(bar(TITLE, 12., cx))
 }
 
 /// What brings a view on its way.
@@ -231,8 +227,9 @@ impl Standin {
     ) -> AnyElement {
         use gpui_kit::ParentElement as _;
         let t = Tongue::of(cx);
-        let said = match view {
-            Some((network, program)) => step.of(network.label(program).said(t), t),
+        let name = view.and_then(|(network, program)| network.view_name(program));
+        let said = match name {
+            Some(name) => step.of(name.said(t), t),
             None => step.of_a_screen().said(t),
         };
         let shapes = div().flex_1().min_h(px(0.));
@@ -275,25 +272,31 @@ impl Standin {
             .into_any_element()
     }
 
-    /// What a frame draws where `seat`'s view is on its way: a list's rows down the box it fills, under
-    /// the title its embedder draws, or one line where it stands as tall as its view, which may be no
-    /// taller. A download is named where a row of words fits, since that wait is the long one.
-    pub fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
-        if let (Some(step @ Step::Downloading(_)), FrameLayout::Fill) = (self.loading, layout) {
-            return Self::named(step, seat, cx);
+    fn frame(
+        &self,
+        layout: FrameLayout,
+        view: Option<(&crate::runtime::Network, &str)>,
+        wait: &Wait,
+        cx: &App,
+    ) -> AnyElement {
+        use gpui_kit::ParentElement as _;
+        if let (Some(step), FrameLayout::Fill) = (self.loading, layout) {
+            return Self::down_from_the_step(step, view, Some(wait), cx);
         }
         let said = self.words.said(Tongue::of(cx));
-        Self::told_by(
-            said,
-            a_frame_to_come(layout),
-            Some(seat.program()),
-            Some(seat.waits()),
-        )
+        let line = div()
+            .size_full()
+            .child(crate::motion::pulses(a_line_to_come));
+        Self::told_by(said, line, view.map(|(_, program)| program), Some(wait))
+    }
+
+    pub fn in_its_frame(&self, layout: FrameLayout, seat: &Seat, cx: &App) -> AnyElement {
+        let network = seat.network();
+        self.frame(layout, Some((&*network, seat.program())), seat.waits(), cx)
     }
 
     pub(crate) fn before_its_frame_wakes(layout: FrameLayout, wait: &Wait, cx: &App) -> AnyElement {
-        let said = Step::Opening.of_a_screen().said(Tongue::of(cx));
-        Self::told_by(said, a_frame_to_come(layout), None, Some(wait))
+        Self::on_its_way(Step::Opening).frame(layout, None, wait, cx)
     }
 
     /// THE ONE STAND-IN every pane draws where its view is not, native, so

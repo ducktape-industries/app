@@ -844,6 +844,9 @@ fn a_page_draws_its_views_load_before_the_seat_is_there(cx: &mut TestAppContext)
     assert_eq!(drawn(&mut named), of_its_seat);
     let before_it_is_known = (of_its_seat.0, "Opening the screen…".to_owned());
     assert_eq!(drawn(&mut unnamed), before_it_is_known);
+    assert_eq!(of_its_seat, before_it_is_known);
+    crate::runtime::seat_listed_for_test(&network, PROGRAM, "News", false);
+    assert_eq!(drawn(&mut named).1, "Opening News");
 }
 
 #[gpui_kit::test]

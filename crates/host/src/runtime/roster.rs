@@ -629,11 +629,10 @@ impl Network {
         }
     }
 
-    /// What a reader calls `program`, whether its view is here yet or not.
-    pub(crate) fn label(&self, program: &str) -> Phrase {
-        match self.faces.of(program) {
-            Some(Face::View { listing, .. }) => label_of(program, Some(&listing)),
-            Some(Face::NoView) | None => label_of(program, None),
+    pub(crate) fn view_name(&self, program: &str) -> Option<Phrase> {
+        match self.faces.of(program)? {
+            Face::View { listing, .. } => Some(label_of(program, Some(&listing))),
+            Face::NoView => None,
         }
     }
 
@@ -1699,6 +1698,14 @@ pub struct SpotlightOffer {
 const SETTINGS_GROUP: &str = "Settings";
 
 impl RailRow {
+    pub fn screen_name(row: Option<&Self>, program: &str) -> Phrase {
+        match row {
+            Some(row) if row.coming() => phrase!(screen),
+            Some(row) => row.label.clone(),
+            None => Phrase::as_is(name_as_read(program)),
+        }
+    }
+
     /// The group it stands in, as its order, its fold and [`Door::Settings`] know it: in English whoever reads.
     pub fn group_name(&self) -> Option<Words> {
         self.group.as_ref().map(Phrase::english)
@@ -2840,6 +2847,10 @@ mod rail_tests {
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
         assert_eq!(row.label, Phrase::as_is("Owner named"));
+        assert_eq!(
+            RailRow::screen_name(Some(&row), program).english(),
+            "Screen"
+        );
         assert_eq!(row.note, Some(Note::Loading));
     }
 

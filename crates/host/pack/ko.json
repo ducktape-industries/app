@@ -1231,6 +1231,10 @@
     "the result of step {step}",
     "{step}단계의 결과"
   ],
+  "screen": [
+    "Screen",
+    "화면"
+  ],
   "screen_changed_while_its_new": [
     "The screen changed while its new version was being prepared",
     "새 버전을 준비하는 사이에 화면이 바뀌었습니다"

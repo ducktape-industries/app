@@ -25,20 +25,21 @@ fn home_says_how_the_main_view_comes_and_wears_the_mark_where_none_is_on_its_way
         seat_reading_for_test(&shared.net.network, program, false);
     }
     pages::lists(&shared, &[MAIN, OTHER], cx);
-    let names_it = |cx: &mut VisualTestContext| {
-        let is_named = |heard: &String| heard.ends_with("ing Phone first visit");
-        heard(cx).iter().any(is_named)
+    let says_the_step = |cx: &mut VisualTestContext| {
+        let words = heard(cx);
+        assert!(!words.iter().any(|line| line.contains("Phone first visit")));
+        words.iter().any(|line| line.ends_with("ing the screen…"))
     };
     let page = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.page(cx));
     assert!(
         is_marked_in_the_middle(cx),
         "nothing says which view is main"
     );
-    assert!(!names_it(cx));
+    assert!(!says_the_step(cx));
 
     sidebar_role(&shared, MAIN, cx);
     assert_eq!(main_of(&stack, cx).0, MAIN);
-    assert!(names_it(cx), "a wait without words: {:?}", heard(cx));
+    assert!(says_the_step(cx), "a wait without words: {:?}", heard(cx));
     assert!(!is_marked_in_the_middle(cx));
     assert_eq!(page(cx), Page::Root(Tab::Home));
     let on_the_network = ducktape_host::session::SessionState {
@@ -47,7 +48,7 @@ fn home_says_how_the_main_view_comes_and_wears_the_mark_where_none_is_on_its_way
     };
     (shared.session).update(cx, |session, cx| session.seed(on_the_network, cx));
     run_out(cx);
-    assert!(names_it(cx));
+    assert!(says_the_step(cx));
     let is_timed = root.read_with(cx, |root, _| {
         matches!(root.home_drawn, home::Drawn::Loading)
     });
@@ -60,7 +61,7 @@ fn home_says_how_the_main_view_comes_and_wears_the_mark_where_none_is_on_its_way
     lists(Roster::unlisted("no route"), cx);
     assert!(is_marked_in_the_middle(cx));
     assert!(cx.debug_bounds("home/again").is_some(), "why is not said");
-    assert!(!names_it(cx), "two things are said at once");
+    assert!(!says_the_step(cx), "two things are said at once");
 
     lists(Roster::listing(&[MAIN, OTHER]), cx);
     sidebar_with_places(&shared, MAIN, cx);

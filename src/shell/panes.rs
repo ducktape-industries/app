@@ -17,7 +17,10 @@ pub(in crate::shell) fn label(rail: &[crate::runtime::RailRow], content: Content
         Content::Memory => phrase!(memory),
         Content::Settings => phrase!(settings),
         Content::HaloLog => phrase!(halo_log),
-        Content::View(program) => screens::program_name(rail, program),
+        Content::View(program) => {
+            let row = rail.iter().find(|row| row.program == program);
+            crate::runtime::RailRow::screen_name(row, program)
+        }
     }
 }
 

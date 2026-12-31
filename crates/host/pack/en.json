@@ -120,6 +120,7 @@
     "read_of_networks_programs_stopped": "the read of the network's programs stopped",
     "read_stopped_before_it_answered": "the read stopped before it answered",
     "reason_and_its_wire": "{reason} ({wire})",
+    "screen": "Screen",
     "screen_changed_while_its_new": "The screen changed while its new version was being prepared",
     "screen_closed_while_its_new": "The screen closed while its new version was being prepared",
     "screen_that_offered_this_act": "the screen that offered this act is not taking runs now",
