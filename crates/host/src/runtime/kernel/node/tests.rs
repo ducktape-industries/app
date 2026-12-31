@@ -2173,11 +2173,8 @@ fn a_changes_socket_whose_task_dies_ends_its_followers_with_why() {
         });
     let client = flaky.node.client.clone().reading_as(readers);
     let slot = std::sync::Arc::new(Slot::merging(standing::delivered));
-    let followers = std::sync::Arc::new(std::sync::Mutex::new(Fanout {
-        slots: vec![std::sync::Arc::downgrade(&slot)],
-        newest: None,
-        ended: false,
-    }));
+    let fanout = Fanout::to(vec![std::sync::Arc::downgrade(&slot)]);
+    let followers = std::sync::Arc::new(std::sync::Mutex::new(fanout));
     let socket = standing::socket(
         client,
         "programs".into(),
@@ -2202,11 +2199,9 @@ fn a_changes_socket_whose_task_dies_ends_its_followers_with_why() {
 #[test]
 fn a_feed_its_holders_dropped_stops_its_socket_without_ending_it() {
     let slot = std::sync::Arc::new(Slot::merging(newest));
-    let followers: Followers<Answer> = std::sync::Arc::new(std::sync::Mutex::new(Fanout {
-        slots: vec![std::sync::Arc::downgrade(&slot)],
-        newest: None,
-        ended: false,
-    }));
+    let fanout = Fanout::to(vec![std::sync::Arc::downgrade(&slot)]);
+    let is_lost = fanout.is_lost.subscribe();
+    let followers: Followers<Answer> = std::sync::Arc::new(std::sync::Mutex::new(fanout));
     let (gone, stopped) = tokio::sync::oneshot::channel::<()>();
     let (began, begun) = tokio::sync::oneshot::channel::<()>();
     let fed = followers.clone();
@@ -2217,7 +2212,11 @@ fn a_feed_its_holders_dropped_stops_its_socket_without_ending_it() {
         std::future::pending::<()>().await
     });
     handle().block_on(begun).expect("the socket's task ran");
-    drop(Feed { followers, socket });
+    drop(Feed {
+        followers,
+        socket,
+        is_lost,
+    });
     let _ = handle().block_on(stopped);
     assert!(
         slot.pending.lock().unwrap().is_none(),
@@ -2316,6 +2315,7 @@ struct WatchNode {
     push: tokio::sync::mpsc::UnboundedSender<noded::Pushed>,
     head: tokio::sync::watch::Sender<Option<noded::Head>>,
     cut: std::sync::Arc<tokio::sync::Notify>,
+    answers: tokio::sync::watch::Sender<bool>,
     asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     _network: std::sync::Arc<super::super::super::roster::Network>,
 }
@@ -2385,11 +2385,15 @@ fn watch_node_at(
     let pushes = Arc::new(tokio::sync::Mutex::new(pushes));
     let (head, heads) = tokio::sync::watch::channel(None);
     let cut = Arc::new(tokio::sync::Notify::new());
+    let (answers, mut answering) = tokio::sync::watch::channel(true);
     let asked = Arc::new(AtomicUsize::new(0));
     let (cutting, counted) = (cut.clone(), asked.clone());
     handle().spawn(async move {
         let listener = listens.await;
         while let Ok((mut stream, _)) = listener.accept().await {
+            if answering.wait_for(|answers| *answers).await.is_err() {
+                return;
+            }
             let (saw, pushes, cutting, counted) = (
                 saw.clone(),
                 pushes.clone(),
@@ -2435,6 +2439,7 @@ fn watch_node_at(
         push,
         head,
         cut,
+        answers,
         asked,
         _network: network,
     }
@@ -3001,6 +3006,109 @@ fn a_covered_view_hears_each_block_and_nothing_is_read_again_when_it_shows() {
         );
     }
     assert_eq!(fake.seen.try_recv().ok(), None, "the node is asked nothing");
+}
+
+fn until_only_these_are_held(fake: &WatchNode, count: usize) {
+    let standings = standings_of(&fake.node.client, "probe", Hears::Every);
+    handle().block_on(async {
+        while standings.held() != count {
+            tokio::task::yield_now().await;
+        }
+    });
+}
+
+fn is_told_nothing(view: &View) -> bool {
+    view.replies.drain_into(&mut Vec::new()) == 0
+}
+
+#[test]
+fn a_node_that_comes_back_is_asked_for_the_view_seen_and_for_one_at_rest_as_that_is_seen_next() {
+    let fake = watch_node(true);
+    let [mut seen_now, mut at_rest] = [view(), view()];
+    let asks = |view: &mut View, body: &[u8]| {
+        on(view, &fake);
+        changes_of_probe(view, 1);
+        watched(view, 2, body);
+    };
+    asks(&mut seen_now, b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (x, _) = asked_of(&fake);
+    assert_eq!(one_drain(&seen_now), [watch_item(2, Some(first(b"x", x)))]);
+    asks(&mut at_rest, b"y");
+    let (y, _) = asked_of(&fake);
+    assert_eq!(one_drain(&at_rest), [watch_item(2, Some(first(b"y", y)))]);
+
+    at_rest.set_stays_current(false);
+    let block = |height| fake.push.send(pushed_block(height, &[b"k"], Vec::new()));
+    block(8).unwrap();
+    for view in [&seen_now, &at_rest] {
+        assert_eq!(one_drain(view), [change_at(1, 8, b"k")], "it stands");
+    }
+
+    fake.answers.send_replace(false);
+    fake.cut.notify_one();
+    until_only_these_are_held(&fake, 1);
+    fake.answers.send_replace(true);
+    assert_eq!(seen(&fake), Seen::Opened);
+    assert_eq!(asked_of(&fake).0, x);
+    let reread = change_item(None);
+    assert_eq!(one_drain(&seen_now), std::slice::from_ref(&reread));
+    block(9).unwrap();
+    assert_eq!(one_drain(&seen_now), [change_at(1, 9, b"k")]);
+    assert_eq!(
+        fake.seen.try_recv().ok(),
+        None,
+        "asked for what nobody sees"
+    );
+    assert!(is_told_nothing(&at_rest));
+
+    at_rest.set_stays_current(true);
+    let (again, frame) = asked_of(&fake);
+    assert_eq!(frame.body.payload, b"y");
+    let told = [reread, watch_item(2, Some(first(b"y", again)))];
+    assert_eq!(drained(&at_rest, 2), told);
+    block(10).unwrap();
+    assert_eq!(one_drain(&at_rest), [change_at(1, 10, b"k")]);
+}
+
+#[test]
+fn a_view_at_rest_still_hears_the_first_word_of_what_it_asks() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    changes_of_probe(&mut view, 1);
+    assert_eq!(seen(&fake), Seen::Opened);
+    view.set_stays_current(false);
+    let again = connection_to(&view, fake.node.clone());
+    view.reconnect(&again);
+    assert_eq!(seen(&fake), Seen::Closed);
+    assert!(is_told_nothing(&view));
+    on(&mut view, &fake);
+    watched(&mut view, 2, b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, _) = asked_of(&fake);
+    let told = [change_item(None), watch_item(2, Some(first(b"x", id)))];
+    assert_eq!(drained(&view, 2), told);
+}
+
+#[test]
+fn a_view_at_rest_follows_no_head_of_a_node_that_comes_back_until_it_is_seen() {
+    let fake = heads_node(5);
+    let mut view = view();
+    follow_heads(&mut view, 1, fake.node.clone());
+    assert_eq!(fake.sockets.recv().unwrap(), Socket::Opened);
+    assert_eq!(heard(&view, 1), [head_item(5)]);
+    view.set_stays_current(false);
+    fake.tip.send_replace(6);
+    assert_eq!(heard(&view, 1), [head_item(6)], "it stands");
+    let again = connection_to(&view, fake.node.clone());
+    view.reconnect(&again);
+    assert_eq!(fake.sockets.recv().unwrap(), Socket::Closed);
+    fake.tip.send_replace(7);
+    assert!(is_told_nothing(&view));
+    view.set_stays_current(true);
+    assert_eq!(fake.sockets.recv().unwrap(), Socket::Opened);
+    assert_eq!(heard(&view, 1), [head_item(7)]);
 }
 
 /// It has a post on its way, whose next step waits for what it asks here.

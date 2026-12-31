@@ -905,7 +905,8 @@ beside others show that pane alone. Where a pane's strip is the window's top, a 
 it carries its pane by its words, and the room beside them moves the window; everywhere else the whole
 strip carries it.
 
-A pane nobody sees is not drawn, and nothing else of it stops. Beneath the one its
+A pane nobody sees is not drawn, and nothing else of it stops while its network is
+heard. Beneath the one its
 place shows, behind one shown alone (`Layout::covered`), and in a desk or a window
 that shows nothing, a pane keeps its view, hears and tells what it does in front (its
 title and place, notices, what a widget command asks), and its trees are let
@@ -918,6 +919,19 @@ a part only the newer tree has, and a device, a track, a sound or a page in the
 pane or a frame in it, or a voice call in that frame, from the tree that places
 it until the one that ends it. What is heard or sent opens as that tree arrives
 (`ViewTree::run_placed`), not as it is drawn.
+
+A follow that was lost with the connection begins again only for a view that is to be
+current (`Seat::is_to_be_current`), or a laptop that slept would read all that is open
+on it again as its lid opens. A pane nobody sees rests from there until it is next
+seen: it keeps its state and hears nothing, and the node keeps none of its answers up
+(`Wanted` in `crates/host/src/runtime/kernel/node.rs`). As it shows it starts over or
+takes newer code, where either waits for it, and else its follows begin again with what
+it missed read again. Never at rest are a view that plays, records or sends, the
+network's sidebar, whose marks tell of all the others, the view it keeps over every
+screen, which comes up by what it hears, a notifier, and Spotlight's, which reads no
+network (`Seat::apart`). A first word that a view at rest asks for is answered all the
+same, since a step of a person's work may wait for it.
+
 A phone's view has no turn at all while the app is in the background, so nobody who comes
 into a call then is in its tree. A room placed whole (`Node::Voices`) needs none: the app
 follows the room itself and plays whoever comes up (`crates/host/src/render/call/voices.rs`).
@@ -1650,10 +1664,11 @@ answer the connection cut off fails what was still to come in it.
 
 A node heard again after a minute or more of silence, whatever ended the
 connection, has the views start over (`Session::answers`,
-`Network::views_start_over`): each drawn view is replaced by a new instance of
-the code it runs, or of newer code if the network has it, the way a deployment
-replaces it (`swap_in` in `crates/host/src/runtime/seat.rs`), and one that
-failed loads again. What failed, a view or the list of programs, stands as on
+`Network::views_start_over`): each view that a person sees, and the sidebar, is
+replaced by a new instance of the code it runs, or of newer code if the network
+has it, the way a deployment replaces it (`swap_in` in
+`crates/host/src/runtime/seat.rs`), any other one as it is next seen, and one
+that failed loads again. What failed, a view or the list of programs, stands as on
 its way from that moment, not as failed until the answer comes. The new
 instance starts from the state the drawn one hands over, so its place stays, and
 it asks the network for everything else again; a write that was not sent yet is
@@ -1661,9 +1676,11 @@ its network's outbox's and goes on. Each text field goes over as it stands, so
 the person writes on in it: the keys, the caret, a syllable they are composing
 and the undo stay, and the new view is told what they wrote since that state was
 taken (`ViewTree::take_presentation`, `ViewTree::mount_field`). A press, or a key
-the view takes, made while the new instance is being prepared is answered by the
-view it was made in, and the new instance is prepared again after it
-(`View::has_an_act_only_it_can_answer`). A view waits with it while only its
+the view takes, made while the new instance is being prepared is answered at once
+by the view it was made in: the new instance is let go of, however far it is, and
+prepared again after it (`View::replacement`,
+`View::has_an_act_only_it_can_answer`), so that one which never answers takes no
+press from anybody. A view waits with it while only its
 running instance can finish something: a call, a camera or a microphone, files
 the person picked, a request whose answer it has not heard yet
 (`Seat::finishes_before`). A notifier that ended
@@ -1849,7 +1866,7 @@ opened again on an event: another connection, a new block, a track announced or
 let go, a device that came or went.
 
 He made a second one (#engineering 20948): a node heard again after a minute or
-more of silence has the views start over (What failed, above). The time is read
+more of silence has the views start over, each as it is seen (What failed, above). The time is read
 once, as the node is heard, from the wall clock, which goes on while a computer
 sleeps (`VIEWS_START_OVER_AFTER_SECONDS` in `crates/host/src/session/node.rs`).
 No clock waits for it, so a node that stays silent changes nothing.

@@ -150,6 +150,11 @@ impl Standings {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        lock(&self.table).held.len()
+    }
+
     fn last(&self, id: u32) -> Option<(u64, Watched)> {
         let table = lock(&self.table);
         table
@@ -194,7 +199,10 @@ pub(in crate::runtime) fn carried(view: &View) -> Carried {
     let mut carried = Carried::default();
     for joint in view.joints.values().filter_map(std::sync::Weak::upgrade) {
         for member in lock(&joint.joined.members).iter() {
-            if let Kind::Watch { held, .. } = &member.kind {
+            if let Kind::Watch {
+                held: Some(held), ..
+            } = &member.kind
+            {
                 carried.held.push(held.clone());
             }
         }
@@ -252,9 +260,8 @@ struct Pushing<'a> {
 
 impl Pushing<'_> {
     async fn run(&self) {
-        let mut away = false;
         loop {
-            let (lost, unopened) = match self.opened(&mut away).await {
+            let (lost, unopened) = match self.opened().await {
                 Ok(lost) => (lost, None),
                 Err(error) if error.refused_by_the_node() => {
                     tracing::debug!(target: "ducktape::app", %error, program = self.program,
@@ -263,7 +270,7 @@ impl Pushing<'_> {
                 }
                 Err(error) => (error.to_string(), Some(refused(error))),
             };
-            if !std::mem::replace(&mut away, true) {
+            if lock(self.followers).turns(true) {
                 tracing::warn!(target: "ducktape::app", program = self.program, reason = lost,
                     "changes stream lost: it opens again once the node answers");
             }
@@ -306,22 +313,22 @@ impl Pushing<'_> {
 
     /// Follows until that is lost, and says why, or why the node did not take the follow. One turned down for the block
     /// its pass was signed over is asked for once more, under the pass of the next.
-    async fn opened(&self, away: &mut bool) -> noded_client::Result<String> {
-        match self.followed(away).await {
+    async fn opened(&self) -> noded_client::Result<String> {
+        match self.followed().await {
             Err(noded_client::Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR => {
-                self.followed(away).await
+                self.followed().await
             }
             followed => followed,
         }
     }
 
-    async fn followed(&self, away: &mut bool) -> noded_client::Result<String> {
+    async fn followed(&self) -> noded_client::Result<String> {
         let writes = self.hears.writes();
         match self.client.watch(self.program, writes).await {
-            Ok((watching, hears)) => self.watched(&watching, hears, away).await,
+            Ok((watching, hears)) => self.watched(&watching, hears).await,
             Err(noded_client::Error::Failed { status: 404, .. }) => {
                 let changes = self.client.changed_keys(self.program).await?;
-                self.reopened(away);
+                self.reopened();
                 Ok(self.unwatched(changes).await)
             }
             Err(error) => Err(error),
@@ -329,8 +336,8 @@ impl Pushing<'_> {
     }
 
     /// The node tells of each change from here on: what was missed until now is read again.
-    fn reopened(&self, away: &mut bool) {
-        if std::mem::take(away) {
+    fn reopened(&self) {
+        if lock(self.followers).turns(false) {
             tracing::info!(target: "ducktape::app", program = self.program, "changes stream open again");
             let reread = Delivery {
                 change: Some(Ok(reread())),
@@ -349,7 +356,6 @@ impl Pushing<'_> {
         &self,
         watching: &noded_client::Watching,
         mut hears: impl futures::Stream<Item = noded_client::Result<Heard>> + Unpin,
-        away: &mut bool,
     ) -> noded_client::Result<String> {
         use futures::StreamExt as _;
         let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
@@ -374,7 +380,7 @@ impl Pushing<'_> {
             match heard {
                 Some(Ok(Heard::Stands)) => {
                     stands = true;
-                    self.reopened(away);
+                    self.reopened();
                 }
                 Some(Ok(Heard::Pushed(pushed))) => self.heard(pushed, &mut sent, &mut parked).await,
                 Some(Err(error)) if !stands => return Err(error),
@@ -690,8 +696,20 @@ struct Member {
 }
 
 enum Kind {
-    Changes { reread: bool },
-    Watch { held: Held, told: u64 },
+    Changes {
+        reread: bool,
+    },
+    Watch {
+        body: Vec<u8>,
+        held: Option<Held>,
+        told: u64,
+    },
+}
+
+impl Member {
+    fn awaits_its_first_word(&self) -> bool {
+        matches!(self.kind, Kind::Watch { .. }) && !self.claim.has_said()
+    }
 }
 
 struct Membership {
@@ -716,7 +734,7 @@ pub(super) fn ridden(view: &View, endpoint: &str, program: &str) -> Hears {
 
 pub(super) fn join(
     view: &mut View,
-    id: u64,
+    (id, before): (u64, Option<Claim>),
     node: Node,
     program: String,
     call: Option<methods::Call>,
@@ -724,17 +742,23 @@ pub(super) fn join(
     static KEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let key = KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (ended, gone) = tokio::sync::oneshot::channel();
-    let claim = Claim::default();
+    let goes_on = before.is_some();
+    let claim = before.as_ref().map(Claim::goes_on).unwrap_or_default();
     let (hears, kind, follows) = match call {
         None => (
             Hears::Every,
-            Kind::Changes { reread: false },
+            Kind::Changes { reread: goes_on },
             Follow::Changes(program.clone()),
         ),
         Some(call) => {
             let hears = ridden(view, node.client.endpoint(), &program);
-            let held = standings_of(&node.client, &program, hears).hold(&call.body, &node);
-            (hears, Kind::Watch { held, told: 0 }, Follow::Watch(call))
+            let standings = standings_of(&node.client, &program, hears);
+            let kind = Kind::Watch {
+                body: call.body.clone(),
+                held: (!goes_on).then(|| standings.hold(&call.body, &node)),
+                told: 0,
+            };
+            (hears, kind, Follow::Watch(call))
         }
     };
     let member = Member {
@@ -753,7 +777,8 @@ pub(super) fn join(
         }
         None => {
             view.joints.retain(|_, joint| joint.strong_count() > 0);
-            let joint = Arc::new(Joint::open(view, node, (program, hears), member));
+            let wanted = Wanted::of(view, goes_on);
+            let joint = Arc::new(Joint::open(view, node, (program, hears), wanted, member));
             view.joints.insert(place, Arc::downgrade(&joint));
             joint
         }
@@ -766,14 +791,18 @@ pub(super) fn join(
 }
 
 impl Joint {
-    fn open(view: &View, node: Node, of: (String, Hears), first: Member) -> Self {
+    fn open(
+        view: &View,
+        node: Node,
+        (program, hears): (String, Hears),
+        wanted: Wanted,
+        first: Member,
+    ) -> Self {
         let joined = Arc::new(Joined {
             members: Mutex::new(vec![first]),
             poked: tokio::sync::Notify::new(),
         });
         joined.poked.notify_one();
-        let wanted = Wanted::of(view);
-        let (program, hears) = of;
         let feed = wanted
             .begins()
             .then(|| changes_feed(&node.client, &program, hears));
@@ -809,7 +838,8 @@ impl Running {
         let mut after_an_end = false;
         loop {
             if self.feed.is_none() {
-                self.wanted.begin().await;
+                let missed = self.waits_until_it_begins().await;
+                after_an_end &= !missed;
                 let idle = lock(&self.joined.members).is_empty();
                 if idle {
                     self.joined.poked.notified().await;
@@ -818,6 +848,7 @@ impl Running {
             }
             let delivery = match &self.feed {
                 None => {
+                    self.holds();
                     let feed = changes_feed(&self.node.client, &self.program, self.hears);
                     self.feed = Some(feed);
                     if !std::mem::take(&mut after_an_end) {
@@ -825,10 +856,13 @@ impl Running {
                     }
                     Delivery::default()
                 }
-                Some((_, slot)) => tokio::select! {
+                Some((feed, slot)) => tokio::select! {
                     delivery = slot.take() => delivery,
-                    () = self.joined.poked.notified() => Delivery::default(),
-                    () = self.wanted.end() => {
+                    () = self.joined.poked.notified() => {
+                        self.holds();
+                        Delivery::default()
+                    }
+                    () = self.wanted.end(&feed.is_lost, || self.joined.awaits_a_first_word()) => {
                         self.feed = None;
                         continue;
                     }
@@ -848,17 +882,40 @@ impl Running {
         }
     }
 
-    /// Once the view took what it was told, or its app went behind another; false once the view is gone. One that nobody
-    /// sees leaves its news where it is and goes on by the first word of what it asks, which is told here.
+    async fn waits_until_it_begins(&mut self) -> bool {
+        let mut waited = false;
+        while !self.begins() {
+            waited = true;
+            if self.wanted.rests() {
+                self.joined.lets_go_of_answers();
+            }
+            tokio::select! {
+                () = self.wanted.moves() => {}
+                () = self.joined.poked.notified() => {}
+            }
+        }
+        waited
+    }
+
+    fn begins(&self) -> bool {
+        let is_awaited = self.wanted.may_begin() && self.joined.awaits_a_first_word();
+        self.wanted.begins() || is_awaited
+    }
+
+    fn holds(&self) {
+        let standings = standings_of(&self.node.client, &self.program, self.hears);
+        self.joined.hold(&standings, &self.node);
+    }
+
     async fn is_taken(&mut self, drained: &mut tokio::sync::watch::Receiver<()>) -> bool {
-        while let Some((_, slot)) = &self.feed {
+        while let Some((feed, slot)) = &self.feed {
             tokio::select! {
                 drawn = drained.changed() => return drawn.is_ok(),
-                () = self.wanted.end() => {
+                () = self.wanted.end(&feed.is_lost, || self.joined.awaits_a_first_word()) => {
                     self.feed = None;
                     return true;
                 }
-                () = self.joined.poked.notified() => {}
+                () = self.joined.poked.notified() => self.holds(),
                 () = slot.filled.notified() => {}
             }
             let waits = |member: &Member| !member.claim.has_said();
@@ -869,6 +926,31 @@ impl Running {
 }
 
 impl Joined {
+    fn awaits_a_first_word(&self) -> bool {
+        lock(&self.members)
+            .iter()
+            .any(Member::awaits_its_first_word)
+    }
+
+    fn lets_go_of_answers(&self) {
+        for member in lock(&self.members).iter_mut() {
+            if let Kind::Watch { held, .. } = &mut member.kind {
+                *held = None;
+            }
+        }
+    }
+
+    fn hold(&self, standings: &Arc<Standings>, node: &Node) {
+        for member in lock(&self.members).iter_mut() {
+            if let Kind::Watch { body, held, told } = &mut member.kind {
+                held.get_or_insert_with(|| {
+                    *told = 0;
+                    standings.hold(body, node)
+                });
+            }
+        }
+    }
+
     fn back(&self) {
         for member in lock(&self.members).iter_mut() {
             if let Kind::Changes { reread } = &mut member.kind {
@@ -891,7 +973,12 @@ impl Joined {
                         (change, done)
                     }),
                 },
-                Kind::Watch { held, told } => {
+                Kind::Watch { held: None, .. } => None,
+                Kind::Watch {
+                    held: Some(held),
+                    told,
+                    ..
+                } => {
                     let heard = match delivery.answers.get(&held.id) {
                         Some(answer) => Some(answer.clone()),
                         None => held.standings.last(held.id),

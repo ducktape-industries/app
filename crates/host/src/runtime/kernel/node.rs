@@ -430,16 +430,21 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
             continue;
         }
         let follows = task.follows.take();
+        let before = task.claim.clone();
         // dropped, it aborts: the old connection's socket goes with it
         drop(task);
         match (follows, node_on(connection)) {
             (Some(Follow::Changes(program)), Some(node)) => {
-                view.replies
-                    .item(id, Ok(wire::encode(&None::<methods::Change>)), false);
-                follow_changes(view, id, node, program);
+                standing::join(view, (id, Some(before)), node, program, None)
             }
-            (Some(Follow::Heads), Some(node)) => follow_heads(view, id, node),
-            (Some(Follow::Watch(call)), Some(node)) => follow_watch(view, id, node, call),
+            (Some(Follow::Heads), Some(node)) => follow(view, (id, Some(before)), node),
+            (Some(Follow::Watch(call)), Some(node)) => standing::join(
+                view,
+                (id, Some(before)),
+                node,
+                call.target.clone(),
+                Some(call),
+            ),
             (Some(Follow::Live(follows)), Some(_)) => super::live::reopen(view, id, follows),
             (Some(Follow::Session(follows)), Some(node)) => {
                 super::session::reopen(view, id, node, follows)
@@ -474,15 +479,14 @@ pub(super) fn changes(view: &mut View, id: u64, payload: &[u8]) {
 
 enum Heard {
     Back,
-    /// Its app is behind another: it lets go of the feed, and the last
-    /// follower gone, the socket closes.
+    /// Its app is behind another, or its follow is lost at rest: it lets go of the feed.
     Away,
     /// The feed's next item for the view.
     Item(Answer),
 }
 
 fn follow_changes(view: &mut View, id: u64, node: Node, program: String) {
-    standing::join(view, id, node, program, None);
+    standing::join(view, (id, None), node, program, None);
 }
 
 pub(super) fn watch(view: &mut View, id: u64, payload: &[u8]) {
@@ -496,27 +500,29 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 fn follow_watch(view: &mut View, id: u64, node: Node, call: methods::Call) {
-    standing::join(view, id, node, call.target.clone(), Some(call));
+    standing::join(view, (id, None), node, call.target.clone(), Some(call));
 }
 
-fn follow(view: &mut View, id: u64, node: Node) {
+fn follow(view: &mut View, (id, before): (u64, Option<Claim>), node: Node) {
     let replies = view.replies.clone();
-    let mut wanted = Wanted::of(view);
+    let mut wanted = Wanted::of(view, before.is_some());
     // joined before the socket can send anything, where it may join now
     let mut joined = wanted.begins().then(|| heads_feed(&node.client));
-    let claim = Claim::default();
+    let claim = before.as_ref().map(Claim::goes_on).unwrap_or_default();
     let held = claim.clone();
     start(view, id, Some(Follow::Heads), claim, async move {
         let mut drained = replies.drains();
         loop {
             let heard = match &joined {
                 None => {
-                    wanted.begin().await;
+                    while !wanted.begins() {
+                        wanted.moves().await;
+                    }
                     Heard::Back
                 }
-                Some((_, slot)) => tokio::select! {
+                Some((feed, slot)) => tokio::select! {
                     item = slot.take() => Heard::Item(item),
-                    () = wanted.end() => Heard::Away,
+                    () = wanted.end(&feed.is_lost, || false) => Heard::Away,
                 },
             };
             let item = match heard {
@@ -537,9 +543,12 @@ fn follow(view: &mut View, id: u64, node: Node) {
             };
             // a view that stops taking items (its app behind another)
             // holds no socket while it does not
+            let Some((feed, _)) = &joined else {
+                continue;
+            };
             let told = tokio::select! {
                 told = replies.subscription_item(&mut drained, &held, id, item) => told,
-                () = wanted.end() => {
+                () = wanted.end(&feed.is_lost, || false) => {
                     joined = None;
                     continue;
                 }
@@ -556,43 +565,77 @@ fn reread() -> Vec<u8> {
     wire::encode(&None::<methods::Change>)
 }
 
-/// When a view's node subscriptions begin (opened, and on a phone first shown) and end (its app behind
-/// another); being covered moves neither, so a covered view is current when it shows.
+/// When a view's node subscriptions begin (opened, on a phone first shown) and end (behind another app, or lost at rest).
 struct Wanted {
     front: tokio::sync::watch::Receiver<bool>,
     was_on_screen: Option<tokio::sync::watch::Receiver<bool>>,
+    stays_current: Option<tokio::sync::watch::Receiver<bool>>,
+    begins_again: bool,
 }
 
 impl Wanted {
-    fn of(view: &View) -> Self {
-        let waits = crate::contract::os().facts().feeds_wait_for_screen && !view.runs_alone();
+    fn of(view: &View, begins_again: bool) -> Self {
+        let is_seen = !view.runs_alone();
+        let waits = crate::contract::os().facts().feeds_wait_for_screen && is_seen;
         Self {
             front: view.in_front.clone(),
             was_on_screen: waits.then(|| view.was_on_screen.subscribe()),
+            stays_current: is_seen.then(|| view.stays_current.subscribe()),
+            begins_again,
         }
     }
 
-    fn begins(&self) -> bool {
+    fn may_begin(&self) -> bool {
         let shown = self.was_on_screen.as_ref().is_none_or(|was| *was.borrow());
         shown && *self.front.borrow()
     }
 
-    async fn begin(&mut self) {
-        while !self.begins() {
-            let Self {
-                front,
-                was_on_screen,
-            } = self;
-            tokio::select! {
-                () = moved(Some(front)) => {}
-                () = moved(was_on_screen.as_mut()) => {}
-            }
+    fn rests(&self) -> bool {
+        self.stays_current.as_ref().is_some_and(|is| !*is.borrow())
+    }
+
+    fn begins(&self) -> bool {
+        self.may_begin() && !(self.begins_again && self.rests())
+    }
+
+    async fn moves(&mut self) {
+        let Self {
+            front,
+            was_on_screen,
+            stays_current,
+            ..
+        } = self;
+        tokio::select! {
+            () = moved(Some(front)) => {}
+            () = moved(was_on_screen.as_mut()) => {}
+            () = moved(stays_current.as_mut()) => {}
         }
     }
 
-    async fn end(&mut self) {
-        while *self.front.borrow() {
-            moved(Some(&mut self.front)).await;
+    async fn end(
+        &mut self,
+        is_lost: &tokio::sync::watch::Receiver<bool>,
+        is_awaited: impl Fn() -> bool,
+    ) {
+        let mut is_lost = is_lost.clone();
+        loop {
+            let is_behind = !*self.front.borrow();
+            let is_lost_at_rest = *is_lost.borrow() && self.rests() && !is_awaited();
+            let ends = is_behind || is_lost_at_rest;
+            if ends {
+                self.begins_again = true;
+                return;
+            }
+            let Self {
+                front,
+                stays_current,
+                ..
+            } = self;
+            tokio::select! {
+                () = moved(Some(front)) => {}
+                () = moved(Some(&mut is_lost)) => {}
+                () = moved(stays_current.as_mut()) => {}
+            }
         }
     }
 }
@@ -610,6 +653,7 @@ async fn moved(watched: Option<&mut tokio::sync::watch::Receiver<bool>>) {
 struct Feed<T> {
     followers: Followers<T>,
     socket: rt::task::Task,
+    is_lost: tokio::sync::watch::Receiver<bool>,
 }
 
 type Followers<T> = std::sync::Arc<Mutex<Fanout<T>>>;
@@ -618,6 +662,23 @@ struct Fanout<T> {
     slots: Vec<std::sync::Weak<Slot<T>>>,
     newest: Option<T>,
     ended: bool,
+    is_lost: tokio::sync::watch::Sender<bool>,
+}
+
+impl<T> Fanout<T> {
+    fn to(slots: Vec<std::sync::Weak<Slot<T>>>) -> Self {
+        Self {
+            slots,
+            newest: None,
+            ended: false,
+            is_lost: tokio::sync::watch::channel(false).0,
+        }
+    }
+
+    fn turns(&self, is_lost: bool) -> bool {
+        self.is_lost
+            .send_if_modified(|was| std::mem::replace(was, is_lost) != is_lost)
+    }
 }
 
 impl<T: Clone> Fanout<T> {
@@ -880,13 +941,15 @@ fn joined<K: std::hash::Hash + Eq, T: Clone>(
         }
     }
     feeds.retain(|_, feed| feed.strong_count() > 0);
-    let followers: Followers<T> = std::sync::Arc::new(Mutex::new(Fanout {
-        slots: vec![follower],
-        newest: None,
-        ended: false,
-    }));
+    let fanout = Fanout::to(vec![follower]);
+    let is_lost = fanout.is_lost.subscribe();
+    let followers: Followers<T> = std::sync::Arc::new(Mutex::new(fanout));
     let socket = open(followers.clone());
-    let feed = std::sync::Arc::new(Feed { followers, socket });
+    let feed = std::sync::Arc::new(Feed {
+        followers,
+        socket,
+        is_lost,
+    });
     feeds.insert(key, std::sync::Arc::downgrade(&feed));
     (feed, slot)
 }
@@ -907,7 +970,7 @@ pub(super) fn heads(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 fn follow_heads(view: &mut View, id: u64, node: Node) {
-    follow(view, id, node);
+    follow(view, (id, None), node);
 }
 
 fn end<T: Clone>(followers: &Followers<T>, item: T) {
@@ -936,14 +999,20 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
     let _dying = Dying::new(&followers, |refusal: wire::Error| {
         end(&followers, Err(refusal))
     });
-    let mut away = false;
+    let turns = |is_lost| {
+        let fanout = followers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        fanout.turns(is_lost)
+    };
     loop {
         let asked = futures::future::join(client.heads_kept(), client.learn_block_time());
         let (heads, ()) = asked.await;
         let mut opened = false;
         let lost = match heads {
             Ok(mut heads) => {
-                (away, opened) = (false, true);
+                turns(false);
+                opened = true;
                 while let Some(Ok(head)) = heads.next().await {
                     tell_newest(&followers, head);
                 }
@@ -956,7 +1025,7 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
             }
             Err(error) => error.to_string(),
         };
-        if !std::mem::replace(&mut away, true) {
+        if turns(true) {
             tracing::warn!(target: "ducktape::app", reason = lost,
                 "heads stream lost: it opens again once the node answers");
         }

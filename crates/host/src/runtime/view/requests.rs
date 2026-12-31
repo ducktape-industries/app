@@ -259,7 +259,12 @@ impl View {
     /// Whether this view's activation is fresh, taking it: the gated call
     /// that asks first is the one the person's input admits.
     pub fn take_activation(&mut self) -> bool {
-        let press = self.activation.take().filter(super::Press::fresh);
+        let press = self.activation.take();
+        if let Some(ago) = press.as_ref().and_then(super::Press::ran_out) {
+            tracing::warn!(target: "ducktape::app", program = self.program, ?ago, reason = "press_ran_out",
+                "what a press asked for came too late to be done");
+        }
+        let press = press.filter(super::Press::fresh);
         press.is_some_and(|press| press.spend())
     }
 

@@ -800,6 +800,13 @@ impl Seat {
         drawn && shows_in_its_frame
     }
 
+    fn is_to_be_current(&self, cx: &App) -> bool {
+        let is_the_sidebar = || self.network.roster().slotted() == Some(self.program());
+        let tells_of_others = || self.placed.stays_over_all() || is_the_sidebar();
+        let reads_no_network = self.stands_apart;
+        self.in_sight() || reads_no_network || self.goes_on_unseen(cx) || tells_of_others()
+    }
+
     fn rests(&self, view: &View, cx: &App) -> bool {
         let comes_or_holds_one = view.placed_a_device || self.holds_a_device(cx);
         let plays_nothing = self.pane != Pane::Open || !comes_or_holds_one;
@@ -1220,10 +1227,14 @@ impl Seat {
             return;
         }
         let on_screen = self.on_screen(cx);
+        let rests = !self.is_to_be_current(cx);
         let mut locked = lock(&self.mounted);
         let Slot::Ready(view) = &mut locked.slot else {
             return;
         };
+        if rests {
+            view.set_stays_current(false);
+        }
         view.set_visible(on_screen);
         view.sync_visibility();
     }
@@ -1463,6 +1474,7 @@ impl Seat {
             return Back::Leave;
         };
         view.pending.push(wire::Event::Back { handler });
+        locked.hears_an_act();
         drop(locked);
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.back_heard());
@@ -2035,6 +2047,7 @@ impl Seat {
         {
             self.turns += 1;
         }
+        let is_to_be_current = self.is_to_be_current(cx);
         let mounted = self.mounted.clone();
         let mut locked = lock(&mounted);
         let shown = Instant::now();
@@ -2101,8 +2114,9 @@ impl Seat {
             return;
         }
         let is_open = self.pane == Pane::Open;
-        let swap_comes =
-            is_open && (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
+        let takes_a_swap = is_open && (is_to_be_current || view.parked.is_some());
+        let swap_comes = takes_a_swap
+            && (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
         let swap_now = swap_comes && !view.has_input_to_answer();
         if swap_now {
             drop(locked);
@@ -2147,6 +2161,7 @@ impl Seat {
         *props = self.props.clone();
         view.set_key(self.key.clone());
         let ticks = view.ticks;
+        view.set_stays_current(is_to_be_current);
         view.set_visible(self.on_screen(cx));
         view.keeps_above = self.placed.keeps_above;
         view.sync_framed(&self.framed);
@@ -2200,8 +2215,8 @@ impl Seat {
                 }
                 // the frame lands later: the turn's second half waits for it
                 None => {
-                    let other_code_waits =
-                        (swap.as_ref()).is_some_and(|swap| !view.runs(&swap.code.hash));
+                    let other_code_waits = takes_a_swap
+                        && (swap.as_ref()).is_some_and(|swap| !view.runs(&swap.code.hash));
                     if other_code_waits || !is_open {
                         view.stop();
                     }
@@ -2221,6 +2236,7 @@ impl Seat {
             return;
         }
         self.drew_in_front(cx);
+        let is_to_be_current = self.is_to_be_current(cx);
         let (swap, keep, puts_by) = {
             let mut locked = lock(&self.mounted);
             let Mounted {
@@ -2232,8 +2248,10 @@ impl Seat {
             } = &mut *locked;
             match slot {
                 Slot::Ready(view) if step.is_none() => {
-                    let swap_comes =
-                        (swap.as_ref()).is_some_and(|swap| !self.finishes_before(swap, view, cx));
+                    let takes_a_swap = is_to_be_current || view.parked.is_some();
+                    let swap_comes = takes_a_swap
+                        && (swap.as_ref())
+                            .is_some_and(|swap| !self.finishes_before(swap, view, cx));
                     let swap_ready = swap_comes && !view.has_input_to_answer();
                     let wanted = (put_by.as_ref()).is_some_and(|put_by| !put_by.asked);
                     let puts_by = wanted && view.may_be_asked();
@@ -2822,6 +2840,7 @@ impl Seat {
                     let zoom = crate::session::text_scale(this.placed.text_size, cx);
                     view.pending
                         .push(crate::render::zoom::in_view_pixels(event.clone(), zoom));
+                    locked.hears_an_act();
                 }
                 drop(locked);
                 match event {

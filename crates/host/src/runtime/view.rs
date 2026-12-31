@@ -91,6 +91,12 @@ impl Press {
         !pressed.spent && pressed.at.elapsed() <= ACTIVATION_EXPIRY
     }
 
+    pub fn ran_out(&self) -> Option<std::time::Duration> {
+        let pressed = self.pressed();
+        let ago = pressed.at.elapsed();
+        (!pressed.spent && ago > ACTIVATION_EXPIRY).then_some(ago)
+    }
+
     /// Its upload, for as long as that is on its way: the first it sends alone, and none once it ran out.
     pub fn uploads(&self) -> Option<Uploading> {
         let is_fresh = self.fresh();
@@ -310,6 +316,7 @@ pub(super) struct View {
     /// Whether it has been `visible`, for the kernel's tasks: on a phone a node
     /// subscription begins once its view was on screen (`kernel::node::Wanted`).
     pub(crate) was_on_screen: tokio::sync::watch::Sender<bool>,
+    pub(crate) stays_current: tokio::sync::watch::Sender<bool>,
     /// Whether a frame of it was drawn (`render::Drawn`), in whichever window.
     pub(crate) was_drawn: bool,
     /// Whether the app is in front (`kernel::set_in_front`), as this

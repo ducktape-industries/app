@@ -2,6 +2,8 @@
 //! `layers::PaneView` does: its tree, cached, or its standin, and neither while the pane is hidden.
 mod list_redraw;
 
+mod at_rest;
+
 mod ending;
 
 mod going_on;

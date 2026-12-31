@@ -1,5 +1,5 @@
 //! What a person does in a view while new code for it is being seated: their words stay in the field they write them
-//! in, and a press or a key goes to the view it was made in, before the new code has the seat.
+//! in, and a press or a key is answered by the view it was made in at once, whatever the new code is doing.
 use super::super::first_frame_tests::frames_wat;
 use super::keyboard::{button, line, page};
 use super::*;
@@ -192,34 +192,41 @@ fn a_syllable_being_composed_as_new_code_is_seated_is_composed_on(cx: &mut TestA
     }
 }
 
-fn is_answered_before_new_code_is_seated(
+fn is_answered_while_new_code_never_answers(
     program: &'static str,
     cx: &mut TestAppContext,
-    acts: impl FnOnce(&mut Page),
+    acts: impl Fn(&mut Page),
 ) {
-    let mut page = Page::open(program, cx);
-    let old = drawn_view(&page.mounted);
-    page.is_replaced_by_code_knowing("");
-    acts(&mut page);
-    STEPS.into_iter().for_each(|step| page.step_lands(step));
-    assert!(Arc::ptr_eq(&drawn_view(&page.mounted), &old));
-    page.step_lands("Frame");
-    assert!(Arc::ptr_eq(&drawn_view(&page.mounted), &old));
     let is_the_act = |event: &wire::Event| {
         matches!(
             event,
             wire::Event::Click { handler: 3, .. } | wire::Event::KeyDown { handler: 2, .. }
         )
     };
-    let heard = page.heard();
-    assert!(heard.iter().any(is_the_act), "{heard:?}");
-    page.everything_lands();
-    assert!(!Arc::ptr_eq(&drawn_view(&page.mounted), &old));
+    for (landed, stuck) in STEPS.into_iter().enumerate() {
+        let mut page = Page::open(program, cx);
+        let old = drawn_view(&page.mounted);
+        page.is_replaced_by_code_knowing("");
+        STEPS[..landed]
+            .iter()
+            .for_each(|step| page.step_lands(step));
+        acts(&mut page);
+        let asks_the_drawn_view = stuck == "Snapshot";
+        if asks_the_drawn_view {
+            page.step_lands(stuck);
+        }
+        page.native.run_until_parked();
+        let heard = page.heard();
+        assert!(heard.iter().any(is_the_act), "{stuck}: {heard:?}");
+        assert!(Arc::ptr_eq(&drawn_view(&page.mounted), &old));
+        page.everything_lands();
+        assert!(!Arc::ptr_eq(&drawn_view(&page.mounted), &old), "{stuck}");
+    }
 }
 
 #[gpui_kit::test]
 fn a_click_as_new_code_is_seated_is_answered_by_the_view_it_was_made_in(cx: &mut TestAppContext) {
-    is_answered_before_new_code_is_seated("meanwhile-clicks", cx, |page| {
+    is_answered_while_new_code_never_answers("meanwhile-clicks", cx, |page| {
         let line = page.of_the_line(|line| line.input_bounds().center());
         let button = line + gpui_kit::point(px(0.), px(24.));
         page.native.simulate_click(button, Default::default());
@@ -228,7 +235,7 @@ fn a_click_as_new_code_is_seated_is_answered_by_the_view_it_was_made_in(cx: &mut
 
 #[gpui_kit::test]
 fn an_enter_as_new_code_is_seated_is_answered_by_the_view_it_was_made_in(cx: &mut TestAppContext) {
-    is_answered_before_new_code_is_seated("meanwhile-enter", cx, |page| {
+    is_answered_while_new_code_never_answers("meanwhile-enter", cx, |page| {
         let line = page.of_the_line(|line| line.input_bounds().center());
         page.native.simulate_click(line, Default::default());
         page.native.simulate_keystrokes("enter");

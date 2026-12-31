@@ -372,40 +372,45 @@ impl View {
         generation: u64,
         shown: &str,
         timing: &mut LoadTiming,
-    ) -> Result<Self, Failure> {
-        let (asked, ambient, connection, instance) = {
-            let mut locked = lock(mounted);
-            let instance = locked.instance;
-            let old = drawn(&mut locked, alive)?;
-            let connection = old.connection.current();
-            let asked = old.handover(&code.hash);
-            (asked, old.ambient(), connection, instance)
-        };
-        let state = match asked {
-            Handover::Has(state) => state,
-            Handover::Asked(landing) => {
-                let taken = Instant::now();
-                let landed = next(&landing).await;
+    ) -> Option<Result<Self, Failure>> {
+        let handed_over = async {
+            let (asked, ambient, connection, instance) = {
                 let mut locked = lock(mounted);
+                let instance = locked.instance;
                 let old = drawn(&mut locked, alive)?;
-                match landed {
-                    death @ Landed::Fault(Fault::Runner(_)) => {
-                        old.parked = Some(death);
-                        old.last_kept()
+                let connection = old.connection.current();
+                let asked = old.handover(&code.hash);
+                (asked, old.ambient(), connection, instance)
+            };
+            let state = match asked {
+                Handover::Has(state) => state,
+                Handover::Asked(landing) => {
+                    let taken = Instant::now();
+                    let landed = next(&landing).await;
+                    let mut locked = lock(mounted);
+                    let old = drawn(&mut locked, alive)?;
+                    match landed {
+                        death @ Landed::Fault(Fault::Runner(_)) => {
+                            old.parked = Some(death);
+                            old.last_kept()
+                        }
+                        landed => old.handed_over(landed, instance, &code.hash, taken, timing),
                     }
-                    landed => old.handed_over(landed, instance, &code.hash, taken, timing),
                 }
-            }
+            };
+            Ok((state, ambient, connection, instance))
         };
-        let moved_on = |seat: &Mounted| seat.generation != generation;
+        let (state, ambient, connection, instance) = match handed_over.await {
+            Ok(handed_over) => handed_over,
+            Err(failure) => return Some(Err(failure)),
+        };
+        let is_let_go = |seat: &Mounted| seat.generation != generation || seat.is_acted_in(alive);
         let fresh = async {
             let fresh =
                 Self::seated_from(program, instance, code, shown, &connection, timing).await?;
             Self::prepared(fresh, (state, ambient), shown, timing).await
         };
-        crate::runtime::seat::unless(mounted, moved_on, fresh)
-            .await
-            .unwrap_or(Err(Failure::Refused(phrase!(seat_moved_on))))
+        crate::runtime::seat::unless(mounted, is_let_go, fresh).await
     }
 
     pub async fn revived(mounted: &Arc<Mutex<Mounted>>, alive: &Arc<()>) -> Result<Self, Failure> {
@@ -735,6 +740,7 @@ impl View {
             visible: _,
             visibility_change: _,
             was_on_screen: _,
+            stays_current: _,
             was_drawn: _,
             in_front: _,
             placement: _,
@@ -1286,6 +1292,7 @@ impl View {
             visible: false,
             visibility_change: None,
             was_on_screen: tokio::sync::watch::channel(false).0,
+            stays_current: tokio::sync::watch::channel(true).0,
             was_drawn: false,
             in_front: kernel::in_front(),
             placement: Default::default(),
@@ -1376,6 +1383,11 @@ impl View {
         }
         self.visible = visible;
         self.visibility_change = Some(visible);
+    }
+
+    pub fn set_stays_current(&self, stays: bool) {
+        self.stays_current
+            .send_if_modified(|was| std::mem::replace(was, stays) != stays);
     }
 
     /// Where the seat placed the pane: told to the `host.placement`

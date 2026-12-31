@@ -162,6 +162,21 @@ impl Mounted {
         }
     }
 
+    pub(super) fn is_acted_in(&self, alive: &Arc<()>) -> bool {
+        match &self.slot {
+            Slot::Ready(view) => {
+                Arc::ptr_eq(&view.alive, alive) && view.has_an_act_only_it_can_answer()
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn hears_an_act(&self) {
+        if self.step.is_some() {
+            self.wake.send_replace(());
+        }
+    }
+
     pub(super) fn start_over(&mut self) {
         match &mut self.slot {
             Slot::Ready(view) => view.starts_over = true,
@@ -1663,23 +1678,11 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
                 }
             }
         }
-        let was_acted_on = match &locked.slot {
-            Slot::Ready(old) => {
-                Arc::ptr_eq(&old.alive, &alive) && old.has_an_act_only_it_can_answer()
-            }
-            _ => false,
-        };
-        let answers_first = !stale && prepared.is_ok() && was_acted_on;
-        if answers_first {
+        let is_acted_in = locked.is_acted_in(&alive);
+        let prepared = prepared.filter(|prepared| prepared.is_err() || !is_acted_in);
+        if stale {
             drop(prepared);
-            locked.swap = Some(Box::new(Parked {
-                code,
-                shown,
-                generation,
-                asked_of,
-                timing: LoadTiming::default(),
-            }));
-        } else if !stale {
+        } else if let Some(prepared) = prepared {
             let Mounted {
                 slot,
                 instance,
@@ -1705,6 +1708,14 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
                     *outdated = Some(failure);
                 }
             }
+        } else {
+            locked.swap = Some(Box::new(Parked {
+                code,
+                shown,
+                generation,
+                asked_of,
+                timing: LoadTiming::default(),
+            }));
         }
         rail_moved();
         locked.wake.send_replace(());

@@ -22,7 +22,11 @@ fn watching(held: Held, id: u64) -> (Joined, tokio::sync::oneshot::Receiver<()>)
         key: id,
         id,
         claim: Claim::default(),
-        kind: Kind::Watch { held, told: 0 },
+        kind: Kind::Watch {
+            body: b"refused".to_vec(),
+            held: Some(held),
+            told: 0,
+        },
         _ended: ended,
     };
     let joined = Joined {
@@ -91,11 +95,7 @@ async fn a_standing_refused_to_its_reader_tells_whose_key_that_was_and_is_heard_
         let client = crate::backend::rpc_client("");
         let _opens = its_key_opens.then(|| seat.open_key(client, "", false, person));
         let standings = Arc::new(Standings::default());
-        let followers = Arc::new(Mutex::new(Fanout {
-            slots: Vec::new(),
-            newest: None,
-            ended: false,
-        }));
+        let followers = Arc::new(Mutex::new(Fanout::to(Vec::new())));
         let pushing = Pushing {
             client: &node.client,
             program: "chat",

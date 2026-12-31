@@ -1251,10 +1251,6 @@
     "the screen that offered this act is not taking runs now",
     "이 동작을 제공한 화면에서 현재 요청을 받지 않습니다"
   ],
-  "seat_moved_on": [
-    "the seat moved on",
-    "자리가 다른 화면으로 넘어갔습니다"
-  ],
   "seat_moved_on_before_its": [
     "the seat moved on before its view started",
     "화면이 시작되기 전에 자리가 다른 화면으로 넘어갔습니다"

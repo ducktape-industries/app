@@ -672,7 +672,7 @@ fn swap(mut old: View, code: [u8; 32]) -> (Result<View, Failure>, Arc<Mutex<Moun
         "wat",
         &mut timing,
     ));
-    (swapped, mounted)
+    (swapped.expect("nobody acts in it"), mounted)
 }
 
 fn init_ran(view: &View) -> bool {

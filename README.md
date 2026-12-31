@@ -332,7 +332,8 @@ newest Linux archive of each channel.
   again at its next block), `program.changes <program>`,
   each of these follows beginning when its view is opened and ending when it is closed or a phone's
   app is behind another (a covered view goes on hearing and only its drawing rests, so it is current
-  when it shows, and what it plays or sends starts, changes and ends as if it were seen,
+  when it shows; once the connection was lost it hears again only as it is next seen,
+  `Seat::is_to_be_current`; and what it plays or sends starts, changes and ends as if it were seen,
   `crates/host/src/render/placed.rs`; a camera, a microphone, a shared screen or a person's track that
   a frame puts elsewhere in the view under the id it had stays open and says there again how it is;
   one in a frame out of sight hears its news once it shows, unless

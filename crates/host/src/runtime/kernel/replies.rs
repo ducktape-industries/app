@@ -222,6 +222,14 @@ struct Hold {
 }
 
 impl Claim {
+    pub(super) fn goes_on(&self) -> Self {
+        let has_said = self.has_said();
+        Self(std::sync::Arc::new(Mutex::new(Hold {
+            taken: false,
+            has_said,
+        })))
+    }
+
     pub(super) fn is_answered(&self) -> bool {
         self.0.lock().expect("a request's claim").taken
     }
