@@ -343,12 +343,10 @@ pub fn card(
         .flex_col()
         .gap(px(design::spacing::SM as f32))
         .child(crate::a11y::heading(head, 1, said.head))
-        .child(line(
-            "consent-body",
-            sizes.body,
-            palette.foreground,
-            said.body,
-        ))
+        .children(
+            (!said.body.is_empty())
+                .then(|| line("consent-body", sizes.body, palette.foreground, said.body)),
+        )
         .children(
             said.source
                 .map(|source| line("consent-source", sizes.small, palette.muted, source)),

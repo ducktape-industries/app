@@ -31,13 +31,13 @@
     "Agree",
     "동의"
   ],
-  "all_of_them_are_done": [
-    "All of them are done, or none is.",
-    "모든 작업이 성공해야 한꺼번에 적용됩니다. 하나라도 실패하면 아무것도 바뀌지 않습니다."
-  ],
   "allow": [
     "Allow",
     "허용"
+  ],
+  "also": [
+    "Also",
+    "함께 실행"
   ],
   "am": [
     "AM",

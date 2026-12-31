@@ -374,7 +374,10 @@ newest Linux archive of each channel.
   entry, nor for its `Block` that blocks someone; the one that hears them again is asked). A card says what
   changes in the words of the program the op goes to, asked of it as the card is made (the `confirming` trait,
   `crates/host/src/runtime/kernel/confirming.rs`), or by that program's description of the op where it has none,
-  and folds the ids, the hashes and the sizes under Exact values. It calls an app by the name its view gives
+  and folds the ids, the hashes and the sizes under Exact values. A press of several ops that land together is one
+  thing to the person: the card doesn't say that they do, and what its head and body tell whole stands in no row again,
+  while every other op keeps its row (`told_above` in `runtime/consent/words.rs`). A warning says whose words it is in
+  only where that program fills no office. It calls an app by the name its view gives
   itself, with its id beside it unless that is a plain name known to be no other app's here
   (`crates/host/src/runtime/consent/apps.rs`). It calls an
   account, and what a program keeps (a room, a policy), as the program that keeps it calls it now, asked by its

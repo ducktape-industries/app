@@ -757,7 +757,7 @@ fn the_same_key_on_a_warning_and_a_step_keeps_its_fingerprint_beside_its_name() 
     let named = format!("{print} · studio");
     assert_eq!(card.head, "Allow scout to write?");
     assert!(card.body.as_str().contains(&named));
-    assert!(facts(card)[1].1.contains(&named));
+    assert!(facts(card)[0].1.contains(&named));
     let alone = act.words(None, &change, &Names::default());
     assert_eq!(
         alone.said(Tongue::ENGLISH).body.as_str(),
@@ -765,10 +765,8 @@ fn the_same_key_on_a_warning_and_a_step_keeps_its_fingerprint_beside_its_name() 
     );
 }
 
-const LAND: &str = "All of them are done, or none is.";
-
 #[test]
-fn one_card_lists_every_step_in_order_and_says_they_land_together() {
+fn one_card_lists_every_step_in_order() {
     let roles = bound_roles();
     let create = signing("settings", Some(&roles), "identity", &[1; 9]);
     let guard = signing("settings", Some(&roles), "files", &[1; 12]);
@@ -778,7 +776,7 @@ fn one_card_lists_every_step_in_order_and_says_they_land_together() {
     ];
     let words = together(&both).said(Tongue::ENGLISH).clone();
     assert_eq!(words.head, "settings does 2 things at once");
-    assert_eq!(words.body, LAND);
+    assert_eq!(words.body, "Confirm only if you meant to.");
     assert!(!words.danger);
     let unread = "settings asks to act in files as you\nOperation: 12 bytes the app cannot read · App: files";
     assert_eq!(
@@ -837,15 +835,45 @@ fn a_step_that_takes_something_away_leads_the_whole_card() {
     .said(Tongue::ENGLISH)
     .clone();
     assert_eq!(words.head, "scout stops for good", "said once");
-    assert_eq!(
-        words.body,
-        format!("Nothing brings it back.\n{LAND}").as_str()
-    );
+    assert_eq!(words.body, "Nothing brings it back.");
     let source = words.source.as_deref();
     assert_eq!(source, Some("In the words of identity"));
     assert!(words.danger);
     assert_eq!(facts(&words)[0], ("Step 1", "Relink\nApp: files"));
     assert_eq!(facts(&words)[1], ("Step 2", "scout stops for good"));
+}
+
+/// "Always approve scout's requests" on one of its requests: identity's op, then what Approve sends. The person presses
+/// one thing, so the card tells it once, and whatever else the press does still stands on its face.
+#[test]
+fn a_press_that_is_one_thing_to_the_person_reads_as_one() {
+    let roles = bound_roles();
+    let always = signing("approvals", Some(&roles), "identity", &[1]);
+    let approve = signing("approvals", Some(&roles), "approvals", &[2]);
+    let (stops, record) = (read(stops(12)), described("Approve · 12"));
+    let words = together(&[(&always, &stops), (&approve, &record)]);
+    let words = words.said(Tongue::ENGLISH);
+    assert_eq!(words.head, "scout stops for good");
+    assert_eq!(words.body, "Nothing brings it back.");
+    assert_eq!(
+        words.source, None,
+        "the network seated whose words they are"
+    );
+    let shown_beside = [
+        ("Also", "Approve · 12\nApp: approvals"),
+        ("Asked by", "approvals"),
+        ("Account", "ada"),
+    ];
+    assert_eq!(facts(words), shown_beside);
+    assert_eq!(shown(&words.exact)[0].0, "Step 1", "all of them in full");
+
+    let holds_the_first = Read {
+        filled: vec![(0, 0)],
+        ..described("Approve · 12")
+    };
+    let words = together(&[(&always, &stops), (&approve, &holds_the_first)]);
+    let words = words.said(Tongue::ENGLISH);
+    assert_eq!(facts(words)[0], ("Step 1", "scout stops for good"));
 }
 
 #[test]
@@ -856,7 +884,7 @@ fn what_follows_from_two_different_losses_stays_with_each_step() {
         .said(Tongue::ENGLISH)
         .clone();
     assert_eq!(words.head, "scout stops for good\nThe note is deleted");
-    assert_eq!(words.body, LAND);
+    assert_eq!(words.body, "");
     assert_eq!(
         facts(&words)[..2],
         [
@@ -963,7 +991,6 @@ fn several_acts_are_numbered_on_one_card_which_says_each_goes_by_itself() {
     assert_eq!(card.head, "approvals does 2 things, one at a time");
     let apart = "Each goes by itself: one that is refused leaves the others.";
     assert!(card.body.ends_with(apart), "{}", card.body);
-    assert!(!card.body.contains(LAND), "{}", card.body);
     assert_eq!(card.verb, "Confirm with Face ID");
     let first = "Pay the rent\nApp: treasury\nApprove · 12\nApp: approvals";
     let shown = [

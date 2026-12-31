@@ -23,7 +23,8 @@ pub struct Card {
     pub head: Words,
     /// What follows from it.
     pub body: Words,
-    /// Whose words the two are, where they are not the app's.
+    /// Whose words the two are, where they are neither the app's nor those of a program in an office, which the network
+    /// seated to say them.
     pub source: Option<Words>,
     pub facts: Vec<Fact>,
     /// What stands behind those facts and nobody reads by eye, folded until the person opens it: the op in full and the
@@ -279,11 +280,8 @@ impl Signing {
         Some(Card {
             head,
             body: in_lines(body),
-            source: Some(say!(
-                t,
-                in_words_of_app,
-                app = names.of_app(&self.target, t)
-            )),
+            source: (!is_in_office(&self.target, self.offices.as_ref()))
+                .then(|| say!(t, in_words_of_app, app = names.of_app(&self.target, t))),
             facts: (worded.facts.into_iter())
                 .chain(self.whose(t, names))
                 .collect(),
@@ -828,7 +826,8 @@ pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> Words {
 }
 
 /// Every step of every act on one card: what any of them takes away first, then all of them in order. The steps of an
-/// act land together or not at all, and each act by itself. What signs them is `by`. A step alone is asked as its op is.
+/// act land together or not at all, which is what a person takes one press for, so only several acts say how they land.
+/// What signs them is `by`. A step alone is asked as its op is.
 pub fn bulk(first: &Signing, steps: &[Step], by: &By, names: &Names) -> InEach<Card> {
     InEach::made(|t| match steps {
         [alone] => alone.signing.said(t, alone.role, alone.read, names),
@@ -854,14 +853,13 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], by: &By, names: &Names) 
     if apart {
         body.clear();
     }
-    let asks_who_is_there = !danger && *by != By::TheSeat;
+    let asks_who_is_there = !danger && (is_one_act || *by != By::TheSeat);
     if asks_who_is_there {
         body.push(meant(t, by));
     }
-    body.push(match is_one_act {
-        true => say!(t, all_of_them_are_done),
-        false => say!(t, each_goes_by_itself),
-    });
+    if !is_one_act {
+        body.push(say!(t, each_goes_by_itself));
+    }
     let does = |(step, lost): (&Step, &Option<Card>)| {
         let told = match lost {
             Some(card) => Told {
@@ -887,7 +885,13 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], by: &By, names: &Names) 
         (false, false) => say!(t, app_does_count_things_each, app, count = acts),
     };
     let sources = each_once(warned.iter().filter_map(|card| card.source.as_ref()));
-    let mut facts = rows(t, steps, &does);
+    let mut facts: Vec<Fact> = match told_above(t, steps, &lost, names) {
+        Some(told) => (does.into_iter().enumerate())
+            .filter(|(at, _)| *at != told)
+            .map(|(_, does)| fact(say!(t, also), does))
+            .collect(),
+        None => rows(t, steps, &does),
+    };
     facts.extend(first.whose(t, names));
     Card {
         head,
@@ -899,6 +903,19 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], by: &By, names: &Names) 
         verb: confirm(t, by),
         danger,
     }
+}
+
+/// The step the head and the body say whole, which the rows then leave out: the only one of a single act that takes
+/// something away, with no fact of its own. None where a step holds what an earlier one makes, since it names that one by
+/// its number.
+fn told_above(t: Tongue, steps: &[Step], lost: &[Option<Card>], names: &Names) -> Option<usize> {
+    let told = lost.iter().position(Option::is_some)?;
+    let is_said_whole = lost[told].as_ref()?.facts == steps[told].signing.whose(t, names);
+    let is_alone = steps.iter().enumerate().all(|(at, step)| {
+        let takes_nothing = at == told || step.read.takes == Takes::Nothing;
+        step.act == 0 && step.read.filled.is_empty() && takes_nothing
+    });
+    (is_said_whole && is_alone).then_some(told)
 }
 
 /// `said` of each step, a row a step where they are one act's, else a row an act.
