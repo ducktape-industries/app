@@ -235,7 +235,7 @@ Malformed link targets are rejected rather than sent back to the browser.
 
 An invite is `duck://#…`, access info written and read by core's `node_seal::reach::Pass`: what the
 computer's QR code holds and what a person copies. It opens here by the app's own scheme, from a press on it or
-from the phone's Camera, and by the app's Scan an invite QR (`crates/phone/src/shell/scan.rs`,
+from the phone's Camera, and by the app's Scan a QR code (`crates/phone/src/shell/scan.rs`,
 over `crates/av`'s `Scanner`). An invite an earlier app made, access info after the `#` of the HTTPS page above,
 opens the same way. Whichever way it came, the node it names is reached at once, over
 Add a network where the phone is on a network already, which stays until the switch

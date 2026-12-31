@@ -160,8 +160,11 @@ pub(super) fn note(id: impl Into<ElementId>, text: Words, color: Hsla) -> Div {
     note_text(color).child(words(id, text))
 }
 
+/// In a row it goes on in the next line where the row ends.
 pub(super) fn note_text(color: Hsla) -> Div {
-    sans(400, 13.).line_height(px(13. * 1.55)).text_color(color)
+    (sans(400, 13.).line_height(px(13. * 1.55)))
+        .min_w_0()
+        .text_color(color)
 }
 
 /// Words that change while they stand, said again as they do.

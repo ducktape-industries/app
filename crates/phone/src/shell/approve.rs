@@ -131,13 +131,21 @@ pub fn content(
                 .child(field.drawn(palette, cx))
                 .children(focused.then(look::asks_for_the_whole_of_its_box));
             let body = match &adding.brings {
-                Some(link) => body
+                Some(brings) => body
                     .child(step("approve/opens", say!(t, open_this_on_new_device)))
-                    .child(leads_in::scanned("approve/link", link, CODE, palette))
-                    .child(said(say!(t, point_camera_or_send_link)))
+                    .child(leads_in::scanned(
+                        "approve/link",
+                        &brings.opens,
+                        CODE,
+                        palette,
+                    ))
+                    .child(said(
+                        (brings.by_address(t))
+                            .unwrap_or_else(|| say!(t, point_camera_or_send_link)),
+                    ))
                     .child(leads_in::handed_on(
                         ["approve/copy-link", "approve/share-link"],
-                        link,
+                        &brings.opens,
                         palette,
                         cx,
                     ))

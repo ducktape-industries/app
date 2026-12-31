@@ -10,7 +10,7 @@ use ducktape_host::qr::Qr;
 use ducktape_host::session::LeadsIn;
 use gpui_kit::*;
 
-const WIDE: f32 = 340.;
+const WIDE: f32 = 360.;
 const CODE: f32 = 148.;
 
 impl Chrome {

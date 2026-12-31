@@ -55,7 +55,7 @@ pub use halo::{
     Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun, WaitsFor as HaloWaitsFor,
 };
 pub use known::{Known, KnownState, Wearer};
-pub use leads_in::{Adding, LeadsIn};
+pub use leads_in::{Adding, Brings, LeadsIn};
 pub use local_nodes::{
     KeySettled, LocalNodes, LocalNodesShown, NodeHere, NodeRun, Why as StopWhy,
     forgotten as node_forgotten, removed as node_removed,

@@ -899,7 +899,8 @@ introducer it asks. Add a device shows another thing, what brings one more devic
 elsewhere, else the node's access info, with no invite in it. A device that opens that access info on a
 network where identity says nobody joins without an invite, holds none and never was on an account there
 shows its code at once, since nothing else would let it in (`Account::resolved`,
-`crates/host/src/session/account.rs`).
+`crates/host/src/session/account.rs`). An address opens in a browser as well, whose page shows no
+code by itself, so the words under it say what to choose there (`Brings::by_address`).
 
 What is known of it stands in the network's record (`ByLink`, `crates/host/src/backend/networks.rs`), whose node
 goes by the URL `https://tls-65e87242.invalid`, which no address answers. A device that came in by a node's

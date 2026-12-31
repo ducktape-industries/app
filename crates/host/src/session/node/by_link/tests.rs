@@ -18,12 +18,13 @@ use tokio::sync::watch;
 use super::*;
 use crate::backend::by_link::{note_found, note_let_in, open_link, told};
 use crate::backend::{
-    Holder, RecentEndpoint, link_of_a_device, networks, note_account, note_endpoint, open_access,
+    Holder, LeadBy, RecentEndpoint, link_of_a_device, networks, note_account, note_endpoint,
+    open_access,
 };
 use crate::runtime::{Network, ProgramList};
 use crate::session::node_tests::{a_key_opened_at, access_to, watched, written};
 use crate::session::tests::{session, source, status};
-use crate::session::{AccountState, AccountStep};
+use crate::session::{AccountState, AccountStep, Brings};
 
 /// One no test's device reaches.
 fn introducer() -> Coordinator {
@@ -282,13 +283,14 @@ fn another_device_is_brought_by_nothing_that_opens_on_this_computer_alone(cx: &m
         invite: None,
         ..says.clone()
     };
+    let brought = |opens: String, by| Some(Brings { opens, by });
     assert_eq!(
         brings(HERE, Some(says.clone())),
-        Some(with_no_invite.linked())
+        brought(with_no_invite.linked(), LeadBy::Link)
     );
     assert_eq!(
-        brings(ON_THE_WIFI, Some(says)).as_deref(),
-        Some(ON_THE_WIFI)
+        brings(ON_THE_WIFI, Some(says)),
+        brought(ON_THE_WIFI.to_owned(), LeadBy::Address)
     );
 }
 

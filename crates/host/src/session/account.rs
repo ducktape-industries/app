@@ -2375,6 +2375,13 @@ impl Account {
         cx.notify();
     }
 
+    /// The account's keys as a test has them read: this device's alone.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_the_one_device(&mut self, cx: &mut Context<Self>) {
+        self.elsewhere = Some((self.state.signer_key().to_owned(), false));
+        cx.notify();
+    }
+
     /// A sign-in call a test holds out, as a submit leaves it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn seed_call(&mut self, call: Task<()>, cx: &mut Context<Self>) {

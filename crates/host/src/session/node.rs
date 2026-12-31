@@ -3,12 +3,12 @@
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
 use super::{
-    Account, AccountEvent, AccountState, Chain, ComingIn, Down, Known, KnownState, LocalNodes,
-    Screen, Silence, Slice, Wearer, on_runtime, spawn_on_runtime,
+    Account, AccountEvent, AccountState, Brings, Chain, ComingIn, Down, Known, KnownState,
+    LocalNodes, Screen, Silence, Slice, Wearer, on_runtime, spawn_on_runtime,
 };
 #[cfg(feature = "reach")]
 use crate::backend::reach::Reaching;
-use crate::backend::{self, NetworkPlace};
+use crate::backend::{self, LeadBy, NetworkPlace};
 use crate::runtime::{Roster, SaysAway, notify};
 use ducktape_locale::{Phrase, Tongue, Words};
 #[cfg(feature = "reach")]
@@ -2042,15 +2042,17 @@ impl Session {
 
     /// What brings another device of this account's person here: the link that has it show its code at once, where one
     /// leads into the network, else an address that opens on another device too, else where the node says it is.
-    pub fn brings_a_device(&self) -> Option<String> {
+    pub fn brings_a_device(&self) -> Option<Brings> {
         let url = &self.state.connected_rpc;
         let is_an_address = !url.is_empty() && backend::has_address(url);
         let opens_elsewhere = is_an_address && !noded_client::endpoint::is_on_this_computer(url);
         let says = || self.access_to_scan();
+        let brings = |by| move |opens| Brings { opens, by };
         let link = backend::link_of_a_device(url);
-        link.or_else(|| self.is_open_directly().then(says).flatten())
-            .or_else(|| opens_elsewhere.then(|| address_now(url)))
-            .or_else(says)
+        (link.or_else(|| self.is_open_directly().then(says).flatten()))
+            .map(brings(LeadBy::Link))
+            .or_else(|| opens_elsewhere.then(|| brings(LeadBy::Address)(address_now(url))))
+            .or_else(|| says().map(brings(LeadBy::Link)))
     }
 
     fn is_open_directly(&self) -> bool {

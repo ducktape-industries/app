@@ -1,4 +1,4 @@
-//! Scan an invite: the camera over the whole window, a square for the QR code and a sentence under it. A network's link
+//! Scan a QR code: the camera over the whole window, a square for the QR code and a sentence under it. A network's link
 //! goes to the join screens as it is, whole or broken, and so does its web address; any other code is said to be none,
 //! and the camera looks on. Its colours are the dark appearance's whatever the phone's is, for it is drawn over a
 //! picture.
@@ -106,10 +106,10 @@ impl Scan {
     fn sought(&self, side: Pixels, palette: Palette, t: Tongue) -> Div {
         let shade = || div().bg(palette.scrim());
         let said = match self.read_another {
-            false => say!(t, point_camera_at_invites_qr),
+            false => say!(t, point_camera_at_qr_code),
             true => say!(t, this_qr_is_not_ducktape),
         };
-        let from = say!(t, computer_on_network_makes_one);
+        let from = say!(t, device_on_network_shows_one);
         let status = a11y::live(
             div().id("scan/said"),
             Role::Status,

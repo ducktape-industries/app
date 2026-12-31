@@ -51,6 +51,12 @@ fn the_networks_name_opens_what_leads_there_and_adds_a_device_from_there(cx: &mu
     let nodes = native.update(draw);
     find(&nodes, "Image", CODE);
     find(&nodes, "TextInput", "Code");
+    find(
+        &nodes,
+        "Label",
+        "Phone: point the camera at this, or scan it in Ducktape. Computer: open the address in a browser or in \
+         Ducktape. There, choose to add it from another device.",
+    );
 }
 
 #[gpui_kit::test]
@@ -108,6 +114,23 @@ fn the_menu_of_networks_says_where_the_one_in_hand_is(cx: &mut TestAppContext) {
     find(&nodes, "Dialog", "Networks");
     find(&nodes, "Image", CODE);
     find(&nodes, "Menu", "Networks");
+}
+
+#[gpui_kit::test]
+fn the_one_device_of_an_account_says_so_within_the_dialog(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = open_console(on_the_web(seeds::desk()), cx);
+    native.update(|_, cx| {
+        (app.account).update(cx, |account, cx| account.seed_the_one_device(cx));
+    });
+    show(&view, Some(Overlay::Approve), &mut native);
+    let nodes = native.update(draw);
+    let right = |of: &serde_json::Value| of["bounds"][2].as_f64().unwrap();
+    let card = right(find(&nodes, "Dialog", "Add a device"));
+    let note = right(node(&nodes, "shell:approve/only-here"));
+    assert!(
+        note < card - 20.,
+        "its words end at {note} in a card that ends at {card}"
+    );
 }
 
 #[gpui_kit::test]

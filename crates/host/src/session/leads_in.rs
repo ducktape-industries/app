@@ -77,13 +77,27 @@ impl LeadsIn {
     }
 }
 
+/// What another device of the same person opens to come here: a link opens Ducktape there, an address any browser too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Brings {
+    pub opens: String,
+    pub by: LeadBy,
+}
+
+impl Brings {
+    /// How an address is opened there. A link's way over is each shell's own to say, since it hands links on its own way.
+    pub fn by_address(&self, t: Tongue) -> Option<Words> {
+        matches!(self.by, LeadBy::Address).then(|| say!(t, open_address_on_new_device))
+    }
+}
+
 /// What "Add a device" shows: how far letting one in has come, what brings it here, and who else there is to bring in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Adding {
     pub account: AccountState,
     pub network: String,
     /// What the new device opens, where anything brings one here.
-    pub brings: Option<String>,
+    pub brings: Option<Brings>,
     pub is_the_one_device: bool,
     pub adds_a_computer: Option<Page>,
     pub invites: Option<Page>,

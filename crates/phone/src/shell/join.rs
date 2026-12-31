@@ -75,7 +75,7 @@ pub(super) fn reaching(host: &str, t: Tongue) -> Words {
 
 const NAME_IT: Phrase = crate::sentences::name_new_account;
 const ADD_A_DEVICE: Phrase = crate::sentences::add_device;
-pub(super) const SCAN: Phrase = crate::sentences::scan_invite_qr;
+pub(super) const SCAN: Phrase = crate::sentences::scan_qr_code;
 
 pub(super) fn host_of(origin: &str) -> &str {
     origin

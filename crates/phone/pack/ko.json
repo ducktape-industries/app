@@ -211,10 +211,6 @@
     "Colours",
     "색 구성"
   ],
-  "computer_on_network_makes_one": [
-    "A computer on the network makes one under Account › Invites.",
-    "초대는 네트워크에 있는 컴퓨터의 계정 › 초대에서 만듭니다."
-  ],
   "connecting": [
     "Connecting",
     "연결하는 중"
@@ -326,6 +322,10 @@
   "default": [
     "Default",
     "기본"
+  ],
+  "device_on_network_shows_one": [
+    "A device on the network shows one: press the network's name there.",
+    "네트워크에 이미 들어가 있는 기기에서 네트워크 이름을 누르면 나옵니다."
   ],
   "disconnected_why": [
     "Disconnected: {why}",
@@ -847,9 +847,9 @@
     "Pink",
     "분홍"
   ],
-  "point_camera_at_invites_qr": [
-    "Point the camera at the invite's QR",
-    "초대 QR을 네모 안에 비추세요"
+  "point_camera_at_qr_code": [
+    "Point the camera at the QR code",
+    "QR 코드를 네모 안에 비추세요"
   ],
   "point_camera_or_send_link": [
     "Phone: install Ducktape, then point the camera at this. Computer: send yourself the link and paste it into Ducktape there.",
@@ -963,9 +963,9 @@
     "Saved",
     "저장됨"
   ],
-  "scan_invite_qr": [
-    "Scan an invite QR",
-    "초대 QR 찍기"
+  "scan_qr_code": [
+    "Scan a QR code",
+    "QR 코드 찍기"
   ],
   "screen_sharing_on": [
     "Screen sharing on",

@@ -107,7 +107,7 @@ impl OverlayLayer {
         window: &mut Window,
         cx: &App,
     ) -> Step {
-        let Some(link) = &adding.brings else {
+        let Some(brings) = &adding.brings else {
             let how = ink::note(
                 "approve-instruction",
                 say!(t, on_new_device_choose_add),
@@ -128,18 +128,18 @@ impl OverlayLayer {
             .gap(px(14.))
             .child(step("approve/opens", say!(t, open_this_on_new_device)))
             .child(ink::plate(
-                Qr::new("approve/link", link.clone(), px(CODE)),
+                Qr::new("approve/link", brings.opens.clone(), px(CODE)),
                 ink,
             ))
             .child(div().flex().child(copy_button(
                 "approve/copy-link",
                 say!(t, copy_link),
-                link.clone(),
+                brings.opens.clone(),
                 ink,
             )))
             .child(ink::note(
                 "approve-instruction",
-                say!(t, point_camera_or_paste_link),
+                (brings.by_address(t)).unwrap_or_else(|| say!(t, point_camera_or_paste_link)),
                 ink.muted,
             ));
         let device = ducktape_host::contract::os().facts().device_noun.said(t);

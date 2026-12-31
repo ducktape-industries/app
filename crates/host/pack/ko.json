@@ -1031,6 +1031,10 @@
     "Open",
     "열기"
   ],
+  "open_address_on_new_device": [
+    "Phone: point the camera at this, or scan it in Ducktape. Computer: open the address in a browser or in Ducktape. There, choose to add it from another device.",
+    "휴대폰은 카메라로 비추거나 Ducktape에서 스캔하세요. 컴퓨터는 브라우저나 Ducktape에서 이 주소를 여세요. 그다음 그 화면에서 다른 기기에서 추가하는 쪽을 고르세요."
+  ],
   "open_in_new_window": [
     "Open in a new window",
     "새 창으로 열기"
