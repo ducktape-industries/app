@@ -1,8 +1,8 @@
 //! What the person presses in the app for a network and the notifier of the program in its `sidebar`
 //! role does: a question to someone that notifier says can be asked (`slot.askable`), and a report of a
 //! view that stopped. Each stands open under its key until `slot.done` answers it, whoever waits for it
-//! lets go, or the notifier that heard it ends. While it stands, that notifier sends the one op it takes
-//! (`slot.send`), as if the person pressed for it then: they still wait for what they pressed.
+//! lets go, or the notifier that heard it ends. While it stands, that notifier sends the ops it takes
+//! (`slot.send`), each as if the person pressed for it then: they still wait for what they pressed.
 use super::super::super::view::Press;
 use super::super::*;
 use methods::{
@@ -10,7 +10,7 @@ use methods::{
 };
 use std::collections::BTreeMap;
 
-const NOTHING_OPEN: &str = "nothing the person sent is open under this key, or its op was sent";
+const NOTHING_OPEN: &str = "nothing the person sent is open under this key";
 
 /// One network's errands, and what its notifier says of them.
 #[derive(Default)]
@@ -26,7 +26,6 @@ pub(super) struct Board {
 
 struct Waits {
     of: Kind,
-    is_sent: bool,
     end: tokio::sync::oneshot::Sender<SlotEnd>,
 }
 
@@ -117,14 +116,7 @@ impl Errand {
         let mut slot = super::slot();
         let board = slot.boards.entry(chain.to_owned()).or_default();
         if board.listener(of).is_some() {
-            board.waits.insert(
-                key.clone(),
-                Waits {
-                    of,
-                    is_sent: false,
-                    end,
-                },
-            );
+            board.waits.insert(key.clone(), Waits { of, end });
             tell(board);
         }
         Self {
@@ -248,13 +240,12 @@ pub(in crate::runtime::kernel) fn send(
     let Some(call) = node::enclosed(view, id, op.call) else {
         return;
     };
-    let is_its_first = {
-        let mut slot = super::slot();
-        let board = slot.boards.get_mut(&view.connection.chain);
-        let waits = board.and_then(|board| board.waits.get_mut(&op.key));
-        waits.is_some_and(|waits| !std::mem::replace(&mut waits.is_sent, true))
+    let stands_open = {
+        let slot = super::slot();
+        let board = slot.boards.get(&view.connection.chain);
+        board.is_some_and(|board| board.waits.contains_key(&op.key))
     };
-    if !is_its_first {
+    if !stands_open {
         return view.refuse(id, refusal::NEEDS_GESTURE, NOTHING_OPEN);
     }
     // however long the notifier read first, the person still waits for what they pressed
@@ -413,9 +404,9 @@ mod tests {
     }
 
     #[test]
-    fn an_op_is_sent_once_for_what_stands_open_and_never_for_anything_else() {
+    fn ops_are_sent_for_what_stands_open_and_never_for_anything_else() {
         let chain = "errands-send";
-        let _notifier = Notifier::listening(chain, SlotAskable::Nobody);
+        let notifier = Notifier::listening(chain, SlotAskable::Nobody);
         let mut view = tests::view();
         view.connection.chain = chain.into();
         view.instance = crate::runtime::notifier::INSTANCE;
@@ -437,6 +428,9 @@ mod tests {
         let _asked = ask(chain, question("a"));
         let reached_the_node = Some(refusal::NOT_CONNECTED);
         assert_eq!(sends("a").as_deref(), reached_the_node);
+        assert_eq!(sends("a").as_deref(), reached_the_node);
+        assert_eq!(sends("b").as_deref(), Some(refusal::NEEDS_GESTURE));
+        notifier.ends("a", SlotEnd::InDoubt);
         assert_eq!(sends("a").as_deref(), Some(refusal::NEEDS_GESTURE));
     }
 }

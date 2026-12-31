@@ -383,7 +383,7 @@ newest Linux archive of each channel.
   `slot.typed` and `slot.found` (the text typed in Spotlight and those asked beside it, and what a
   network's own finder found for each),
   `slot.askable`, `slot.questions`, `slot.reports`, `slot.send` and `slot.done` (whom the person can ask
-  there, what they ask and report, the one op each takes, and how it ended), `notify.filed` and
+  there, what they ask and report, the ops each takes, and how it ended), `notify.filed` and
   `notify.unfiled` (a finished notice, and one taken back), all of them that network's `sidebar`
   program's notifier alone, `host.locale` (the reader's languages, for a notifier), `host.pages` (the app's own pages by name, for `host.show` to bring up at a
   press), `device.ask` and `device.wait` (what the code of another program answers on this device, by its
