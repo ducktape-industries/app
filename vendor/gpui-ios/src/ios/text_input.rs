@@ -5,7 +5,7 @@ use gpui::{
     TextInputStateChange, px,
 };
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -130,8 +130,13 @@ pub(super) struct TextInputIvars {
     known: RefCell<Option<Document>>,
     /// The text is another field's, or waits to go into one, and may read otherwise there than UIKit has it.
     text_moves: Cell<bool>,
-    field: Cell<Option<gpui::Bounds<gpui::Pixels>>>,
-    surface: Retained<UIView>,
+    frame: Cell<Option<TextFrame>>,
+    /// A shown selection is drawn elsewhere now.
+    selection_moved: Cell<bool>,
+    /// The end of the selection that the handle under the latest touch does not move.
+    far_end: Cell<Option<usize>>,
+    interaction: RefCell<Retained<UITextInteraction>>,
+    no_keyboard: Retained<UIView>,
 }
 
 define_class!(
@@ -154,6 +159,12 @@ define_class!(
             self.ivars().keyboard_eligible.get()
         }
 
+        /// UIKit brings its keyboard up for a view that answers none here.
+        #[unsafe(method_id(inputView))]
+        fn input_view(&self) -> Option<Retained<UIView>> {
+            self.is_read_only().then(|| self.ivars().no_keyboard.clone())
+        }
+
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> bool {
             let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
@@ -167,7 +178,12 @@ define_class!(
         #[unsafe(method(pointInside:withEvent:))]
         fn point_inside(&self, point: CGPoint, _event: Option<&UIEvent>) -> bool {
             let editing = self.ivars().keyboard_eligible.get();
-            editing && self.ivars().field.get().is_some_and(|field| holds(native_rect(field), point))
+            let field = self.ivars().frame.get().map(|frame| native_rect(frame.field));
+            let in_field = field.is_some_and(|field| holds(field, point));
+            // UIKit keeps a handle's touch to itself, so being asked here is all this view hears of it.
+            let far_end = self.far_end_at(point);
+            self.ivars().far_end.set(far_end);
+            editing && (in_field || far_end.is_some())
         }
 
         #[unsafe(method(resignFirstResponder))]
@@ -215,6 +231,7 @@ define_class!(
                         .is_some_and(|selection| contains_range(&document, &selection.range))
                 }).unwrap_or(false);
             self.ivars().keyboard_eligible.set(eligible);
+            self.follow_whether_it_is_only_read();
             let wanted = eligible && self.ivars().keyboard_desired.get();
             if wanted {
                 self.leave_the_secret();
@@ -231,9 +248,7 @@ define_class!(
             }
             // GPUI only reports post-edit invalidation. Defer until its
             // Window borrow is released before UIKit queries the handler.
-            if self.ivars().text_changed.replace(false) {
-                self.tell_of_the_text();
-            }
+            self.tell_of_what_changed();
         }
 
         #[unsafe(method(canPerformAction:withSender:))]
@@ -244,9 +259,10 @@ define_class!(
             let keyboard = self.ivars().keyboard.get();
             let pasteable = standard == Standard::Paste && copied_for(keyboard);
             let secure = keyboard.secure;
+            let is_read_only = self.is_read_only();
             self.with_handler(|handler| {
                 Some(FieldFacts {
-                    editable: handler.query_accepts_focused_text_input(),
+                    editable: handler.query_accepts_focused_text_input() && !is_read_only,
                     secure,
                     selection: handler.selected_text_range(false)?.range,
                     document: document_range(handler)?,
@@ -425,6 +441,8 @@ define_class!(
         #[unsafe(method(setSelectedTextRange:))]
         fn set_selected_text_range(&self, range: Option<&UITextRange>) {
             if let Some(range) = range.and_then(|range| self.validated_range(range)) {
+                let far_end = self.cut_far_end(&range);
+                let range = reaching(range, far_end);
                 self.edit(|handler| {
                     if allowed_range(handler, &range) { handler.set_selected_text_range(range); }
                 });
@@ -569,16 +587,11 @@ define_class!(
             self.ivars().window.draw_pending_frame();
             (|| {
             let Some(range) = self.validated_range(range) else { return NSArray::new(); };
-            let bounds = self.with_handler(|handler| {
-                if !allowed_range(handler, &range) { return Vec::new(); }
-                handler.selection_bounds_for_range(range)
-            }).unwrap_or_default();
-            let count = bounds.len();
-            let rectangles = bounds.into_iter().enumerate().map(|(index, bounds)| {
+            let rectangles = self.shown_rows(range).into_iter().map(|row| {
                     let this = SelectionRect::alloc(self.mtm()).set_ivars(SelectionRectIvars {
-                        rect: self.on_surface(native_rect(bounds)),
-                        contains_start: index == 0,
-                        contains_end: index + 1 == count,
+                        rect: native_rect(row.bounds),
+                        contains_start: row.contains_start,
+                        contains_end: row.contains_end,
                     });
                     let this: Retained<SelectionRect> = unsafe { msg_send![super(this), init] };
                     this.into_super()
@@ -589,7 +602,6 @@ define_class!(
         #[unsafe(method_id(closestPositionToPoint:))]
         fn closest_position(&self, point: CGPoint) -> Option<Retained<UITextPosition>> {
             self.ivars().window.draw_pending_frame();
-            let point = self.off_surface(point);
             self.with_handler(|handler| {
                 let offset = handler.character_index_for_point(gpui::point(px(point.x as f32), px(point.y as f32)))?;
                 allowed_range(handler, &(offset..offset)).then_some(offset)
@@ -614,7 +626,8 @@ define_class!(
         }
         #[unsafe(method_id(textInputView))]
         fn text_input_view(&self) -> Retained<UIView> {
-            self.ivars().surface.clone()
+            let view: &UIView = self;
+            view.retain()
         }
     }
 
@@ -639,17 +652,47 @@ impl TextInputView {
             text_changed: Cell::new(false),
             known: RefCell::new(None),
             text_moves: Cell::new(false),
-            field: Cell::new(None),
-            surface: UIView::new(main_thread),
+            frame: Cell::new(None),
+            selection_moved: Cell::new(false),
+            far_end: Cell::new(None),
+            interaction: RefCell::new(UITextInteraction::textInteractionForMode(
+                UITextInteractionMode::Editable,
+                main_thread,
+            )),
+            no_keyboard: UIView::new(main_thread),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
-        this.addSubview(&this.ivars().surface);
-        let interaction =
-            UITextInteraction::textInteractionForMode(UITextInteractionMode::Editable, main_thread);
-        let input: &UIResponder = &this;
-        unsafe { interaction.setTextInput(Some(input)) };
-        this.addInteraction(ProtocolObject::from_ref(&*interaction));
+        this.attach_interaction();
         this
+    }
+
+    fn attach_interaction(&self) {
+        let interaction = self.ivars().interaction.borrow().clone();
+        let input: &UIResponder = self;
+        unsafe { interaction.setTextInput(Some(input)) };
+        self.addInteraction(ProtocolObject::from_ref(&*interaction));
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.ivars().configuration.borrow().read_only
+    }
+
+    /// UIKit's touch editing for the field as it is now. In text that is only read it selects and
+    /// lays its handles, and offers nothing that would change it.
+    fn follow_whether_it_is_only_read(&self) {
+        let mode = match self.is_read_only() {
+            true => UITextInteractionMode::NonEditable,
+            false => UITextInteractionMode::Editable,
+        };
+        let laid = self.ivars().interaction.borrow().clone();
+        if laid.textInteractionMode() == mode {
+            return;
+        }
+        self.removeInteraction(ProtocolObject::from_ref(&*laid));
+        self.ivars()
+            .interaction
+            .replace(UITextInteraction::textInteractionForMode(mode, self.mtm()));
+        self.attach_interaction();
     }
 
     pub(super) fn set_window(&self, window: std::rc::Weak<IosWindowState>) {
@@ -807,28 +850,121 @@ impl TextInputView {
             handler.bounds_for_range(range)
         })
         .flatten()
-        .map(|bounds| self.on_surface(native_rect(bounds)))
+        .map(native_rect)
     }
 
     pub(super) fn set_text_frame(&self, frame: TextFrame) {
-        self.ivars().field.set(Some(frame.field));
-        let text = native_rect(frame.text);
-        if self.ivars().surface.frame() != text {
-            self.ivars().surface.setFrame(text);
+        let moved = self.ivars().frame.replace(Some(frame)) != Some(frame);
+        if moved && self.shows_a_selection() {
+            self.ivars().selection_moved.set(true);
+            self.refresh_keyboard();
         }
     }
 
-    fn on_surface(&self, rect: CGRect) -> CGRect {
-        let origin = self.ivars().surface.frame().origin;
-        CGRect::new(
-            CGPoint::new(rect.origin.x - origin.x, rect.origin.y - origin.y),
-            rect.size,
-        )
+    fn tell_of_what_changed(&self) {
+        if self.ivars().text_changed.replace(false) {
+            self.tell_of_the_text();
+        }
+        if self.ivars().selection_moved.replace(false) {
+            self.tell_of_the_move();
+        }
+        self.show_the_selection();
     }
 
-    fn off_surface(&self, point: CGPoint) -> CGPoint {
-        let origin = self.ivars().surface.frame().origin;
-        CGPoint::new(point.x + origin.x, point.y + origin.y)
+    /// UIKit shows a selection only after a touch in the view. One that a program made in a field
+    /// that is only read stays unshown until its display is turned on.
+    fn show_the_selection(&self) {
+        if !self.isFirstResponder() {
+            return;
+        }
+        if !self.is_read_only() {
+            return;
+        }
+        if !self.shows_a_selection() {
+            return;
+        }
+        // The class is new in iOS 17, and naming it where there is none panics.
+        if AnyClass::get(c"UITextSelectionDisplayInteraction").is_none() {
+            return;
+        }
+        for interaction in self.interactions() {
+            let object: &AnyObject = (*interaction).as_ref();
+            if let Some(display) = object.downcast_ref::<UITextSelectionDisplayInteraction>() {
+                display.setActivated(true);
+            }
+        }
+    }
+
+    /// Text being composed is the keyboard's, and a caret is not a selection.
+    fn shows_a_selection(&self) -> bool {
+        self.ivars()
+            .known
+            .borrow()
+            .as_ref()
+            .is_some_and(|text| !text.selected.is_empty() && text.marked.is_none())
+    }
+
+    /// UIKit draws a selection where it last asked for it, and asks again only when told of one.
+    fn tell_of_the_move(&self) {
+        if self.shows_a_selection() {
+            self.telling_of_the_selection(|| {});
+        }
+    }
+
+    fn telling_of_the_selection(&self, change: impl FnOnce()) {
+        let input = Some(ProtocolObject::from_ref(self));
+        let delegate = self.inputDelegate();
+        if let Some(delegate) = &delegate {
+            delegate.selectionWillChange(input);
+        }
+        change();
+        if let Some(delegate) = &delegate {
+            delegate.selectionDidChange(input);
+        }
+    }
+
+    fn shown_rows(&self, range: Range<usize>) -> Vec<SelectedRow> {
+        self.with_handler(|handler| {
+            if !allowed_range(handler, &range) {
+                return Vec::new();
+            }
+            let rows = handler.selection_bounds_for_range(range);
+            rows_in_sight(rows, self.ivars().frame.get().map(|frame| frame.field))
+        })
+        .unwrap_or_default()
+    }
+
+    fn far_end_at(&self, point: CGPoint) -> Option<usize> {
+        let selected = self
+            .with_handler(|handler| handler.selected_text_range(false))
+            .flatten()?
+            .range;
+        if selected.is_empty() {
+            return None;
+        }
+        far_end(&self.shown_rows(selected.clone()), &selected, point)
+    }
+
+    /// The far end of the touched handle, where `read` has there only UIKit's reading of the other
+    /// handle at the edge the field cuts the selection at. With both ends in sight UIKit reads both,
+    /// and its answer stands as it is.
+    fn cut_far_end(&self, read: &Range<usize>) -> Option<usize> {
+        let far = self.ivars().far_end.get()?;
+        if !self.shown_rows(far..far).is_empty() {
+            return None;
+        }
+        let selected = self
+            .with_handler(|handler| handler.selected_text_range(false))
+            .flatten()?
+            .range;
+        let below = far > read.end;
+        let end = if below { read.end } else { read.start };
+        at_the_cut(
+            &self.shown_rows(end..end),
+            &self.shown_rows(selected),
+            below,
+        )
+        .then_some(far)
     }
 
     fn character_range(&self, offset: usize) -> Option<Retained<UITextRange>> {
@@ -871,15 +1007,7 @@ impl TextInputView {
     }
 
     fn choose(&self, range: &UITextRange) {
-        let input = Some(ProtocolObject::from_ref(self));
-        let delegate = self.inputDelegate();
-        if let Some(delegate) = &delegate {
-            delegate.selectionWillChange(input);
-        }
-        self.setSelectedTextRange(Some(range));
-        if let Some(delegate) = &delegate {
-            delegate.selectionDidChange(input);
-        }
+        self.telling_of_the_selection(|| self.setSelectedTextRange(Some(range)));
     }
 
     pub(super) fn set_keyboard_visible(&self, visible: bool) {
@@ -891,6 +1019,7 @@ impl TextInputView {
         // Taking the handler during draw must not clear this identity: the
         // replacement adapter can still represent the same focused document.
         if self.ivars().input_field.replace(field) != field {
+            self.ivars().far_end.set(None);
             self.ivars().text_moves.set(true);
             if field.is_some() {
                 self.ivars().text_changed.set(true);
@@ -981,6 +1110,94 @@ impl TextInputView {
                 self.refresh_keyboard();
             }
         }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct SelectedRow {
+    bounds: gpui::Bounds<gpui::Pixels>,
+    contains_start: bool,
+    contains_end: bool,
+}
+
+fn rows_in_sight(
+    rows: Vec<gpui::Bounds<gpui::Pixels>>,
+    field: Option<gpui::Bounds<gpui::Pixels>>,
+) -> Vec<SelectedRow> {
+    let in_sight = |row: gpui::Bounds<gpui::Pixels>| {
+        let Some(field) = field else { return Some(row) };
+        let shown = row.intersect(&field);
+        let is_beside = row.right() < field.left() || row.left() > field.right();
+        (!is_beside && shown.size.height > px(0.)).then_some(shown)
+    };
+    let mut visible: Vec<_> = rows
+        .into_iter()
+        .filter_map(in_sight)
+        .map(|bounds| SelectedRow {
+            bounds,
+            contains_start: false,
+            contains_end: false,
+        })
+        .collect();
+    if let Some(first) = visible.first_mut() {
+        first.contains_start = true;
+    }
+    if let Some(last) = visible.last_mut() {
+        last.contains_end = true;
+    }
+    visible
+}
+
+/// The end of `selected` that a drag of the handle at `point` leaves where it is, or none where no
+/// handle is there. A handle's knob is drawn past its row, above the first and below the last.
+fn far_end(rows: &[SelectedRow], selected: &Range<usize>, point: CGPoint) -> Option<usize> {
+    const TARGET: f64 = 44.;
+    let away = |x: f64, y: f64| {
+        let origin = CGPoint::new(x - TARGET / 2., y - TARGET / 2.);
+        holds(CGRect::new(origin, CGSize::new(TARGET, TARGET)), point)
+            .then(|| (point.x - x).hypot(point.y - y))
+    };
+    rows.iter()
+        .flat_map(|row| {
+            let CGRect { origin, size } = native_rect(row.bounds);
+            let start = away(origin.x, origin.y).filter(|_| row.contains_start);
+            let end = away(origin.x + size.width, origin.y + size.height);
+            let end = end.filter(|_| row.contains_end);
+            [
+                start.map(|away| (away, selected.end)),
+                end.map(|away| (away, selected.start)),
+            ]
+        })
+        .flatten()
+        .min_by(|one, other| one.0.total_cmp(&other.0))
+        .map(|(_, far)| far)
+}
+
+/// Whether an end is read on the outermost selected row in sight on its side, or past it. A word
+/// chosen afresh further in is not the cut's reading.
+fn at_the_cut(caret: &[SelectedRow], selected: &[SelectedRow], below: bool) -> bool {
+    let edge = if below {
+        selected.last()
+    } else {
+        selected.first()
+    };
+    let (Some(caret), Some(edge)) = (caret.first(), edge) else {
+        return true;
+    };
+    let middle = caret.bounds.center().y;
+    if below {
+        middle >= edge.bounds.top()
+    } else {
+        middle <= edge.bounds.bottom()
+    }
+}
+
+/// Where a selection is longer than its field shows, UIKit reads the handle it is not dragging as
+/// the letter at the cut edge. The field's own end stands there instead.
+fn reaching(range: Range<usize>, far_end: Option<usize>) -> Range<usize> {
+    match far_end {
+        Some(far) if !range.is_empty() => range.start.min(far)..range.end.max(far),
+        _ => range,
     }
 }
 
@@ -1204,6 +1421,114 @@ pub(super) mod tests {
         }
     );
 
+    fn text_only_read_is_selected_without_a_keyboard_test(main_thread: MainThreadMarker) {
+        let view = TextInputView::new(CGRect::ZERO, main_thread);
+        let laid = || view.ivars().interaction.borrow().clone();
+        let written = laid();
+        assert_eq!(
+            written.textInteractionMode(),
+            UITextInteractionMode::Editable
+        );
+        assert!(view.inputView().is_none(), "UIKit's own keyboard");
+        view.set_configuration(&TextInputConfiguration {
+            read_only: true,
+            ..TextInputConfiguration::default()
+        });
+        view.reconcile_text_input(sel!(reconcileTextInput));
+        assert_eq!(
+            laid().textInteractionMode(),
+            UITextInteractionMode::NonEditable
+        );
+        assert!(written.view().is_none(), "one touch editing at a time");
+        assert!(
+            view.inputView().is_some(),
+            "an empty view in the keyboard's place"
+        );
+        view.set_configuration(&TextInputConfiguration::default());
+        view.reconcile_text_input(sel!(reconcileTextInput));
+        assert_eq!(
+            laid().textInteractionMode(),
+            UITextInteractionMode::Editable
+        );
+        assert!(view.inputView().is_none());
+    }
+
+    fn a_selection_is_cut_to_its_field_and_held_at_its_edges_test() {
+        let row = |top: f32| {
+            gpui::Bounds::new(gpui::point(px(10.), px(top)), gpui::size(px(200.), px(20.)))
+        };
+        let field = gpui::Bounds::new(gpui::point(px(0.), px(130.)), gpui::size(px(300.), px(40.)));
+        let rows = || [100., 120., 140., 160., 180.].map(row).to_vec();
+        let held = |row: &SelectedRow| (row.contains_start, row.contains_end);
+        let shown = rows_in_sight(rows(), Some(field));
+        assert_eq!(shown.len(), 3, "the rows the field shows");
+        assert_eq!(shown[0].bounds.top(), field.top(), "cut where the field is");
+        assert_eq!(shown[2].bounds.bottom(), field.bottom());
+        assert_eq!(held(&shown[0]), (true, false));
+        assert_eq!(held(&shown[1]), (false, false));
+        assert_eq!(held(&shown[2]), (false, true));
+        assert_eq!(
+            held(&rows_in_sight(vec![row(140.)], Some(field))[0]),
+            (true, true)
+        );
+        let unplaced = rows_in_sight(rows(), None);
+        assert_eq!(unplaced.len(), 5, "a field whose place is not known yet");
+    }
+
+    fn a_knob_drawn_past_its_field_is_touched_test() {
+        let bounds = |x: f32, y: f32, width: f32| {
+            gpui::Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(width), px(21.)))
+        };
+        let field = gpui::Bounds::new(
+            gpui::point(px(16.), px(691.)),
+            gpui::size(px(358.), px(42.)),
+        );
+        let rows = vec![bounds(16., 691., 342.), bounds(16., 712., 234.)];
+        let shown = rows_in_sight(rows, Some(field));
+        let touched = |x: f64, y: f64| far_end(&shown, &(0..600), CGPoint::new(x, y)).is_some();
+        assert!(touched(16., 685.), "above the start");
+        assert!(touched(250., 737.), "below the end");
+        assert!(!touched(250., 778.), "a button under it");
+        assert!(!touched(130., 685.), "between the ends");
+    }
+
+    fn a_dragged_handle_leaves_the_far_end_where_the_field_has_it_test() {
+        let bounds = |y: f32, width: f32| {
+            gpui::Bounds::new(gpui::point(px(16.), px(y)), gpui::size(px(width), px(21.)))
+        };
+        let field = gpui::Bounds::new(
+            gpui::point(px(16.), px(691.)),
+            gpui::size(px(358.), px(42.)),
+        );
+        let above_to_below = vec![
+            bounds(670., 342.),
+            bounds(691., 342.),
+            bounds(712., 234.),
+            bounds(733., 200.),
+        ];
+        let shown = rows_in_sight(above_to_below, Some(field));
+        let selected = 0..600;
+        let end_handle = far_end(&shown, &selected, CGPoint::new(250., 737.));
+        assert_eq!(end_handle, Some(0));
+        assert_eq!(reaching(200..450, end_handle), 0..450, "the start stays");
+        let start_handle = far_end(&shown, &selected, CGPoint::new(16., 685.));
+        assert_eq!(start_handle, Some(600));
+        assert_eq!(reaching(250..400, start_handle), 250..600, "the end stays");
+        assert_eq!(reaching(600..650, Some(600)), 600..650, "dragged past it");
+        assert_eq!(reaching(300..300, end_handle), 300..300, "a caret");
+        assert_eq!(reaching(200..210, None), 200..210, "no handle touched");
+        let caret = |y: f32| rows_in_sight(vec![bounds(y, 0.)], Some(field));
+        assert!(at_the_cut(&caret(712.), &shown, true), "the cut below");
+        assert!(at_the_cut(&caret(733.), &shown, true), "past the field");
+        assert!(!at_the_cut(&caret(691.), &shown, true), "a word further in");
+        assert!(at_the_cut(&caret(691.), &shown, false), "the cut above");
+        assert!(at_the_cut(&caret(670.), &shown, false), "before the field");
+        assert!(
+            !at_the_cut(&caret(712.), &shown, false),
+            "a word further in"
+        );
+    }
+
     #[allow(
         dead_code,
         reason = "called by the main-thread integration-test harness"
@@ -1212,6 +1537,11 @@ pub(super) mod tests {
         stale_native_objects_test(main_thread);
         edit_actions_follow_the_field_test(main_thread);
         field_move_is_not_echoed_test(main_thread);
+        a_dragged_handle_keeps_its_point_test(main_thread);
+        text_only_read_is_selected_without_a_keyboard_test(main_thread);
+        a_selection_is_cut_to_its_field_and_held_at_its_edges_test();
+        a_knob_drawn_past_its_field_is_touched_test();
+        a_dragged_handle_leaves_the_far_end_where_the_field_has_it_test();
         let view = TextInputView::new(CGRect::ZERO, main_thread);
         let position = view.new_position(3);
         assert_eq!(view.validated_offset(&position), Some(3));
@@ -1624,6 +1954,121 @@ pub(super) mod tests {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "called by the main-thread integration-test harness"
+    )]
+    pub(crate) fn a_shown_selection_is_told_again_where_its_text_moves(
+        main_thread: MainThreadMarker,
+        window: std::rc::Weak<IosWindowState>,
+        reads: impl Fn(Document),
+    ) {
+        const ANOTHER_PLACE: [&str; 2] = ["selection-will", "selection-did"];
+        let (view, delegate) = told(main_thread);
+        view.set_window(window);
+        let hears = || {
+            objc2::rc::autoreleasepool(|_| view.reconcile_text_input(sel!(reconcileTextInput)));
+            delegate.ivars().take()
+        };
+        let shown_at = |field: f32, text: f32| {
+            let size = gpui::size(px(300.), px(80.));
+            view.set_text_frame(TextFrame {
+                field: gpui::Bounds::new(gpui::point(px(10.), px(field)), size),
+                text: gpui::Bounds::new(gpui::point(px(10.), px(text)), size),
+            });
+        };
+        let becomes = |document: Document| {
+            reads(document);
+            view.state_changed(TextInputStateChange::SelectionChanged);
+        };
+        let selected = || Document {
+            selected: 0..3,
+            ..typed("Oak 2")
+        };
+
+        // A sheet's field is read while the sheet is still below the window.
+        shown_at(900., 900.);
+        reads(selected());
+        let mut fields = slotmap::SlotMap::<gpui::FocusId, ()>::with_key();
+        view.set_input_field(Some(fields.insert(())));
+        assert_eq!(hears(), ANOTHER_TEXT);
+
+        shown_at(400., 400.);
+        assert_eq!(hears(), ANOTHER_PLACE, "the field slid up");
+        shown_at(400., 370.);
+        assert_eq!(hears(), ANOTHER_PLACE, "the text scrolled in its field");
+        shown_at(400., 370.);
+        assert!(hears().is_empty(), "a frame that moved nothing");
+
+        shown_at(300., 270.);
+        becomes(typed("Oak 2"));
+        assert_eq!(hears(), ANOTHER_PLACE, "a caret took the selection's place");
+        shown_at(200., 170.);
+        assert!(hears().is_empty(), "a caret is no selection");
+
+        becomes(Document {
+            marked: Some(0..3),
+            ..selected()
+        });
+        assert_eq!(hears(), ANOTHER_PLACE);
+        shown_at(100., 70.);
+        assert!(hears().is_empty(), "text being composed is left alone");
+    }
+
+    #[allow(
+        dead_code,
+        reason = "called by the main-thread integration-test harness"
+    )]
+    pub(crate) fn a_selection_made_by_code_is_shown(
+        main_thread: MainThreadMarker,
+        window: std::rc::Weak<IosWindowState>,
+        reads: impl Fn(Document),
+    ) {
+        let (view, _delegate) = told(main_thread);
+        view.set_window(window);
+        #[allow(deprecated)] // The standalone protocol harness has no UIApplication scene.
+        let screen = UIWindow::initWithFrame(
+            UIWindow::alloc(main_thread),
+            CGRect::new(CGPoint::ZERO, CGSize::new(320., 480.)),
+        );
+        let controller = UIViewController::new(main_thread);
+        controller.setView(Some(&view));
+        screen.setRootViewController(Some(&controller));
+        screen.makeKeyAndVisible();
+        let is_shown = || {
+            view.interactions().iter().any(|interaction| {
+                let object: &AnyObject = (*interaction).as_ref();
+                object
+                    .downcast_ref::<UITextSelectionDisplayInteraction>()
+                    .is_some_and(|display| display.isActivated())
+            })
+        };
+        let becomes = |selected: Range<usize>| {
+            reads(Document {
+                selected,
+                ..typed("Oak 2")
+            });
+            view.state_changed(TextInputStateChange::SelectionChanged);
+            view.tell_of_what_changed();
+        };
+
+        view.set_configuration(&TextInputConfiguration {
+            read_only: true,
+            ..TextInputConfiguration::default()
+        });
+        view.follow_whether_it_is_only_read();
+        let mut fields = slotmap::SlotMap::<gpui::FocusId, ()>::with_key();
+        view.set_input_field(Some(fields.insert(())));
+        view.ivars().keyboard_eligible.set(true);
+        assert!(view.becomeFirstResponder());
+
+        becomes(0..0);
+        assert!(!is_shown(), "a caret is no selection");
+        becomes(0..3);
+        assert!(is_shown(), "selected by code, with no touch");
+        screen.setHidden(true);
+    }
+
     fn field_move_is_not_echoed_test(main_thread: MainThreadMarker) {
         let screen = CGRect::new(CGPoint::ZERO, CGSize::new(400., 800.));
         let (view, delegate) = told(main_thread);
@@ -1652,14 +2097,28 @@ pub(super) mod tests {
             "a field move reached the keyboard: {:?}",
             delegate.ivars().borrow()
         );
-        assert_eq!(view.ivars().field.get(), Some(moved));
-        let surface: Retained<UIView> = unsafe { msg_send![&*view, textInputView] };
-        assert_eq!(surface.frame(), native_rect(scrolled));
-        let caret = CGRect::new(CGPoint::new(15., 210.), CGSize::new(1., 20.));
-        assert_eq!(view.on_surface(caret).origin, CGPoint::new(55., 10.));
         assert_eq!(
-            view.off_surface(CGPoint::new(55., 10.)),
-            CGPoint::new(15., 210.)
+            view.ivars().frame.get().map(|frame| frame.field),
+            Some(moved)
+        );
+    }
+
+    fn a_dragged_handle_keeps_its_point_test(main_thread: MainThreadMarker) {
+        let screen = CGRect::new(CGPoint::ZERO, CGSize::new(390., 844.));
+        let view = TextInputView::new(screen, main_thread);
+        let field = gpui::Bounds::new(
+            gpui::point(px(16.), px(691.)),
+            gpui::size(px(358.), px(42.)),
+        );
+        view.set_text_frame(TextFrame { field, text: field });
+        let input: Retained<UIView> = unsafe { msg_send![&*view, textInputView] };
+        let finger = CGPoint::new(120., 724.);
+        let there = input.convertPoint_fromView(finger, Some(&view));
+        assert_eq!(there, finger, "UIKit asks about the point in either view");
+        let size = input.bounds().size;
+        assert!(
+            there.x < size.width && there.y < size.height,
+            "UIKit holds the point between zero and this size"
         );
     }
 

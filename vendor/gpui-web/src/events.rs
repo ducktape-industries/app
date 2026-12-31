@@ -576,7 +576,8 @@ impl WebWindowInner {
     /// We don't use `navigator.virtualKeyboard` here because it's
     /// Chromium-only.
     pub(crate) fn show_virtual_keyboard(self: &Rc<Self>) {
-        if !self.touch_input {
+        let takes_keys = self.touch_input && !self.is_only_read.get();
+        if !takes_keys {
             return;
         }
         let was_enabled = self.ime_mirror.virtual_keyboard_enabled();

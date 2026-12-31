@@ -546,6 +546,7 @@ pub(crate) fn text_input(value: &sdk::TextInputConfiguration) -> kit::TextInputC
             *input_action,
             TextInputAction { Unspecified, Enter, Done, Go, Next, Previous, Search, Send }
         ),
+        ..Default::default()
     }
 }
 

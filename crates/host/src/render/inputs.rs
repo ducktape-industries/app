@@ -181,7 +181,7 @@ pub(super) struct Field {
 /// What the tree that draws a field hears from its engine.
 struct Hears {
     _edits: Subscription,
-    _enter: Subscription,
+    _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
 }
 
@@ -239,7 +239,6 @@ impl ViewTree {
         debug_assert_eq!(path.last(), Some(id));
         self.hear_keystrokes(cx);
         self.mount_field(&path, node, window, cx);
-        let editable = !options.disabled && !options.read_only;
         let field = self.fields.get_mut(&path).expect("field inserted");
         let asked = field.keyboard();
         field.on_change = *on_change;
@@ -261,6 +260,13 @@ impl ViewTree {
         if field.language.as_deref() != language.as_deref() {
             field.language = language.as_deref().map(Into::into);
         }
+        field.look = Some(FieldLook {
+            style: style.clone(),
+            disabled: options.disabled,
+            read_only: options.read_only,
+            caret_only: options.caret_only,
+            secure: *secure,
+        });
         let mut events = Vec::new();
         if field.newest_document() != *generation {
             let adopted = field.adopt(
@@ -331,26 +337,18 @@ impl ViewTree {
                 state.update(cx, |state, cx| state.set_soft_wrap(wraps, window, cx));
             }
             let selection = cx.theme().selection;
-            state.update(cx, |state, _| {
+            state.update(cx, |state, cx| {
+                state.set_disabled(options.disabled, cx);
+                state.set_readonly(options.read_only, cx);
                 state.set_editor_style(gpui_base::input::InputEditorStyle {
                     selection,
                     ..Default::default()
                 })
             });
-            if state.read(cx).is_editable() != editable {
-                state.update(cx, |state, cx| state.set_readonly(!editable, cx));
-            }
         }
         let engine = field.engine.clone();
         self.lifts =
             pointer::LiftSpec::links(value, marks, || pointer::Laid::Field(engine.clone()));
-        field.look = Some(FieldLook {
-            style: style.clone(),
-            disabled: options.disabled,
-            read_only: options.read_only,
-            caret_only: options.caret_only,
-            secure: *secure,
-        });
         let accessible = Accessible {
             value: (!secure).then(|| field.text.clone()),
             ..accessible(node)
@@ -523,17 +521,25 @@ impl ViewTree {
             window,
             move |this, _, window, cx| this.field_observed(&observed, window, cx)
         ));
-        let submitted = path.clone();
-        let enter = engine!(engine, |state| cx.subscribe_in(
+        let named = path.clone();
+        let events = engine!(engine, |state| cx.subscribe_in(
             state,
             window,
             move |this, _, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event
-                    && let Some(message) = this.fields.get(&submitted).and_then(|f| f.on_submit)
-                {
-                    this.activate();
-                    this.keep_keys_waiting(window, cx);
-                    cx.emit(wire::Event::Message(message));
+                let Some(field) = this.fields.get(&named) else {
+                    return;
+                };
+                match event {
+                    InputEvent::Focus => field.offer_handles(window, cx),
+                    InputEvent::PressEnter { .. } => {
+                        let Some(message) = field.on_submit else {
+                            return;
+                        };
+                        this.activate();
+                        this.keep_keys_waiting(window, cx);
+                        cx.emit(wire::Event::Message(message));
+                    }
+                    InputEvent::Blur | InputEvent::Change => {}
                 }
             }
         ));
@@ -543,7 +549,7 @@ impl ViewTree {
             .then(|| keyboard::follow(engine, path.clone(), window, cx));
         Hears {
             _edits: edits,
-            _enter: enter,
+            _events: events,
             _keyboard: keyboard,
         }
     }
@@ -985,6 +991,18 @@ impl Field {
         engine!(&self.engine, |state| state.read(cx).is_editable())
     }
 
+    fn offer_handles(&self, window: &Window, cx: &mut App) {
+        let reading = self
+            .look
+            .as_ref()
+            .is_some_and(|look| look.read_only && !look.disabled);
+        let offer = reading && self.is_focused(window) && engine_edits_touched_text();
+        if offer {
+            engine!(&self.engine, |state| state
+                .update(cx, |state, cx| state.show_touch_handles(cx)));
+        }
+    }
+
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
         engine!(&self.engine, |state| state
             .update(cx, |state, cx| { state.focus(window, cx) }));
@@ -1225,6 +1243,9 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(Option<wire::Event>, bool)> {
+        if matches!(made, Made::Pointed | Made::Adopted) {
+            self.offer_handles(window, cx);
+        }
         let (text, cursor, preedit, tokens) = self.read(window, cx);
         let replays = engine!(&self.engine, |state| state.read(cx).history_replays());
         let is_replayed = std::mem::replace(&mut self.replays, replays) != replays;

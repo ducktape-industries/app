@@ -3008,6 +3008,10 @@ pub struct TextInputConfiguration {
     pub suggestions: bool,
     /// The action advertised on a software keyboard's confirm ("enter") key.
     pub input_action: TextInputAction,
+    /// The text is only read: it is selected and copied as any other, no
+    /// software keyboard comes up for it, and nothing that would change it is
+    /// offered.
+    pub read_only: bool,
 }
 
 /// Automatic capitalization applied by software keyboards.

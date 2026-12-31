@@ -109,6 +109,16 @@ fn main() {
             window::has_document,
             window::set_waits,
         );
+        text_input::tests::a_shown_selection_is_told_again_where_its_text_moves(
+            main_thread,
+            std::rc::Rc::downgrade(&window),
+            window::has_document,
+        );
+        text_input::tests::a_selection_made_by_code_is_shown(
+            main_thread,
+            std::rc::Rc::downgrade(&window),
+            window::has_document,
+        );
         println!("UIKit text input native protocol smoke test passed");
     }
 }

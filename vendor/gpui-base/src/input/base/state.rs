@@ -1737,6 +1737,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.disabled = disabled;
         self.undo_manager.set_enabled(self.is_editable());
         if disabled {
+            self.dismiss_touch_selection(cx);
             M::hide_context_menu(self, cx);
             M::clear_inline_completion(self, cx);
         }
@@ -1900,8 +1901,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// this input, from [`Self::input_action`], [`Self::autocorrect`] and
     /// [`Self::autocapitalize`] or the defaults they describe.
     pub fn text_input_configuration(&self) -> TextInputConfiguration {
+        let read_only = self.readonly;
         if let Some(configuration) = &self.text_input {
-            return configuration.clone();
+            return TextInputConfiguration {
+                read_only,
+                ..configuration.clone()
+            };
         }
         // Masking is a presentation choice, not a reliable content type: a
         // revealed password must not acquire text assistance. Keep assistance
@@ -1919,6 +1924,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             autocapitalize: self.autocapitalize.unwrap_or(Autocapitalize::None),
             suggestions: autocorrect,
             input_action,
+            read_only,
         }
     }
 
@@ -5952,16 +5958,17 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
     /// The whole document's length in UTF-16 units.
     ///
     /// Platforms use this to learn that the handler has a document at all:
-    /// the iOS backend only makes the view first responder, and so only shows
-    /// the on-screen keyboard, when it can tell the document's range. So a
-    /// disabled or read-only field reports none.
+    /// the iOS backend only makes the view first responder, and so only lays
+    /// its handles over the text, when it can tell the document's range. So a
+    /// disabled field reports none, and a read-only one its length, whose
+    /// words are selected there as in any other
+    /// ([`TextInputConfiguration::read_only`] keeps the keyboard down).
     fn text_length_utf16(
         &mut self,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        self.is_editable()
-            .then(|| self.offset_to_utf16(self.text.len()))
+        (!self.disabled).then(|| self.offset_to_utf16(self.text.len()))
     }
 
     /// Select the given range, as the platform's own text UI asks when it
@@ -6530,7 +6537,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
     }
 
     /// The whole document while the field is editable; `None` when disabled or
-    /// read-only, so no keyboard rises for it.
+    /// read-only, where nothing may be written.
     fn text_input_editable_range(
         &mut self,
         _window: &mut Window,
@@ -6554,52 +6561,31 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         };
         let range = self.range_from_utf16(&range_utf16);
         let range = self.drawn_offset(range.start)..self.drawn_offset(range.end);
-        let line_height = last_layout.line_height;
-        let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
-        let mut rects = Vec::new();
-        let mut y = last_layout.visible_top;
-        for (vi, line) in last_layout.lines.iter().enumerate() {
-            let (spacer_above, spacer_below) = last_layout.spacers(vi);
-            y += spacer_above;
-            let line_start = last_layout.visible_line_byte_offsets[vi];
-            let line_end = line_start + line.len();
-            let size = line.size(line_height);
-            if range.start <= line_end && range.end >= line_start {
-                let start = range.start.max(line_start) - line_start;
-                let end = range.end.min(line_end) - line_start;
-                let start_at = line.position_for_index(start, last_layout, false);
-                let end_at = line.position_for_index(end, last_layout, true);
-                if let (Some(start_at), Some(end_at)) = (start_at, end_at) {
-                    // One rectangle per wrapped row between the two positions:
-                    // the first row from the start to its right edge, the rows
-                    // between full width, the last row from the left edge to
-                    // the end; a single row from the start to the end.
-                    let mut row_y = start_at.y;
-                    while row_y <= end_at.y {
-                        let left = if row_y == start_at.y {
-                            start_at.x
-                        } else {
-                            px(0.)
-                        };
-                        let right = if row_y == end_at.y {
-                            end_at.x
-                        } else {
-                            size.width
-                        };
-                        rects.push(Bounds::from_corners(
-                            origin + point(left, y + row_y),
-                            origin + point(right, y + row_y + line_height),
-                        ));
-                        row_y += line_height;
-                    }
-                }
-            }
-            y += size.height + spacer_below;
-            if line_start > range.end {
-                break;
-            }
+        if range.is_empty() {
+            let (_, _, position) = self.line_and_position_for_offset(range.start);
+            return position
+                .into_iter()
+                .map(|at| {
+                    Bounds::new(
+                        bounds.origin + at,
+                        gpui::size(px(0.), last_layout.line_height),
+                    )
+                })
+                .collect();
         }
-        rects
+        let origin = bounds.origin + point(last_layout.text_origin_x, px(0.));
+        TextElement::<M>::layout_range_corners(&range, last_layout)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| {
+                let left = row.top_left.x.min(row.top_right.x);
+                let right = row.top_left.x.max(row.top_right.x);
+                Bounds::from_corners(
+                    origin + point(left, row.top_left.y),
+                    origin + point(right, row.bottom_right.y),
+                )
+            })
+            .collect()
     }
 
     fn text_input_configuration(
@@ -8778,15 +8764,20 @@ mod tests {
                     state.set_value("\n", window, cx);
                     assert_eq!(state.text().to_string(), "");
 
-                    // Not editable: neither a length nor a range, so no keyboard.
                     state.set_disabled(true, cx);
                     assert_eq!(state.text_length_utf16(window, cx), None);
                     assert_eq!(state.text_input_editable_range(window, cx), None);
                     state.set_disabled(false, cx);
                     assert_eq!(state.text_length_utf16(window, cx), Some(0));
+                    state.set_value("한글", window, cx);
                     state.set_readonly(true, cx);
-                    assert_eq!(state.text_length_utf16(window, cx), None);
+                    assert_eq!(state.text_length_utf16(window, cx), Some(2));
                     assert_eq!(state.text_input_editable_range(window, cx), None);
+                    assert!(state.text_input_configuration(window, cx).read_only);
+                    state.set_selected_text_range(0..1, window, cx);
+                    assert_eq!(state.selected_range(), 0..3);
+                    state.replace_text_in_range(None, "x", window, cx);
+                    assert_eq!(state.text().to_string(), "한글");
                 });
             })
             .unwrap();

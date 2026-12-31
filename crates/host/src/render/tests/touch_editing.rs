@@ -44,6 +44,13 @@ fn claiming_paste(mut field: wire::Node) -> wire::Node {
     field
 }
 
+fn only_read(mut field: wire::Node) -> wire::Node {
+    if let wire::Node::Field { options, .. } = &mut field {
+        options.read_only = true;
+    }
+    field
+}
+
 fn rooted(field: wire::Node) -> wire::Node {
     container_with_style("root", div().size_full().style().clone(), [field])
 }
@@ -132,6 +139,35 @@ fn shown(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> (
         let value = field.value(cx);
         (value[field.selection(cx)].to_owned(), value)
     })
+}
+
+#[gpui_kit::test]
+fn a_selection_a_view_opens_on_gets_handles_only_where_the_engine_owns_touch(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (touch, os, handles) in [
+        (true, false, true),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        os_edits_touched_text_for_test(os);
+        for (id, mut field) in [
+            ("i", only_read(line())),
+            ("composer", only_read(composer())),
+        ] {
+            if let wire::Node::Field { cursor, .. } = &mut field {
+                *cursor = wire::TextRange::from(0..VALUE.len());
+            }
+            let (tree, mut native) = mounted_under(touch, field, cx);
+            native.update(|window, _| window.activate_window());
+            super::consumed_keys::focus(&tree, &["root", id], &mut native);
+            drawn(&mut native);
+            assert_eq!(shown(&tree, &mut native).0, VALUE);
+            let held = live(&tree, &mut native);
+            assert_eq!(held.is_some(), handles, "{id}: touch={touch}, os={os}");
+            assert!(!held.is_some_and(|held| held.is_menu_open()));
+        }
+    }
 }
 
 #[gpui_kit::test]
@@ -238,6 +274,57 @@ fn where_the_os_owns_touch_editing_the_host_only_focuses_and_picks_reach_the_foc
             "{kind}: the OS's paste missed the focused field"
         );
     }
+    os_edits_touched_text_for_test(false);
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_disabled_area_offers_no_document_to_the_os(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+
+    let mut field = composer();
+    if let wire::Node::Field { options, .. } = &mut field {
+        options.disabled = true;
+    }
+    let (tree, mut native) = mounted_under(true, field, cx);
+    let Engine::Area(state) = engine(&tree, &mut native) else {
+        panic!("a multi-line field");
+    };
+    native.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            assert_eq!(state.text_length_utf16(window, cx), None);
+            assert_eq!(state.text_input_editable_range(window, cx), None);
+        });
+    });
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_part_chosen_by_the_os_in_a_field_that_is_only_read_reaches_its_view(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    os_edits_touched_text_for_test(true);
+    let (tree, mut native) = mounted_under(true, only_read(composer()), cx);
+    native.update(|window, _| window.activate_window());
+    long_press(&mut native, on_the_word());
+    let (events, _heard) = emitted(&tree, &mut native);
+    let asked = native.with_input_handler(|field| {
+        field.set_selected_text_range(6..12);
+        field.replace_text_in_range(None, "typed");
+        (field.text_length_utf16(), field.text_input_editable_range())
+    });
+    assert_eq!(asked, Some((Some(VALUE.len()), None)));
+    drawn(&mut native);
+    assert_eq!(
+        shown(&tree, &mut native),
+        ("select".to_owned(), VALUE.to_owned())
+    );
+    let events = events.borrow();
+    let told = events.iter().rev().find_map(|event| match event {
+        wire::Event::Text { change, .. } => Some((change.cursor, change.text.as_str())),
+        _ => None,
+    });
+    assert_eq!(told, Some((wire::TextRange::from(6..12), VALUE)));
     os_edits_touched_text_for_test(false);
     touch_first_for_test(false);
 }

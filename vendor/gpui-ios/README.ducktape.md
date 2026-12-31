@@ -72,30 +72,53 @@ into UIKit's frames.
   published crate has neither of. A push with no handler answers UIKit that nothing was fetched.
   Files: `src/ios/application.rs`, `src/ios/platform.rs`, `Cargo.toml`.
   Tests: `remote_notification_reaches_its_handler_and_is_unhandled_without_one`.
-- **UIKit owns touch editing in the focused field, as in its own text views.** The published text input
-  view is a hidden 1x1 view that only takes keys. Here it spans the Metal view, clear, and carries an
-  editable `UITextInteraction`, so the selection, handles, loupe, edit menu and the keyboard's floating
-  cursor are UIKit's. It takes a touch only inside the focused field (`pointInside:withEvent:` against the
-  box the app tells with `ios::set_text_frame`); every other touch, and every one UIKit does not recognise,
-  goes on to the Metal view. The caret stays the field's own: gpui-base draws it in the frame that lays out
-  the text, and `insertionPointColor` answers clear, since UIKit holds its caret where it last asked for and
-  nothing tells it when the text moves later. `canPerformAction:withSender:` offers what a native field
-  does (no cut or copy of a secret, paste while the pasteboard holds text); `select:` and `selectAll:` set
-  the selection here, and `cut:`, `copy:` and `paste:` reach the app through `ios::on_edit` as an
-  `EditItem`, applied as the field's own action. UIKit making the view first responder again (a tap in the
+- **UIKit owns touch editing in the focused field, as in its own text views.** The published text input view is
+  a hidden 1x1 view that only takes keys. Here it spans the Metal view, clear, and carries an editable
+  `UITextInteraction`, so the selection, handles, loupe, edit menu and the keyboard's floating cursor are
+  UIKit's. It takes a touch only inside the focused field (`pointInside:withEvent:` against the box the app
+  tells with `ios::set_text_frame`) and on a shown selection's knobs, which UIKit draws past that box, above the
+  first row and below the last: 44 points around each end, Apple's least touch target. Every other touch, and
+  every one UIKit does not recognise, goes on to the Metal view. The caret stays the field's own: gpui-base
+  draws it in the frame that lays out the text, and `insertionPointColor` answers clear, since UIKit holds its
+  caret where it last asked for and nothing tells it when the text moves later. `canPerformAction:withSender:`
+  offers what a native field does (no cut or copy of a secret, paste while the pasteboard holds text); `select:`
+  and `selectAll:` set the selection here, and `cut:`, `copy:` and `paste:` reach the app through `ios::on_edit`
+  as an `EditItem`, applied as the field's own action. UIKit making the view first responder again (a tap in the
   field after the keyboard was put away) asks for the keyboard again.
+  A field that is only read (`TextInputConfiguration::read_only`) carries a `UITextInteraction` that is not
+  editable in that one's place, as UIKit's own read-only text view does: the same handles and loupe, and a menu
+  that copies, looks up and translates. No keyboard comes up for it, since its `inputView` is an empty view, and
+  nothing is cut, pasted or typed in it. UIKit draws over the window, not inside the field, so each selected
+  row is clipped to the field. UIKit draws a handle on the first and on the last row it is given, whatever
+  their flags say, so those two say they hold the ends, and a handle where a selection runs past the field is
+  touched like any other. UIKit reads the handle it is not dragging as the letter where that one is drawn,
+  which for such a selection is short of its end. It keeps a handle's touch to itself, so the view hears of it
+  only by being asked whether the point is inside, and notes then the field's other end. Where that end is out
+  of sight and UIKit's answer on its side stands on the outermost row shown, the field's end stays. UIKit
+  shows a selection only after a touch in the view: its `UITextSelectionDisplayInteraction` is there and off
+  for one the program made, as a sheet does that opens with its words selected. So the view turns it on for a
+  read-only field that has a selection and is the first responder (iOS 17 and later, where the class is). It
+  never turns it off.
   Files: `src/gpui_platform_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`,
   `tests/text_input.rs`, `Cargo.toml`.
-  Tests: `edit_actions_follow_the_field_test`.
-- **UIKit reads the text as the next frame shows it.** Its geometry is answered in a plain subview that
-  `textInputView` returns, whose frame is the box the field's text is drawn in, so the handles and loupe
-  ride along when the field moves or scrolls. Every geometry answer first has GPUI draw what changed
-  (`IosWindowState::draw_pending_frame`, `on_geometry_read`: `vendor/gpui` README, Where text sits is read
-  without showing a frame), so UIKit never reads the layout from before a keyboard edit. It may ask any
-  number of times for one letter, and presenting takes one of the layer's three drawables, so the read shows
-  nothing; the demand stays for the display link's next tick.
+  Tests: `edit_actions_follow_the_field_test`, `text_only_read_is_selected_without_a_keyboard_test`,
+  `a_selection_is_cut_to_its_field_and_held_at_its_edges_test`, `a_selection_made_by_code_is_shown`,
+  `a_knob_drawn_past_its_field_is_touched_test`,
+  `a_dragged_handle_leaves_the_far_end_where_the_field_has_it_test`.
+- **UIKit reads the text as the next frame shows it.** `textInputView` is the text view itself, which fills the
+  window, so every point and box is counted from one origin. A subview in the text's box cannot stand there: UIKit
+  holds a dragged handle's point between zero and that view's size and asks about it in the text view's coordinates,
+  so the handle lands a field's offset from the finger or never leaves the first line. UIKit keeps a shown
+  selection's highlight and handles where it last asked for them and asks again only when told of a selection, so
+  the view tells it one as the box moves, as a sheet slides up or the text scrolls. A move tells nothing of a caret,
+  which the field draws, nor of text being composed. Every geometry answer first has GPUI draw what changed
+  (`IosWindowState::draw_pending_frame`, `on_geometry_read`: `vendor/gpui` README, Where text sits is read without
+  showing a frame), so UIKit never reads the layout from before a keyboard edit. It may ask any number of times for
+  one letter, and presenting takes one of the layer's three drawables, so the read shows nothing; the demand stays
+  for the display link's next tick.
   Files: `src/ios/window.rs`, `src/ios/text_input.rs`, `tests/text_input.rs`.
-  Tests: `geometry_reads_draw_first`.
+  Tests: `geometry_reads_draw_first`, `a_shown_selection_is_told_again_where_its_text_moves`,
+  `a_dragged_handle_keeps_its_point_test`.
 - **UIKit is told of the text only where it has another.** At the input delegate's selection and text notices
   the keyboard starts anew where the caret is. The Korean one composes in plain text with no marked range, by
   `deleteBackward` and a fuller `insertText`, so its syllable came apart, and the correction iOS had for the
@@ -103,10 +126,10 @@ into UIKit's frames.
   it, which is what it was told of last or what its own edit left, and once something changed the field it
   compares the two. The keyboard never hears of what it typed itself, also not from the field that takes that
   over once a key is answered (`vendor/gpui` README, What is typed can wait for the answer to a key), nor of a
-  field that only moved. The positions UIKit holds stay good in a field that reads as the one before did, text
-  and caret, and in no other; what waits is judged once it is in its field, which may hold more. A letter
-  taken back while the answer is awaited comes out of what waits and is no key press, or a syllable there
-  would be read without the ones before it.
+  field that only moved, but for a selection it shows. The positions UIKit holds stay good in a field that
+  reads as the one before did, text and caret, and in no other; what waits is judged once it is in its field,
+  which may hold more. A letter taken back while the answer is awaited comes out of what waits and is no key
+  press, or a syllable there would be read without the ones before it.
   Files: `src/ios/text_input.rs`, `src/ios/window.rs`, `tests/text_input.rs`.
   Tests: `only_a_text_the_keyboard_has_not_is_told`, `field_move_is_not_echoed_test`;
   `crates/host/src/runtime/seat/entity_tests/keyboard.rs`:

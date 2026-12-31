@@ -86,6 +86,8 @@ pub(crate) struct WebWindowInner {
     /// synchronously from inside an input dispatch, and a `RefCell`
     /// double-borrow panic on wasm never unwinds, wedging the app.
     pub(crate) suppress_focus_status_events: Cell<bool>,
+    /// The text the keys are at is only read, which no keyboard comes up for.
+    pub(crate) is_only_read: Cell<bool>,
     /// The visual viewport height when the current pointer gesture began.
     /// A mid-gesture change means the software keyboard opened or closed and
     /// reflowed the layout, so the release position no longer refers to what
@@ -243,6 +245,7 @@ impl WebWindow {
             notify_scale: Cell::new(false),
             is_composing: Cell::new(false),
             suppress_focus_status_events: Cell::new(false),
+            is_only_read: Cell::new(false),
             gesture_start_visual_viewport_height: Cell::new(0.0),
             touch_tap_candidate: Cell::new(None),
             mql_handle: RefCell::new(None),
@@ -873,6 +876,16 @@ impl PlatformWindow for WebWindow {
 
     fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
         self.inner.ime_mirror.apply_configuration(&configuration);
+        let is_only_read = configuration.read_only;
+        if self.inner.is_only_read.replace(is_only_read) == is_only_read {
+            return;
+        }
+        let has_a_field = self.inner.state.borrow().input_handler.is_some();
+        if is_only_read {
+            self.hide_soft_keyboard();
+        } else if has_a_field {
+            self.inner.show_virtual_keyboard();
+        }
     }
 
     fn show_soft_keyboard(&self) {

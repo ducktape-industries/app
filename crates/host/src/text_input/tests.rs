@@ -5,7 +5,7 @@ use crate::contract::testing::{
 };
 use gpui_kit::base::input::{InputMode, Textarea, TextareaMode, TextareaState};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::{ParentElement as _, Render, TestAppContext, VisualTestContext, div};
+use gpui_kit::{ParentElement as _, Render, TestAppContext, VisualTestContext, div, px, size};
 use std::{cell::Cell, rc::Rc};
 
 struct Line {
@@ -135,11 +135,14 @@ fn a_field_answers_the_uikit_contract(cx: &mut TestAppContext) {
         keys.update(cx, |keys, cx| {
             assert_eq!(
                 keys.text_length_utf16(window, cx),
-                None,
-                "no keyboard for a read-only field"
+                Some(5),
+                "the words of a read-only field are there to be selected"
             );
             assert_eq!(keys.text_input_editable_range(window, cx), None);
+            assert!(keys.text_input_configuration(window, cx).read_only);
+            keys.set_selected_text_range(0..1, window, cx);
         });
+        assert_eq!(state.read(cx).selected_range(), 0..3, "one syllable of it");
         state.update(cx, |state, cx| {
             state.set_readonly(false, cx);
             state.set_disabled(true, cx);
@@ -148,7 +151,7 @@ fn a_field_answers_the_uikit_contract(cx: &mut TestAppContext) {
             assert_eq!(
                 keys.text_length_utf16(window, cx),
                 None,
-                "nor for a disabled one"
+                "a disabled one has none"
             );
         });
     });
@@ -243,6 +246,59 @@ fn a_selection_reads_one_rectangle_per_line(cx: &mut TestAppContext) {
     );
     assert_eq!(within.len(), 1, "{within:?}");
     assert!(within[0].size.width > px(0.), "{within:?}");
+}
+
+#[gpui_kit::test]
+fn dragging_the_first_handle_in_a_read_only_field_moves_the_head(cx: &mut TestAppContext) {
+    let (state, keys, mut native) = area("한🦆글", cx);
+    native.update(|window, cx| {
+        state.update(cx, |state, cx| state.set_readonly(true, cx));
+        keys.update(cx, |keys, cx| {
+            keys.set_selected_text_range(0..4, window, cx);
+            keys.set_selected_text_range(3..4, window, cx);
+            let selected = keys.selected_text_range(false, window, cx).unwrap();
+            assert_eq!(selected.range, 3..4);
+            assert!(selected.reversed);
+            assert_eq!(
+                state.read(cx).selected_range(),
+                "한🦆".len().."한🦆글".len()
+            );
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_selection_ends_on_the_wrap_and_a_caret_starts_the_next_row(cx: &mut TestAppContext) {
+    let words = "keep going ".repeat(15);
+    let (_, keys, mut native) = area(&words, cx);
+    native.update(|window, cx| {
+        keys.update(cx, |keys, cx| {
+            let mut rows =
+                |range| keys.selection_bounds_for_range(range, Bounds::default(), window, cx);
+            let whole = rows(0..words.len());
+            assert!(whole.len() > 1);
+            let boundary = (1..words.len())
+                .find(|&at| rows(at..at)[0].top() > whole[0].top())
+                .unwrap();
+            assert_eq!(rows(0..boundary), whole[..1]);
+            let caret = rows(boundary..boundary);
+            assert_eq!(caret.len(), 1);
+            assert_eq!(caret[0].top(), whole[1].top());
+            assert_eq!(caret[0].size.width, px(0.));
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn selecting_only_a_newline_has_one_cell(cx: &mut TestAppContext) {
+    let (_, keys, mut native) = area("ab\n\ncd", cx);
+    native.update(|window, cx| {
+        keys.update(cx, |keys, cx| {
+            let rows = keys.selection_bounds_for_range(3..4, Bounds::default(), window, cx);
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].size.width > px(0.));
+        });
+    });
 }
 
 type Shown = (SharedString, Range<usize>);

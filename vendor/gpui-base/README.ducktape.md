@@ -15,9 +15,14 @@ Published sources and the Apache-2.0 license retained.
   composes a Korean syllable by inserting a jamo, reading the field back, selecting the syllable, deleting it
   and inserting the composed one. The published field answers it a length and takes no selection, which
   doubled every syllable (안안안녕), and raises a keyboard for a field that takes no typing. Here
-  `text_input_editable_range` is the whole document while the field is editable and nothing otherwise,
-  `selection_bounds_for_range` returns one rectangle per row a range crosses, and what the field changed is
-  told the platform from inside the handler that changed it (`tell_platform`), where the platform knows its
+  `text_input_editable_range` is the whole document while the field is editable and nothing otherwise. A field that
+  is only read still answers its length, with `TextInputConfiguration::read_only` set, so it is selected in as any
+  other; a disabled one answers none.
+  A native handle moves the head of the selection, which the field scrolls into view. The host asks
+  the field itself for the selection and its geometry. `selection_bounds_for_range` gives the same
+  shaped rows as the field's own highlight, through the last selected character, not the caret just
+  after it (which can start a new row). An empty range gives just that caret.
+  What the field changed is told the platform from inside the handler that changed it (`tell_platform`), where the platform knows its
   own edits and does not echo them back; an echo resets the Korean keyboard. The app's own edits, even one
   made inside such a handler (a send that clears the field), are told once a frame outside any native call
   (`platform_sync`). The software Return key arrives as an inserted line break and never as a key, so on a
@@ -41,9 +46,12 @@ Published sources and the Apache-2.0 license retained.
 - **Touch editing is left to the OS that has its own.** Under `leave_touch_editing_to_os` a long press only
   focuses the field and places the caret, and no selection or handle is drawn here: they are UIKit's
   (`vendor/gpui-ios` README, UIKit owns touch editing in the focused field). The caret is still the field's
-  while nothing is selected, laid out with the text in the same frame, so it never trails it.
+  while nothing is selected, laid out with the text in the same frame, so it never trails it. Where the
+  field owns touch editing, the host calls `show_touch_handles` on a read-only field as it gains focus with
+  words already selected or the view selects them while it has focus. No second press or edit menu is needed.
   Files: `src/input/base/touch.rs`, `src/input/base/state.rs`.
   Tests: `a_long_press_left_to_the_os_only_focuses_and_places_the_caret`,
+  `crates/host/src/render/tests/touch_editing.rs`: `a_selection_a_view_opens_on_gets_handles_only_where_the_engine_owns_touch`,
   `crates/host/src/render/tests/inputs.rs`: `under_ios_the_field_draws_its_caret_where_it_lays_out_the_text`.
 - **A masked field answers where it draws.** A masked field draws one mark per character, so an offset in its
   text and that offset's place in what is drawn differ. The platform's geometry answers go through

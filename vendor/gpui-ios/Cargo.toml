@@ -155,6 +155,7 @@ features = [
     "UIColor",
     "UIInteraction",
     "UITextInteraction",
+    "UITextSelectionDisplayInteraction",
     "UIScreenEdgePanGestureRecognizer",
     "UIInterface",
     "UIImage",

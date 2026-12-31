@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, Context, ElementInputHandler,
     Entity, EntityInputHandler, Focusable as _, IntoElement, Pixels, Point, SharedString,
     Styled as _, Subscription, TextInputConfiguration, UTF16Selection, WeakFocusHandle, Window,
-    canvas, px, size,
+    canvas,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -122,13 +122,6 @@ impl<M: InputModeKind> TextInput<M> {
         self.tell(window, cx);
         answer
     }
-
-    fn editable(&self, cx: &App) -> Option<Range<usize>> {
-        let state = self.state.read(cx);
-        state
-            .is_editable()
-            .then(|| 0..state.value().encode_utf16().count())
-    }
 }
 
 impl<M: InputModeKind> EntityInputHandler for TextInput<M> {
@@ -237,12 +230,14 @@ impl<M: InputModeKind> EntityInputHandler for TextInput<M> {
     fn selection_bounds_for_range(
         &mut self,
         range_utf16: Range<usize>,
-        _element_bounds: Bounds<Pixels>,
-        _window: &mut Window,
+        element_bounds: Bounds<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
-        let state = self.state.read(cx);
-        rows(state, bytes(&state.value(), range_utf16))
+        self.state.update(cx, |state, cx| {
+            let bounds = state.text_bounds().unwrap_or(element_bounds);
+            EntityInputHandler::selection_bounds_for_range(state, range_utf16, bounds, window, cx)
+        })
     }
 
     fn character_index_for_point(
@@ -262,14 +257,15 @@ impl<M: InputModeKind> EntityInputHandler for TextInput<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.edit(window, cx, |state, _, cx| {
-            let range = bytes(&state.value(), range_utf16);
-            state.set_selected_range(range, cx)
+        self.edit(window, cx, |state, window, cx| {
+            EntityInputHandler::set_selected_text_range(state, range_utf16, window, cx)
         })
     }
 
-    fn text_length_utf16(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
-        self.editable(cx).map(|range| range.end)
+    fn text_length_utf16(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<usize> {
+        self.state.update(cx, |state, cx| {
+            EntityInputHandler::text_length_utf16(state, window, cx)
+        })
     }
 
     fn accepts_text_input(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -281,17 +277,22 @@ impl<M: InputModeKind> EntityInputHandler for TextInput<M> {
     fn text_input_configuration(
         &mut self,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> TextInputConfiguration {
-        self.configuration.clone()
+        TextInputConfiguration {
+            read_only: self.state.read(cx).text_input_configuration().read_only,
+            ..self.configuration.clone()
+        }
     }
 
     fn text_input_editable_range(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        self.editable(cx)
+        self.state.update(cx, |state, cx| {
+            EntityInputHandler::text_input_editable_range(state, window, cx)
+        })
     }
 }
 
@@ -315,27 +316,6 @@ pub(crate) fn bytes(text: &str, range: Range<usize>) -> Range<usize> {
         text.len()
     };
     at(range.start)..at(range.end)
-}
-
-fn rows<M: InputModeKind>(state: &InputBaseState<M>, range: Range<usize>) -> Vec<Bounds<Pixels>> {
-    let text = state.value();
-    let ends = text[range.clone()]
-        .char_indices()
-        .map(|(at, _)| range.start + at)
-        .chain([range.end]);
-    let mut rows: Vec<Bounds<Pixels>> = Vec::new();
-    for at in ends {
-        let Some(caret) = state.range_to_bounds(&(at..at)) else {
-            continue;
-        };
-        match rows.last_mut() {
-            Some(row) if row.origin.y == caret.origin.y => {
-                row.size.width = caret.origin.x - row.origin.x
-            }
-            _ => rows.push(Bounds::new(caret.origin, size(px(0.), caret.size.height))),
-        }
-    }
-    rows
 }
 
 #[cfg(test)]

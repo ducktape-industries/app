@@ -10,7 +10,8 @@
 //! is something else — the caret moved, text was typed, another cursor was
 //! added — the handles and the menu are gone, without anyone having to hide
 //! them. Only the touch gesture and the menu's own actions move the range and
-//! carry the touch selection along.
+//! carry the touch selection along. A field may also offer the selection it
+//! opens on for dragging, without opening the menu.
 //!
 //! Where the OS owns touch editing ([`InputBaseState::leave_touch_editing_to_os`]),
 //! none of this runs: a long press only focuses the input and places the caret.
@@ -37,6 +38,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// `None` when the last touch selection has since changed into something
     /// else, or when its ends are not laid out (scrolled out of view).
     pub fn touch_selection(&self) -> Option<TouchSelectionSnapshot> {
+        if self.disabled {
+            return None;
+        }
         let range = self.touch_selection.range?;
         let selection = self.active_selection();
         if (selection.start, selection.end) != range {
@@ -73,6 +77,16 @@ impl<M: InputModeKind> InputBaseState<M> {
     fn retain_touch_selection(&mut self) {
         let selection = self.active_selection();
         self.touch_selection.range = Some((selection.start, selection.end));
+    }
+
+    /// Offers a selection already made for dragging, without opening the menu.
+    pub fn show_touch_handles(&mut self, cx: &mut Context<Self>) {
+        let can_drag = !self.touch_by_os && !self.active_selection().is_empty();
+        if !can_drag {
+            return;
+        }
+        self.retain_touch_selection();
+        cx.notify();
     }
 
     /// Keeps the current selection as a touch selection, with the menu open

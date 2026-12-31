@@ -1106,6 +1106,13 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
   `src/app/test_context.rs`.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`.
+- **A text can be only read.** The published platforms know a field that is written in, or none. A field that is only
+  read is selected in and copied from as any other, but no keyboard comes up for it and nothing offers to change it.
+  `TextInputConfiguration::read_only` says so, which every platform is told of with the rest and may leave unheeded,
+  as those with no keyboard on the screen do. What an iPhone and a page do by it: `vendor/gpui-ios` and
+  `vendor/gpui-web` READMEs.
+  Files: `src/platform.rs`.
+  Tests: `crates/host/src/text_input/tests.rs`: `a_field_answers_the_uikit_contract`.
 - **A paste key carries its own clipboard item.** Reading the clipboard when the key comes out of a hold
   would give the field or the view whatever was copied in the meantime. The window starts the read as
   the key comes in and keeps it with that key. When the key is given, what has the focus takes the
