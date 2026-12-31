@@ -21,6 +21,8 @@ way and have no detents (`crates/phone/src/shell/sheet.rs`).
 
 - **A notice's face:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`) and asks what iOS is told of a message: whatever stands under the sender, the picture iOS draws it with is the sender's face, and a picture that was sent goes to iOS as the file it is, since reading it there takes most of the 24 MB iOS gives such an extension. On a Mac in seconds, and first in the TestFlight archive too. What iOS draws of it shows on a phone or a simulator alone.
 
+- **Widget times:** `make -C phone ios-widget-test` checks the Mac and iPhone widgets’ local clock (`ios/Widgets/Moment.swift`) against fixed times in Auckland, in English and Korean, on a Mac without a simulator.
+
 ## What a screen reader and a keyboard meet
 
 The shell's screens follow `docs/ax.md`, and its tests hold them to it: `phone_window` has every window a test leaves open

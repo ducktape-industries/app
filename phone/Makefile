@@ -37,7 +37,7 @@ BUILD ?= 1
 
 IOS_SIM_PLATFORM = $$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
 
-.PHONY: ios-sim ios-check ios-store-test ios-wake-test ios-archive
+.PHONY: ios-sim ios-check ios-store-test ios-wake-test ios-widget-test ios-archive
 
 # The static library, the frameworks rustc says it needs (an xcconfig the
 # XcodeGen project reads), the project, the app. On the shared Mac: four jobs.
@@ -87,6 +87,12 @@ ios-wake-test:
 		-L "$$sdk/System/iOSSupport/usr/lib/swift" -o $(IOS_OUT)/wake-test \
 		Wake/Message.swift Pictured.swift Woken.swift WakeTest/main.swift
 	CFFIXED_USER_HOME=$(IOS_OUT)/home $(IOS_OUT)/wake-test
+
+ios-widget-test:
+	mkdir -p $(IOS_OUT)
+	cd $(ROOT)/phone/ios && xcrun --sdk macosx swiftc -swift-version 5 -module-cache-path $(IOS_OUT)/modules -o $(IOS_OUT)/widget-test \
+		Widgets/Moment.swift WidgetTest/main.swift
+	$(IOS_OUT)/widget-test
 
 # What ships to TestFlight (release-phone.toml's archive job): the phone's
 # library on its default features, whatever FEATURES says, archived without a

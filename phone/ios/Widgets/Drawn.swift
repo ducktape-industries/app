@@ -137,10 +137,10 @@ struct PieceView: View {
   var body: some View {
     switch piece {
     case .group(let group): GroupView(group: group, opens: opens)
-    case .words(let text, let style): Text(text).styled(style, highlight).privacySensitive()
+    case .words(let text, let style): Text(text).styled(style, highlight).allowsTightening(true).privacySensitive()
     case .time(let at, how: "runs", let style): Clock(at, style)
     case .time(let at, how: "counts", let style): Text(Date(timeIntervalSince1970: at), style: .relative).styled(style, highlight).monospacedDigit()
-    case .time(let at, _, let style): Text(Moment.said(at)).styled(style, highlight).monospacedDigit()
+    case .time(let at, _, let style): Text(Moment.said(at)).styled(style, highlight).widgetTime()
     case .face(let who, let side): Face(who: who, side: side)
     case .picture(let name, let side, let round):
       if let picture = Pictured.image(name, side: Int(side) * 3) {

@@ -161,7 +161,7 @@ struct PanelRow: View {
       if row.who != nil, row.mark == "done" {
         DoneMark(side: 14)
       } else if let at = row.at {
-        Text(Moment.said(at)).foregroundStyle(.secondary).monospacedDigit().layoutPriority(1)
+        Text(Moment.said(at)).foregroundStyle(.secondary).widgetTime()
       }
     }
     .grown(12)
@@ -208,17 +208,6 @@ struct PanelRow: View {
     case (false, "done"): AnyShapeStyle(Color.done)
     default: AnyShapeStyle(.primary)
     }
-  }
-}
-
-/// A moment as a widget says it: one that stays true however long the widget stands undrawn.
-enum Moment {
-  static func said(_ at: Double) -> String {
-    let date = Date(timeIntervalSince1970: at)
-    let apart = abs(date.timeIntervalSinceNow)
-    if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
-    if apart < 6 * 24 * 60 * 60 { return date.formatted(.dateTime.weekday(.abbreviated).hour()) }
-    return date.formatted(.dateTime.day().month(.abbreviated))
   }
 }
 
@@ -305,6 +294,10 @@ private struct Grown: ViewModifier {
 }
 
 extension View {
+  func widgetTime() -> some View {
+    monospacedDigit().minimumScaleFactor(0.4).layoutPriority(1)
+  }
+
   func grown(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View { modifier(Grown(size, weight)) }
 }
 
