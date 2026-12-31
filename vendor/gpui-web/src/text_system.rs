@@ -30,7 +30,12 @@ struct State {
     canvas_fonts: Vec<Arc<CanvasFont>>,
     canvas_font_ids: FxHashMap<FontId, FontId>,
     glyphs: GlyphCache,
-    measurements: FxHashMap<(FontId, GlyphId, Pixels), CanvasTextMetrics>,
+    measurements: FxHashMap<(FontId, GlyphId, Pixels), Measurement>,
+}
+
+struct Measurement {
+    metrics: CanvasTextMetrics,
+    has_own_color: Option<bool>,
 }
 
 struct CanvasFont {
@@ -44,13 +49,18 @@ impl State {
         &self,
         native_id: FontId,
         text: &str,
-        color: bool,
+        prefer_emoji: bool,
         font_size: Pixels,
-    ) -> Option<(FontId, GlyphId, CanvasTextMetrics)> {
+    ) -> Option<(FontId, GlyphId, f32, bool)> {
         let font_id = *self.canvas_font_ids.get(&native_id)?;
-        let glyph_id = self.glyphs.id_for(font_id, text, color)?;
-        let metrics = *self.measurements.get(&(font_id, glyph_id, font_size))?;
-        Some((font_id, glyph_id, metrics))
+        let glyph_id = self.glyphs.id_for(font_id, text, prefer_emoji)?;
+        let measured = self.measurements.get(&(font_id, glyph_id, font_size))?;
+        Some((
+            font_id,
+            glyph_id,
+            measured.metrics.advance,
+            measured.has_own_color?,
+        ))
     }
 }
 
@@ -122,15 +132,15 @@ impl WebTextSystem {
         Ok(font_id)
     }
 
-    fn register_glyph(&self, font_id: FontId, text: &str, color: bool) -> Result<GlyphId> {
-        if let Some(glyph_id) = self.state.read().glyphs.id_for(font_id, text, color) {
+    fn register_glyph(&self, font_id: FontId, text: &str, prefer_emoji: bool) -> Result<GlyphId> {
+        if let Some(glyph_id) = self.state.read().glyphs.id_for(font_id, text, prefer_emoji) {
             return Ok(glyph_id);
         }
         // Another thread may register the same glyph between the read and write locks.
         self.state
             .write()
             .glyphs
-            .get_or_insert(font_id, text, color)
+            .get_or_insert(font_id, text, prefer_emoji)
     }
 
     fn canvas_glyph(&self, font_id: FontId, glyph_id: GlyphId) -> Result<CanvasGlyph> {
@@ -149,20 +159,27 @@ impl WebTextSystem {
         font_size: Pixels,
     ) -> Result<CanvasTextMetrics> {
         let key = (font_id, glyph_id, font_size);
-        if let Some(metrics) = self.state.read().measurements.get(&key) {
-            return Ok(*metrics);
+        if let Some(measured) = self.state.read().measurements.get(&key) {
+            return Ok(measured.metrics);
         }
         let font = self
             .canvas_font(font_id)
             .context("invalid Canvas font ID")?;
         let glyph = self.canvas_glyph(font_id, glyph_id)?;
-        let metrics = canvas_text::measure(&glyph.text, &font.css_font(font_size, glyph.color)?)?;
+        let css_font = font.css_font(font_size, glyph.prefer_emoji)?;
+        let metrics = canvas_text::measure(&glyph.text, &css_font)?;
         ensure!(metrics.advance >= 0.0, "Canvas returned a negative advance");
         let mut state = self.state.write();
         if state.measurements.len() >= MAX_MEASUREMENTS {
             state.measurements.clear();
         }
-        state.measurements.insert(key, metrics);
+        state.measurements.insert(
+            key,
+            Measurement {
+                metrics,
+                has_own_color: (!glyph.prefer_emoji).then_some(false),
+            },
+        );
         Ok(metrics)
     }
 
@@ -170,20 +187,32 @@ impl WebTextSystem {
         &self,
         native_id: FontId,
         text: &str,
-        color: bool,
+        prefer_emoji: bool,
         font_size: Pixels,
-    ) -> Result<(FontId, GlyphId, CanvasTextMetrics)> {
+    ) -> Result<(FontId, GlyphId, f32, bool)> {
         if let Some(cached) = self
             .state
             .read()
-            .cached_fallback(native_id, text, color, font_size)
+            .cached_fallback(native_id, text, prefer_emoji, font_size)
         {
             return Ok(cached);
         }
         let font_id = self.canvas_font_id(native_id)?;
-        let glyph_id = self.register_glyph(font_id, text, color)?;
+        let glyph_id = self.register_glyph(font_id, text, prefer_emoji)?;
         let metrics = self.measure(font_id, glyph_id, font_size)?;
-        Ok((font_id, glyph_id, metrics))
+        if !prefer_emoji {
+            return Ok((font_id, glyph_id, metrics.advance, false));
+        }
+        let font = self
+            .canvas_font(font_id)
+            .context("invalid Canvas font ID")?;
+        let css_font = font.css_font(font_size, prefer_emoji)?;
+        let has_own_color = canvas_text::has_own_color(text, &css_font, metrics)?;
+        let key = (font_id, glyph_id, font_size);
+        if let Some(measured) = self.state.write().measurements.get_mut(&key) {
+            measured.has_own_color = Some(has_own_color);
+        }
+        Ok((font_id, glyph_id, metrics.advance, has_own_color))
     }
 
     fn apply_fallback(&self, text: &str, font_runs: &[FontRun], layout: &mut LineLayout) {
@@ -202,8 +231,9 @@ impl WebTextSystem {
             let Some(glyphs) = candidate.glyphs else {
                 continue;
             };
-            if !glyphs.contiguous || !(glyphs.missing || (candidate.color && !glyphs.native_color))
-            {
+            let wants_emoji = candidate.prefer_emoji && !glyphs.native_color;
+            let replace = glyphs.contiguous && (glyphs.missing || wants_emoji);
+            if !replace {
                 continue;
             }
             let old_width = glyphs.end_x - glyphs.position.x;
@@ -214,10 +244,10 @@ impl WebTextSystem {
                 let text = text
                     .get(candidate.source.clone())
                     .context("invalid Canvas fallback source range")?;
-                let (font_id, glyph_id, metrics) = self.fallback_glyph(
+                let (font_id, glyph_id, advance, has_own_color) = self.fallback_glyph(
                     candidate.font_id,
                     text,
-                    candidate.color,
+                    candidate.prefer_emoji,
                     layout.font_size,
                 )?;
                 Ok(Replacement {
@@ -227,9 +257,9 @@ impl WebTextSystem {
                         id: glyph_id,
                         position: glyphs.position,
                         index: candidate.source.start,
-                        is_emoji: candidate.color,
+                        is_emoji: has_own_color,
                     },
-                    width_delta: px(metrics.advance) - old_width,
+                    width_delta: px(advance) - old_width,
                 })
             })();
             match replacement {
@@ -329,9 +359,9 @@ impl PlatformTextSystem for WebTextSystem {
         }
         let mut buffer = [0; 4];
         let text = character.encode_utf8(&mut buffer);
-        let color =
+        let prefer_emoji =
             classify_canvas_fallback(text).is_some_and(|fallback| fallback.emoji_presentation);
-        match self.register_glyph(font_id, text, color) {
+        match self.register_glyph(font_id, text, prefer_emoji) {
             Ok(glyph_id) => Some(glyph_id),
             Err(error) => {
                 log::warn!("registering Canvas glyph failed: {error:#}");
@@ -349,30 +379,7 @@ impl PlatformTextSystem for WebTextSystem {
             params.glyph_id,
             params.font_size * params.scale_factor,
         )?;
-        if metrics.right <= metrics.left || metrics.ascent + metrics.descent <= 0. {
-            return Ok(Bounds::default());
-        }
-        let (offset_x, offset_y) = subpixel_offset(params);
-        let left = (f64::from(metrics.left) + f64::from(offset_x)).floor() - 1.;
-        let top = (-f64::from(metrics.ascent) + f64::from(offset_y)).floor() - 1.;
-        let right = (f64::from(metrics.right) + f64::from(offset_x)).ceil() + 1.;
-        let bottom = (f64::from(metrics.descent) + f64::from(offset_y)).ceil() + 1.;
-        ensure!(
-            [left, top, right, bottom]
-                .into_iter()
-                .all(|value| value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX)),
-            "Canvas text bounds exceed device coordinates"
-        );
-        let width = (right as i32)
-            .checked_sub(left as i32)
-            .context("Canvas text width overflow")?;
-        let height = (bottom as i32)
-            .checked_sub(top as i32)
-            .context("Canvas text height overflow")?;
-        Ok(Bounds {
-            origin: point((left as i32).into(), (top as i32).into()),
-            size: size(width.into(), height.into()),
-        })
+        metrics.raster_bounds(subpixel_offset(params))
     }
 
     fn rasterize_glyph(
@@ -384,15 +391,16 @@ impl PlatformTextSystem for WebTextSystem {
             return self.native.rasterize_glyph(params, bounds);
         };
         let glyph = self.canvas_glyph(params.font_id, params.glyph_id)?;
-        let css_font = font.css_font(params.font_size * params.scale_factor, glyph.color)?;
+        let css_font = font.css_font(params.font_size * params.scale_factor, glyph.prefer_emoji)?;
         let mut pixels = canvas_text::rasterize(
             &glyph.text,
             &css_font,
             bounds,
             subpixel_offset(params),
-            glyph.color,
+            params.is_emoji,
         )?;
-        if params.subpixel_rendering && !glyph.color {
+        let subpixel_mask = params.subpixel_rendering && !params.is_emoji;
+        if subpixel_mask {
             pixels = pixels.into_iter().flat_map(|alpha| [alpha; 4]).collect();
         }
         Ok((bounds.size, pixels))
@@ -445,7 +453,7 @@ impl PlatformTextSystem for WebTextSystem {
 }
 
 impl CanvasFont {
-    fn css_font(&self, font_size: Pixels, color: bool) -> Result<String> {
+    fn css_font(&self, font_size: Pixels, prefer_emoji: bool) -> Result<String> {
         let font_size = f32::from(font_size);
         ensure!(
             font_size.is_finite() && font_size > 0.,
@@ -457,7 +465,8 @@ impl CanvasFont {
             FontStyle::Oblique => "oblique",
         };
         let mut families = Vec::new();
-        if !color && !self.descriptor.family.starts_with('.') {
+        let use_family = !prefer_emoji && !self.descriptor.family.starts_with('.');
+        if use_family {
             families.push(quote_family(&self.descriptor.family));
         }
         if let Some(fallbacks) = &self.descriptor.fallbacks {
@@ -469,7 +478,7 @@ impl CanvasFont {
             );
         }
         families.push(
-            if color {
+            if prefer_emoji {
                 "emoji"
             } else if self.monospace {
                 "monospace"

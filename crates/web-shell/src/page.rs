@@ -367,6 +367,78 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn only_emoji_with_their_own_ink_go_to_the_color_atlas() {
+        use gpui_kit::{FontRun, Platform as _, RenderGlyphParams, font, px};
+
+        let platform = gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
+            false,
+            gpui_kit::web::WebBackendPreference::Auto,
+            gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
+        );
+        let system = platform.text_system();
+        system
+            .add_fonts(vec![std::borrow::Cow::Borrowed(super::WEB_SYSTEM_UI_FACE)])
+            .unwrap();
+        let font_id = system.font_id(&font("IBM Plex Sans")).unwrap();
+        let draw = |text: &str, scale_factor| {
+            let font_size = px(14.);
+            let run = FontRun {
+                len: text.len(),
+                font_id,
+            };
+            let line = system.layout_line(text, font_size, &[run]);
+            let run = &line.runs[0];
+            let glyph = &run.glyphs[0];
+            let params = RenderGlyphParams {
+                font_id: run.font_id,
+                glyph_id: glyph.id,
+                font_size,
+                subpixel_variant: Default::default(),
+                scale_factor,
+                is_emoji: glyph.is_emoji,
+                subpixel_rendering: false,
+                dilation: 0,
+            };
+            let bounds = system.glyph_raster_bounds(&params).unwrap();
+            let (_, pixels) = system.rasterize_glyph(&params, bounds).unwrap();
+            (glyph.is_emoji, pixels)
+        };
+        let restore: js_sys::Function = js_sys::Function::new_no_args(
+            r#"
+            const context = OffscreenCanvasRenderingContext2D.prototype;
+            const {measureText, fillText} = context;
+            context.measureText = () => ({width: 2, actualBoundingBoxLeft: 0,
+                actualBoundingBoxRight: 2, actualBoundingBoxAscent: 2, actualBoundingBoxDescent: 0});
+            context.fillText = function(text) {
+                this.save();
+                if (text === '😀') this.fillStyle = 'rgb(255,80,0)';
+                if (text === '⚫') this.fillStyle = 'black';
+                this.fillRect(1, 1, 2, 2);
+                this.restore();
+            };
+            return () => Object.assign(context, {measureText, fillText});
+            "#,
+        )
+        .call0(&JsValue::NULL)
+        .unwrap()
+        .unchecked_into();
+        let face = draw("😂", 1.);
+        let repeated = draw("😂", 2.);
+        let orange = draw("😀", 1.);
+        let black = draw("⚫", 1.);
+        restore.call0(&JsValue::NULL).unwrap();
+
+        assert_eq!(face, repeated);
+        assert!(!face.0);
+        assert_eq!(face.1.len(), 16);
+        assert_eq!(face.1[5], 255);
+        assert!(orange.0);
+        assert_eq!(&orange.1[20..24], &[0, 80, 255, 255]);
+        assert!(black.0);
+        assert_eq!(&black.1[20..24], &[0, 0, 0, 255]);
+    }
+
+    #[wasm_bindgen_test]
     async fn a_copy_is_answered_as_the_browser_answered_it() {
         use gpui_kit::{
             ClipboardItem, ClipboardWriteError, Image, ImageFormat, Platform as _, SvgRenderer,

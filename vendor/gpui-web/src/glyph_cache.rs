@@ -6,7 +6,7 @@ use gpui_util::collections::FxHashMap;
 pub(crate) struct CanvasGlyph {
     pub(crate) font_id: FontId,
     pub(crate) text: SharedString,
-    pub(crate) color: bool,
+    pub(crate) prefer_emoji: bool,
 }
 
 #[derive(Default)]
@@ -16,17 +16,20 @@ pub(crate) struct GlyphCache {
 }
 
 impl GlyphCache {
-    pub(crate) fn id_for(&self, font_id: FontId, text: &str, color: bool) -> Option<GlyphId> {
-        self.ids_by_font.get(&(font_id, color))?.get(text).copied()
+    pub(crate) fn id_for(&self, font_id: FontId, text: &str, prefer_emoji: bool) -> Option<GlyphId> {
+        self.ids_by_font
+            .get(&(font_id, prefer_emoji))?
+            .get(text)
+            .copied()
     }
 
     pub(crate) fn get_or_insert(
         &mut self,
         font_id: FontId,
         text: &str,
-        color: bool,
+        prefer_emoji: bool,
     ) -> Result<GlyphId> {
-        if let Some(glyph_id) = self.id_for(font_id, text, color) {
+        if let Some(glyph_id) = self.id_for(font_id, text, prefer_emoji) {
             return Ok(glyph_id);
         }
         let glyph_id = GlyphId(u32::try_from(self.glyphs.len())?);
@@ -34,10 +37,10 @@ impl GlyphCache {
         self.glyphs.push(CanvasGlyph {
             font_id,
             text: text.clone(),
-            color,
+            prefer_emoji,
         });
         self.ids_by_font
-            .entry((font_id, color))
+            .entry((font_id, prefer_emoji))
             .or_default()
             .insert(text, glyph_id);
         Ok(glyph_id)
@@ -109,11 +112,15 @@ mod tests {
         assert!(cache.glyph(second_font, text).is_none());
         assert!(cache.glyph(first_font, GlyphId(u32::MAX)).is_none());
         assert_eq!(
-            cache.glyph(first_font, text).map(|glyph| glyph.color),
+            cache
+                .glyph(first_font, text)
+                .map(|glyph| glyph.prefer_emoji),
             Some(false)
         );
         assert_eq!(
-            cache.glyph(first_font, color).map(|glyph| glyph.color),
+            cache
+                .glyph(first_font, color)
+                .map(|glyph| glyph.prefer_emoji),
             Some(true)
         );
         Ok(())

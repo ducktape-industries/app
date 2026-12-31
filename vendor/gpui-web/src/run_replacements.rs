@@ -9,7 +9,7 @@ pub(crate) struct Candidate {
     pub(crate) source: Range<usize>,
     pub(crate) font_id: FontId,
     pub(crate) is_emoji: bool,
-    pub(crate) color: bool,
+    pub(crate) prefer_emoji: bool,
     pub(crate) glyphs: Option<GlyphSpan>,
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn collect_candidates(
             source: start..end,
             font_id: run.font_id,
             is_emoji: fallback.is_emoji,
-            color: fallback.emoji_presentation,
+            prefer_emoji: fallback.emoji_presentation,
             glyphs: None,
         });
     }
@@ -361,7 +361,7 @@ mod tests {
             layout.runs[0].glyphs = ShapedGlyphs::from_vec(vec![source_glyph(0, 0.0, id, color)]);
             let candidates = collect_candidates("😀", &font_runs, &layout);
             let candidate = candidates.first().context("missing candidate")?;
-            assert!(candidate.color);
+            assert!(candidate.prefer_emoji);
             let span = candidate.glyphs.as_ref().context("missing span")?;
             assert_eq!(span.missing, id == 0);
             assert_eq!(span.native_color, color);

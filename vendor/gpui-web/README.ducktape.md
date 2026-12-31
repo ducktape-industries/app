@@ -7,6 +7,13 @@ Published sources and the Apache-2.0 license retained.
 
 ## Changes
 
+- **An emoji without colours of its own uses the text colour.** The request for emoji presentation selects
+  the browser font, not the atlas. When shaping a glyph for that font, we ask Canvas to draw it in black.
+  If all the ink is black, we ask for white too: a font that always supplies black still has its own ink.
+  The answer stays with the measurements. A glyph that follows the brush goes to gpui as a mask, not a
+  white picture. The atlas requested at paint determines the pixel format, even at a different scale.
+  Files: `src/run_replacements.rs`, `src/glyph_cache.rs`, `src/text_system.rs`, `src/canvas_text.rs`.
+  Tests: `crates/web-shell/src/page.rs`: `only_emoji_with_their_own_ink_go_to_the_color_atlas`.
 - **Files dropped on the page reach gpui.** A browser gives a dropped file as a `File` object and never as a
   path, so the published crate drops the event. Here a drop holds each `File` under a path of its own,
   delivers those paths as gpui's `ExternalPaths`, and gives a file up to the first `take_dropped_file` that

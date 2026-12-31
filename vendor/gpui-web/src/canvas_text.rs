@@ -1,5 +1,5 @@
 use anyhow::{Context as _, Result, anyhow, ensure};
-use gpui::{Bounds, DevicePixels};
+use gpui::{Bounds, DevicePixels, point, size};
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast as _, JsValue};
 use web_sys::{OffscreenCanvas, OffscreenCanvasRenderingContext2d};
@@ -18,6 +18,36 @@ pub(crate) struct CanvasTextMetrics {
     pub(crate) right: f32,
     pub(crate) ascent: f32,
     pub(crate) descent: f32,
+}
+
+impl CanvasTextMetrics {
+    pub(crate) fn raster_bounds(self, offset: (f32, f32)) -> Result<Bounds<DevicePixels>> {
+        let empty = self.right <= self.left || self.ascent + self.descent <= 0.;
+        if empty {
+            return Ok(Bounds::default());
+        }
+        let (offset_x, offset_y) = offset;
+        let left = (f64::from(self.left) + f64::from(offset_x)).floor() - 1.;
+        let top = (-f64::from(self.ascent) + f64::from(offset_y)).floor() - 1.;
+        let right = (f64::from(self.right) + f64::from(offset_x)).ceil() + 1.;
+        let bottom = (f64::from(self.descent) + f64::from(offset_y)).ceil() + 1.;
+        ensure!(
+            [left, top, right, bottom]
+                .into_iter()
+                .all(|value| value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX)),
+            "Canvas text bounds exceed device coordinates"
+        );
+        let width = (right as i32)
+            .checked_sub(left as i32)
+            .context("Canvas text width overflow")?;
+        let height = (bottom as i32)
+            .checked_sub(top as i32)
+            .context("Canvas text height overflow")?;
+        Ok(Bounds {
+            origin: point((left as i32).into(), (top as i32).into()),
+            size: size(width.into(), height.into()),
+        })
+    }
 }
 
 struct TextCanvas {
@@ -55,7 +85,6 @@ impl TextCanvas {
         self.context.set_font(css_font);
         self.context.set_text_align("left");
         self.context.set_text_baseline("alphabetic");
-        self.context.set_fill_style_str("white");
         // web-sys does not expose direction on the offscreen 2D context.
         let assigned = js_sys::Reflect::set(
             self.context.as_ref(),
@@ -121,6 +150,41 @@ pub(crate) fn rasterize(
     subpixel_offset: (f32, f32),
     color: bool,
 ) -> Result<Vec<u8>> {
+    let mut pixels = draw(text, css_font, bounds, subpixel_offset, "white")?;
+    if color {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        Ok(pixels)
+    } else {
+        let mut alpha = Vec::new();
+        alpha
+            .try_reserve_exact(pixels.len() / 4)
+            .context("allocating Canvas text alpha mask")?;
+        alpha.extend(pixels.chunks_exact(4).map(|pixel| pixel[3]));
+        Ok(alpha)
+    }
+}
+
+pub(crate) fn has_own_color(text: &str, css_font: &str, metrics: CanvasTextMetrics) -> Result<bool> {
+    let bounds = metrics.raster_bounds((0., 0.))?;
+    for (fill, channel) in [("black", 0), ("white", 255)] {
+        let pixels = draw(text, css_font, bounds, (0., 0.), fill)?;
+        let mut visible = pixels.chunks_exact(4).filter(|pixel| pixel[3] != 0);
+        if visible.any(|pixel| pixel[..3] != [channel; 3]) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn draw(
+    text: &str,
+    css_font: &str,
+    bounds: Bounds<DevicePixels>,
+    subpixel_offset: (f32, f32),
+    fill: &str,
+) -> Result<Vec<u8>> {
     ensure!(
         subpixel_offset.0.is_finite() && subpixel_offset.1.is_finite(),
         "Canvas text subpixel offset must be finite"
@@ -162,6 +226,7 @@ pub(crate) fn rasterize(
         canvas
             .context
             .clear_rect(0.0, 0.0, f64::from(width), f64::from(height));
+        canvas.context.set_fill_style_str(fill);
         canvas
             .context
             .fill_text(
@@ -174,24 +239,12 @@ pub(crate) fn rasterize(
             .context
             .get_image_data(0.0, 0.0, f64::from(width), f64::from(height))
             .map_err(|error| anyhow!("reading Canvas text raster pixels: {error:?}"))?;
-        let mut pixels = image.data().0;
+        let pixels = image.data().0;
         ensure!(
             pixels.len() == byte_count,
             "Canvas text raster returned {} bytes, expected {byte_count}",
             pixels.len()
         );
-        if color {
-            for pixel in pixels.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-            Ok(pixels)
-        } else {
-            let mut alpha = Vec::new();
-            alpha
-                .try_reserve_exact(pixel_count)
-                .context("allocating Canvas text alpha mask")?;
-            alpha.extend(pixels.chunks_exact(4).map(|pixel| pixel[3]));
-            Ok(alpha)
-        }
+        Ok(pixels)
     })
 }
