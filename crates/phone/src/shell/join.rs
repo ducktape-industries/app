@@ -400,6 +400,7 @@ impl Join {
             false => [&session.endpoint_error, &session.unreached, &session.error]
                 .into_iter()
                 .chain(self.unlocking(cx).then_some(&account.error))
+                .chain(account.unsaid().filter(|_| self.unlocking(cx)))
                 .find(|said| !said.is_empty())
                 .cloned(),
         }
@@ -1491,6 +1492,34 @@ pub(super) mod tests {
             .update(cx, |account, cx| account.resolved(ORIGIN, &key, None, cx));
         cx.run_until_parked();
         (join, shared, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_node_that_does_not_say_whose_key_this_is_is_told_under_the_address(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::session::{AccountState, Unanswered};
+        use noded_client::identity::Missed;
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let (join, cx) = phone_window(cx, |window, cx| Join::new(shared.clone(), window, cx));
+        shared.screen.update(cx, |screen, cx| {
+            screen.set(Screen::Unlock { awaiting: true }, cx)
+        });
+        let why = Phrase::as_is("account 7 is suspended");
+        let refused = AccountState {
+            key: ducktape_host::backend::KeySeat::Open("00".into()),
+            unanswered: Some(Unanswered::Failed(Missed::Otherwise(why.clone()))),
+            ..AccountState::default()
+        };
+        shared
+            .account
+            .update(cx, |account, cx| account.seed(refused, None, None, cx));
+        cx.run_until_parked();
+        let problem = join.read_with(cx, |join, cx| join.problem(cx));
+        assert_eq!(problem, Some(why));
+        let reaching = join.read_with(cx, |join, cx| join.reached_unasked(cx));
+        assert_eq!(reaching, None);
     }
 
     #[gpui_kit::test]

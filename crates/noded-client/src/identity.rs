@@ -221,7 +221,7 @@ pub async fn holds(
     key: Vec<u8>,
     last: Option<u64>,
     signer: &dyn Signer,
-) -> Result<Holds, Phrase> {
+) -> Result<Holds, Missed> {
     let number = match (numbered(client, network, key, signer).await, last) {
         (Err(asked), None) if unauthorized(&asked) => return Ok(Holds::Nothing),
         (number, _) => number.map_err(Missed::from)?,
@@ -245,7 +245,7 @@ pub async fn holds(
     match told {
         Reply::Account(Some(account)) if account.revoked() => Ok(Holds::Deleted),
         Reply::Account(_) => Ok(Holds::Nothing),
-        _ => Err(phrase!(identity_on_network_answered_get, network)),
+        _ => Err(phrase!(identity_on_network_answered_get, network).into()),
     }
 }
 
@@ -1128,7 +1128,8 @@ mod tests {
         )
         .await;
         let held = holds(&client, "testkit", vec![1], Some(7), &FixedSigner).await;
-        assert_eq!(held, Err(words::refused("account 7 is suspended")));
+        let why = words::refused("account 7 is suspended");
+        assert_eq!(held, Err(Missed::Otherwise(why)));
     }
 
     const BYTES: &str = "application/octet-stream";

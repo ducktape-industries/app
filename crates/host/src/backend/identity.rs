@@ -55,7 +55,7 @@ pub async fn holds(
     seat: &NetworkSeat,
     key: Vec<u8>,
     last: Option<u64>,
-) -> Result<Holds, Phrase> {
+) -> Result<Holds, Missed> {
     let (network, signer) = (seat.network(), seat.query_signer());
     noded_client::identity::holds(client, network, key, last, &*signer).await
 }

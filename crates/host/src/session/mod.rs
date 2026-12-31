@@ -40,7 +40,7 @@ mod wakes;
 
 pub use account::{
     Account, AccountEvent, AccountState, Approving, ComingIn, KeysKept, Linking, READ_ONLY, Secret,
-    Standing, Uninvited, Visit, link_ended,
+    Standing, Unanswered, Uninvited, Visit, link_ended,
 };
 pub use chain::Chain;
 pub use down::{Down, Failure, Outside, Renewal};

@@ -11,7 +11,7 @@ use crate::ui::layout::Content;
 use ducktape_host::backend::join::Next;
 use ducktape_host::locale::{Phrase, Tongue};
 use ducktape_host::session::tests::{join_request, joining};
-use ducktape_host::session::{Approving, ComingIn, Linking, Standing};
+use ducktape_host::session::{AccountState, Approving, ComingIn, Linking, Standing, Unanswered};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 use noded_client::identity::Missed;
 use noded_client::join::{Unjoined, failed};
@@ -1149,6 +1149,23 @@ fn a_lock_is_said_by_the_screen_it_leads_to_alone(cx: &mut TestAppContext) {
         .toast
         .read_with(cx, |toast, _| toast.passing().clone());
     assert!(toast.is_empty(), "a notice stands over that screen");
+}
+
+#[gpui_kit::test]
+fn try_again_asks_the_node_once_more_whose_the_open_key_is(cx: &mut TestAppContext) {
+    let (account, screen) = awaiting(cx);
+    let refused = Missed::Otherwise(Phrase::as_is("account 7 is suspended"));
+    account.update(cx, |account, cx| {
+        let state = AccountState {
+            unanswered: Some(Unanswered::Failed(refused)),
+            ..account.get().clone()
+        };
+        account.seed(state, None, None, cx);
+        assert!(account.get().unsaid().is_some());
+        assert!(account.unlock(cx));
+        assert_eq!(account.get().unanswered, None, "asked again");
+    });
+    assert_eq!(shown(&screen, cx), "Unlock/awaiting");
 }
 
 #[gpui_kit::test]

@@ -72,6 +72,16 @@ pub struct AccountState {
     pub reads_only: bool,
     pub recovery: backend::RecoveryWords,
     pub keys_kept: KeysKept,
+    pub unanswered: Option<Unanswered>,
+}
+
+/// Which account signs here, asked of the node and not answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unanswered {
+    /// The account a linked network's user has on this one.
+    Guest,
+    /// The account the key in hand is on.
+    Failed(Missed),
 }
 
 /// What a person reads in place of naming a new account, where one is made by an invite alone and
@@ -232,6 +242,20 @@ impl AccountState {
         }
     }
 
+    /// What the node said in place of what signing in asks of it: which of this device's keys the account holds, and
+    /// which account that key is on. A node that answered nothing said nothing, and is asked again by itself.
+    pub fn unsaid(&self) -> Option<&Phrase> {
+        let missed = match (&self.key, &self.unanswered) {
+            (backend::KeySeat::Failed(backend::Unopened::Node(missed)), _) => missed,
+            (backend::KeySeat::Open(_), Some(Unanswered::Failed(missed))) => missed,
+            _ => return None,
+        };
+        match missed {
+            Missed::Otherwise(why) => Some(why),
+            Missed::Unanswered(_) => None,
+        }
+    }
+
     pub fn desk_waits_on_key(&self) -> bool {
         self.presumed_signed_in && self.key == backend::KeySeat::Opening
     }
@@ -289,12 +313,6 @@ struct KeyMove {
     _moving: Task<()>,
 }
 
-#[derive(PartialEq)]
-enum Unanswered {
-    Guest,
-    Failed(Phrase),
-}
-
 pub struct Account {
     state: AccountState,
     screen: Entity<Slice<Screen>>,
@@ -321,7 +339,6 @@ pub struct Account {
     recovery_read: Option<Task<()>>,
     key_moved_from: String,
     opened_keys: Option<crate::contract::NetworkKeys>,
-    unanswered: Option<Unanswered>,
     guest: Option<Visit>,
     attended: bool,
     rode: Option<u64>,
@@ -379,7 +396,6 @@ impl Account {
             recovery_read: None,
             key_moved_from: String::new(),
             opened_keys: None,
-            unanswered: None,
             guest: None,
             attended: true,
             rode: None,
@@ -611,12 +627,12 @@ impl Account {
                 state.key = key.clone();
                 if state.signer_key() != shown {
                     state.account = kept.map(Some);
+                    state.unanswered = None;
                 }
             },
             cx,
         );
         if self.state.signer_key() != shown {
-            self.unanswered = None;
             self.put_words_away(cx);
             self.forget_shown_words();
         }
@@ -677,7 +693,6 @@ impl Account {
         self.link = None;
         self.link_request = None;
         self.passkey = None;
-        self.unanswered = None;
         self.put_words_away(cx);
         self.forget_shown_words();
         self.client = backend::rpc_client("");
@@ -988,7 +1003,8 @@ impl Account {
         cx.emit(AccountEvent::OnlyKeyMayGo(may_go));
     }
 
-    /// Unlock: this device's OS-kept key reopened (after a Lock). A
+    /// Unlock: this device's OS-kept key reopened (after a Lock), and the
+    /// account of one that is open asked of the node again. A
     /// password-locked key from before keys moved into the OS
     /// (`KeySeat::Password`) is the shell's own step to open (the desktop's
     /// `sign_in::unlock`); this opens nothing for it. Whether the
@@ -999,8 +1015,13 @@ impl Account {
             return false;
         }
         self.clear_error(cx);
-        if self.state.key != backend::KeySeat::Password {
-            self.open_key(true, cx);
+        match self.state.key {
+            backend::KeySeat::Password => {}
+            backend::KeySeat::Open(_) => {
+                self.edit(|state| state.unanswered = None, cx);
+                self.resolve(cx);
+            }
+            _ => self.open_key(true, cx),
         }
         true
     }
@@ -1125,9 +1146,9 @@ impl Account {
     }
 
     pub(super) fn lookup_error(&self) -> Option<&Phrase> {
-        match &self.unanswered {
-            Some(Unanswered::Failed(why)) => Some(why),
-            _ => None,
+        match &self.state.unanswered {
+            Some(Unanswered::Failed(Missed::Unanswered(why) | Missed::Otherwise(why))) => Some(why),
+            Some(Unanswered::Guest) | None => None,
         }
     }
 
@@ -1135,7 +1156,7 @@ impl Account {
         if self.state.key.waits_for_the_node() {
             self.open_key(false, cx);
         }
-        if self.unanswered.is_some() {
+        if self.state.unanswered.is_some() {
             self.resolve(cx);
         }
         if matches!(self.reading, Reading::Unasked) {
@@ -1184,7 +1205,7 @@ impl Account {
                 }
                 _ => None,
             };
-            Ok::<_, Phrase>((held, told))
+            Ok::<_, Missed>((held, told))
         };
         spawn_on_runtime(cx, work, move |this, result, cx| {
             let current = this.seat.chain() == chain
@@ -1210,12 +1231,9 @@ impl Account {
                     this.resolved_to_none(&node, &signer, asked_of, cx)
                 }
                 Ok((Holds::Deleted, _)) => this.deleted(&node, cx),
-                Err(error) => {
-                    let why = Unanswered::Failed(error);
-                    if this.unanswered.as_ref() != Some(&why) {
-                        this.unanswered = Some(why);
-                        cx.notify();
-                    }
+                Err(missed) => {
+                    let unanswered = Some(Unanswered::Failed(missed));
+                    this.edit(|state| state.unanswered = unanswered, cx);
                 }
             }
         })
@@ -1240,7 +1258,7 @@ impl Account {
     }
 
     fn resolve_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
-        self.unanswered = Some(Unanswered::Guest);
+        self.edit(|state| state.unanswered = Some(Unanswered::Guest), cx);
         if self.node().is_empty() {
             return;
         }
@@ -1268,7 +1286,7 @@ impl Account {
     }
 
     pub fn guest_holds_none_yet(&mut self, cx: &mut Context<Self>) {
-        if self.unanswered == Some(Unanswered::Guest) {
+        if self.state.unanswered == Some(Unanswered::Guest) {
             self.edit(|state| state.account = Some(None), cx);
         }
     }
@@ -1308,12 +1326,15 @@ impl Account {
         if node != self.node() || key != self.state.signer_key() {
             return;
         }
-        if self.unanswered.take().is_some() {
-            cx.notify();
-        }
         self.notes_account(account.clone(), cx);
         let was_presumed = self.state.presumed_signed_in;
-        self.edit(|state| state.presumed_signed_in = false, cx);
+        self.edit(
+            |state| {
+                state.presumed_signed_in = false;
+                state.unanswered = None;
+            },
+            cx,
+        );
         let presumed_without_account = was_presumed && account.is_none();
         let screen = self.screen(cx);
         let awaited = screen == (Screen::Unlock { awaiting: true });

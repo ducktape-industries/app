@@ -54,8 +54,8 @@ impl ToastSources {
         let said_by_the_window = match (self.kind, reads.read(&self.screen).get()) {
             (_, Screen::Connect) | (WindowKind::Console, Screen::Desk) => true,
             (_, Screen::Unlock { awaiting }) => {
-                let key = &reads.read(&self.account).get().key;
-                waited(key, &session.link, *awaiting).is_some()
+                let account = reads.read(&self.account).get();
+                waited(account, &session.link, *awaiting).is_some()
             }
             _ => reads.read(&self.rail).says_away(&session.link),
         };

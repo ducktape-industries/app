@@ -27,7 +27,7 @@ impl FirstStep {
             &session.error,
             &account.error,
         ];
-        if went_nowhere.iter().any(|why| !why.is_empty()) {
+        if went_nowhere.iter().any(|why| !why.is_empty()) | account.unanswered.is_some() {
             return None;
         }
         match screen {
@@ -50,8 +50,10 @@ impl FirstStep {
 #[cfg(test)]
 mod tests {
     use super::super::Silence;
+    use super::super::Unanswered;
     use super::*;
     use ducktape_locale::Phrase;
+    use noded_client::identity::Missed;
 
     const AT_THE_KEY: Screen = Screen::Unlock { awaiting: false };
 
@@ -115,6 +117,14 @@ mod tests {
             },
             AccountState {
                 reads_only: true,
+                ..Default::default()
+            },
+            AccountState {
+                unanswered: Some(Unanswered::Failed(Missed::Otherwise(why()))),
+                ..Default::default()
+            },
+            AccountState {
+                unanswered: Some(Unanswered::Failed(Missed::Unanswered(why()))),
                 ..Default::default()
             },
         ] {

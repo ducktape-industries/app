@@ -58,7 +58,7 @@ impl LauncherLayer {
             *self.screen.read(cx).get(),
             Screen::Unlock { awaiting: true }
         );
-        if let Some(on) = waited(&account.key, &session.link, awaiting) {
+        if let Some(on) = waited(account, &session.link, awaiting) {
             return self.waiting(on, window, cx);
         }
         let failed = !account.error.is_empty();

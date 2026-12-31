@@ -1,5 +1,6 @@
 //! The launcher's key screen while the network keeps it waiting and not this device: its node on this computer is down,
-//! it does not answer, or it answered without saying which of this device's keys the account holds.
+//! it does not answer, or it answered without saying which of this device's keys the account holds, or which account
+//! that key is on.
 
 use super::super::super::entities::{Account, Progress, Session, Waited, WayBack};
 use super::super::super::ink::{self, *};
