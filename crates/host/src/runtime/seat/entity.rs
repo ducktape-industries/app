@@ -141,7 +141,7 @@ struct Adopted {
     code: crate::runtime::code::Sources,
     held: picker::Held,
     unsealing: crate::runtime::unseal::Unsealing,
-    pressed: bool,
+    press: Option<view::Press>,
 }
 
 /// The window thread's end of the parked starts, installed by `start`
@@ -2128,17 +2128,21 @@ impl Seat {
         view.placed_in(self.instance);
         // the press or key the host last received for this tree is the
         // view's activation for the requests this redraw answers
+        let mut paste = None;
         if let Some(tree) = &self.tree
             && let Some(at) = tree.read(cx).take_activation()
         {
-            view.activation = Some(view::Press::at(at));
-            view.held = tree.read(cx).take_held();
+            let held = tree.read(cx).take_held();
             let gives = tree.read(cx).take_gives();
-            let in_fields = match gives.fields {
-                true => tree.update(cx, |tree, _| tree.gives_addresses()),
-                false => Vec::new(),
-            };
-            view.by_hand.given(in_fields, gives.clipboard);
+            if self.owns(view) {
+                view.activation = Some(view::Press::at(at));
+                view.held = held;
+                if gives.fields {
+                    view.by_hand
+                        .given(tree.update(cx, |tree, _| tree.gives_addresses()));
+                }
+                paste = gives.paste;
+            }
         }
         *props = self.props.clone();
         view.set_key(self.key.clone());
@@ -2178,7 +2182,11 @@ impl Seat {
         view.drawn = !self.rests(view, cx);
         view.hears_news = hears_news;
         self.keys_wait.answered_by_the_tick_that_begins();
-        let again = match view.begin_redraw(props) {
+        let redraw = view.begin_redraw(props);
+        if matches!(redraw, Redraw::Ticking) {
+            view.clipboard.paste = paste;
+        }
+        let again = match redraw {
             Redraw::Quiet => false,
             Redraw::Ready => view.finish_redraw(props),
             Redraw::Ticking => match view.landed_now() {
@@ -2376,7 +2384,7 @@ impl Seat {
             code: view.code_texts.clone(),
             held: view.picker.held(),
             unsealing: view.unsealing.clone(),
-            pressed: view.pressed(),
+            press: view.activation.clone(),
         });
         let commands = view.widget_commands.len();
         let queued_edits: Vec<(wire::WidgetTarget, u64)> = view
@@ -2395,6 +2403,7 @@ impl Seat {
         // the frame came with the person's press or key: a sound it starts
         // (a microphone's monitor, a recording) may start
         let pressed = view.pressed();
+        let press = view.activation.clone();
         let pressed_at = view.pressed_at().filter(|_| crate::perf::on());
         let listed_min = view.listing.min_width as f32;
         let zoom = crate::session::text_scale(self.placed.text_size, cx);
@@ -2475,7 +2484,7 @@ impl Seat {
                 // pane reads off the seat moved
                 (Some(tree), None) => tree.update(cx, |tree, cx| {
                     tree.set_pictures(pictures);
-                    tree.set_pressed(pressed);
+                    tree.set_press(press);
                     tree.set_answers_press(pressed_at);
                     tree.set_trace_frame(rev);
                     tree.set_back_queued(back_queued);
@@ -2711,7 +2720,7 @@ impl Seat {
             code,
             held,
             unsealing,
-            pressed,
+            press,
         } = adopted;
         // a first view here, or a new deployment's: its minimum may be
         // new, so the desk fits its windows to it
@@ -2740,7 +2749,7 @@ impl Seat {
                 .with_live(crate::runtime::HostLive::new(self.program(), &self.network))
                 .with_devices(
                     crate::runtime::devices::Asker::new(&chain, self.program(), self.instance),
-                    pressed,
+                    press,
                 )
                 .with_reader(crate::runtime::pictures::PictureReader::on(
                     &self.network,

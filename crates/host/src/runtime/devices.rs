@@ -232,6 +232,14 @@ impl Asker {
         self.grants.moved()
     }
 
+    /// One whole display, on a system without a picker. This answer is never kept.
+    pub async fn ask_screen(&self, sound: bool) -> bool {
+        let words = consent::sharing(&self.view, sound);
+        let mut told = consent::queue_device_in(self.waiting, self.program, self.instance, words);
+        consent::moved();
+        told.answer().await == Some(true)
+    }
+
     pub async fn ask(&self, devices: &BTreeSet<Device>) -> bool {
         let moved = self.moved();
         if self.grants.holds(&self.view, devices) {

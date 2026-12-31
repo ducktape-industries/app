@@ -62,7 +62,7 @@ fn seen_by_no_window(cx: &mut gpui_kit::TestAppContext) -> Entity<ViewTree> {
     devices::grants().allow(asker.view(), &[Device::Microphone].into());
     cx.new(|_| {
         let tree = ViewTree::new(holder(Vec::new())).with_live(HostLive::silent());
-        tree.with_devices(asker, false)
+        tree.with_devices(asker, None)
     })
 }
 
@@ -297,7 +297,7 @@ fn whoever_leaves_a_call_gives_the_track_of_their_voice_back(cx: &mut gpui_kit::
     let (live, mut node) = HostLive::answered();
     let tree = cx.new(|_| {
         let tree = ViewTree::new(holder(Vec::new())).with_live(live);
-        tree.with_devices(asker, false)
+        tree.with_devices(asker, None)
     });
     arrives(&tree, vec![speaking_as("mic/3", false)], cx);
     let sent = cx.foreground_executor().block_test(node.asked());
@@ -408,7 +408,7 @@ impl Unasked {
         let asks = asker.clone();
         let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
             let tree = ViewTree::new(holder(Vec::new())).with_live(HostLive::silent());
-            tree.with_devices(asks, false)
+            tree.with_devices(asks, None)
         });
         let tree = window.root(cx).unwrap();
         let says = std::rc::Rc::new(std::cell::RefCell::new(wire::MediaState::default()));

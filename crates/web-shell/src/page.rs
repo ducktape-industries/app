@@ -682,7 +682,17 @@ mod tests {
         assert_eq!((&mut read).now_or_never(), None);
         paste.is_past();
         assert!(paste.read().is_none(), "read after another press");
-        assert!(paste.brings(copied()), "the field pasted it too");
+        assert!(
+            !paste.brings(copied()),
+            "another paste supplied the old read"
+        );
+        assert_eq!(read.now_or_never(), Some(None));
+
+        paste.goes_down();
+        let read = paste.read().unwrap();
+        paste.went(KeyWent::ToTheApp);
+        assert!(paste.brings(copied()));
+        paste.is_past();
         assert_eq!(read.now_or_never(), Some(Some(copied())));
 
         paste.goes_down();

@@ -83,8 +83,8 @@ pub(super) use node::{
     asked_at_length_for_test, asked_for_test, follows_for_test, hold_for_test, writes_for_test,
 };
 use node::{
-    blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
-    query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, unseal, watch,
+    blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, link_read, query,
+    spawn_asked, spawn_put, spawn_submit, status, tx, txs, unseal, watch,
 };
 #[cfg(feature = "ui")]
 pub(super) use node::{
@@ -287,9 +287,10 @@ pub(super) fn answer(
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Perf, "views") => match methods::PerfViews::decode_request(payload) {
-            Ok(ask) => node::spawn_reply(view, id, async move {
-                Ok(methods::PerfViews::encode_reply(&perf::page(&ask)))
-            }),
+            Ok(ask) => {
+                let own = perf::page(view, &ask);
+                view.reply(id, Ok(methods::PerfViews::encode_reply(&own)));
+            }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Perf, "record") => {
@@ -442,8 +443,6 @@ pub(super) fn answer(
             spawn_asked(view, id, payload, facts, "host_call.chain.facts")
         }
         (Capability::Chain, "txs") => spawn_asked(view, id, payload, txs, "host_call.chain.txs"),
-        // the node's key signs an invite: only an office's own view asks
-        // for one (a view no vote reviewed could hand it to its program)
         (Capability::Invite, "create") => {
             if !is_of_an_office(view) {
                 view.refuse(
@@ -453,7 +452,7 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            spawn_asked(view, id, payload, invite, "host_call.invite.create")
+            node::spawn_invite(view, id, payload)
         }
         // a device invite carries the node's access info: an office's own view's, as `create`
         (Capability::Invite, "device") => {

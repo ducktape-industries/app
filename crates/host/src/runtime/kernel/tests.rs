@@ -558,7 +558,7 @@ fn acl_roles(network: &std::sync::Arc<crate::runtime::Network>) -> AclRoles {
 /// `invite.create`, which the node's key signs, is for an office's own view: a
 /// view whose program is in none is refused before the node is reached, one that fills
 /// a role that is no office too, and so is every view while no bindings are known; an
-/// office's view goes on to the node (here, none connected).
+/// office's view goes on to the node only once for each press.
 #[test]
 fn invite_create_is_for_an_offices_own_view() {
     let network = own_network();
@@ -600,8 +600,20 @@ fn invite_create_is_for_an_offices_own_view() {
     );
     assert_eq!(
         refused("acl-programs").as_deref(),
-        Some(refusal::NOT_CONNECTED)
+        Some(refusal::NEEDS_GESTURE)
     );
+    let mut office = view();
+    office.program = "acl-programs";
+    office.activation = Some(crate::runtime::view::Press::now());
+    for (id, code) in [(1, refusal::NOT_CONNECTED), (2, refusal::NEEDS_GESTURE)] {
+        let request = wire::Request {
+            id,
+            kind: "invite.create".into(),
+            payload: mint.clone(),
+        };
+        office.answer(request, &None);
+        assert_eq!(refusal_code(&mut office).as_deref(), Some(code));
+    }
 }
 
 /// A node method routes to the node handler, which answers for the missing
@@ -794,7 +806,7 @@ fn page_request(id: u64, address: &str) -> wire::Request {
 fn link_page_reads_once_an_address_the_person_gave_and_none_the_view_chose() {
     let mut view = view();
     let given = "https://127.0.0.1/given";
-    view.by_hand.given(vec![given.into()], false);
+    view.by_hand.given(vec![given.into()]);
     view.activation = Some(crate::runtime::view::Press::now());
     view.answer(page_request(1, "http://example.com/"), &None);
     let malformed = Some(refusal::MALFORMED_REQUEST);
@@ -1451,12 +1463,16 @@ fn one_activation_admits_one_gated_call_and_a_stale_one_none() {
     view.answer(write(2), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     view.activation = Some(crate::runtime::view::Press::now());
-    assert_eq!(clipboard_read(&mut view, 3), None, "the read is admitted");
+    assert_eq!(
+        clipboard_read(&mut view, 3).as_deref(),
+        Some("needs_gesture"),
+        "a press is not a paste"
+    );
     view.answer(write(4), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
         Some("needs_gesture"),
-        "the read took the activation"
+        "the refused read took the activation"
     );
     view.activation = Some(crate::runtime::view::Press::now());
     view.answer(write(5), &None);
@@ -2814,8 +2830,8 @@ fn a_record_hold_keeps_the_counters_on_while_the_view_holds_it() {
     assert!(!crate::perf::on(), "a view's holds go with it");
 }
 
-#[tokio::test]
-async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
+#[test]
+fn perf_answers_only_the_callers_stages_even_with_another_seats_cursor() {
     use crate::runtime::{Network, seat};
 
     let _on = crate::perf::on_for_test();
@@ -2842,12 +2858,15 @@ async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
     };
     crate::perf::count(before, "renders", 1);
     crate::perf::count(key(4), "renders", 1);
-    let page = |after, limit| perf::page_among(&methods::PerfAsk { after, limit }, &networks);
+    let mut view = view();
+    view.program = "perf-view";
+    view.placed_in(1);
     let expected = |instance| methods::Seat {
         program: "perf-view".into(),
         instance,
     };
-    let first = page(None, 0);
+    let first = perf_page(&mut view, None, u32::MAX);
+    assert_eq!(first.app_memory, None);
     assert!(first.recording);
     assert_eq!(first.views.len(), 1);
     let shown = &first.views[0];
@@ -2858,36 +2877,30 @@ async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
     assert_eq!(shown.host_calls.len(), 1);
     assert_eq!(shown.host_calls[0].kind, "chain.status");
     assert_eq!(shown.host_calls[0].micros.max, 40_000);
-    assert_eq!(first.next.as_ref(), Some(&shown.seat));
-    let second = page(first.next, 0);
-    assert_eq!(second.views.len(), 1);
-    assert_eq!(second.views[0].seat, expected(2));
-    assert_eq!(second.views[0].memory, None);
-    assert_eq!(second.next, None);
-    let end = page(Some(expected(2)), 1);
-    assert!(end.views.is_empty());
-    assert_eq!(end.next, None);
-
-    let mut view = view();
-    let across = perf_page(&mut view, Some(expected(0)), 2).await;
-    assert_eq!(across.views.len(), 2);
-    assert_eq!(across.views[0].seat, expected(1));
-    assert_eq!(across.views[0].fuel.sum, 500);
-    assert_eq!(across.views[1].seat, expected(2));
-    assert_eq!(across.next, Some(expected(2)));
-
+    assert_eq!(first.next, None);
+    let earlier = perf_page(&mut view, Some(expected(0)), 0);
+    assert_eq!(earlier.views, first.views);
+    for cursor in [1, 2] {
+        let later = perf_page(&mut view, Some(expected(cursor)), 8);
+        assert!(later.views.is_empty());
+        assert_eq!(later.next, None);
+    }
     seat::let_go(&networks[1], "perf-view", 2);
-    let after_close = page(None, 8);
-    assert_eq!(after_close.views.len(), 1);
-    assert_eq!(after_close.views[0].seat, expected(1));
+    let after_close = perf_page(&mut view, None, 8);
+    assert_eq!(after_close.views, first.views);
     assert_eq!(after_close.next, None);
-    let remaining = perf_page(&mut view, Some(expected(1)), 1).await;
-    assert_eq!(remaining.views.len(), 1);
-    assert_eq!(remaining.views[0].seat, expected(4));
+    for shared in [
+        0,
+        crate::runtime::notifier::INSTANCE,
+        crate::runtime::answers::INSTANCE,
+    ] {
+        crate::perf::count(key(shared), "renders", 1);
+        view.placed_in(shared);
+        assert!(perf_page(&mut view, None, 1).views.is_empty());
+    }
 }
 
-async fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) -> methods::PerfPage {
-    let mut changed = view.replies.changes();
+fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) -> methods::PerfPage {
     view.answer(
         wire::Request {
             id: 6,
@@ -2896,17 +2909,7 @@ async fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) ->
         },
         &None,
     );
-    loop {
-        view.replies.drain_into(&mut view.pending);
-        let reply = view.pending.drain(..).find_map(|event| match event {
-            wire::Event::Response { id: 6, result, .. } => Some(result),
-            _ => None,
-        });
-        if let Some(result) = reply {
-            return methods::PerfViews::decode_reply(&result.unwrap()).unwrap();
-        }
-        changed.changed().await.unwrap();
-    }
+    answered(view)
 }
 
 #[test]

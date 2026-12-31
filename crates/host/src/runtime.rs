@@ -99,6 +99,8 @@ use seat::{
     view_override,
 };
 pub use view::Holding;
+#[cfg(feature = "ui")]
+pub(crate) use view::Press;
 pub use view::spotlight::{
     SpotlightFeed, SpotlightLists, carried_spotlight_says_of_itself, may_lay_out,
 };
@@ -704,14 +706,6 @@ static HOST_CLOCK_ORIGIN: std::sync::OnceLock<rt::time::Instant> = std::sync::On
 pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
     let origin = *HOST_CLOCK_ORIGIN.get_or_init(|| now);
     u64::try_from(now.saturating_duration_since(origin).as_micros()).unwrap_or(u64::MAX)
-}
-
-fn open_seats(networks: &[Arc<Network>]) -> Vec<(&'static str, u64)> {
-    let open: std::collections::BTreeSet<(&'static str, u64)> = networks
-        .iter()
-        .flat_map(|network| lock(&network.seats).keys().copied().collect::<Vec<_>>())
-        .collect();
-    open.into_iter().collect()
 }
 
 /// Every seat of `program` holds a drawn view whose manifest says

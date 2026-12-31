@@ -1194,15 +1194,19 @@ pub enum Preload {
     Seat,
 }
 
-/// `invite.create`'s ask: a node of the network the invite is to, and how long the invite lives
-/// (`methods::CreateInvite.ttl_days`, a `u64` on the wire).
-#[derive(Clone)]
+/// `invite.create` goes to the validator this computer runs on the view's network.
 pub struct MintInvite {
-    /// The node the invite is for.
+    /// The node whose status names the validator set.
     pub client: RpcClient,
-    /// How many days the invite lives.
-    pub ttl_days: u64,
+    /// The asking view's network, which the node must still be serving.
+    pub network: String,
+    /// Ask the person once, with the public key that would sign.
+    pub confirm: ConfirmInvite,
 }
+
+/// Give the host the validator's public key. Only the person's yes gives back the lifetime in days to sign for.
+pub type ConfirmInvite =
+    Box<dyn FnOnce([u8; 32]) -> rt::Fut<'static, Result<u64, view_wire::Error>> + Send>;
 
 /// The invite minted, or its refusal; the kernel writes either to the view.
 pub type Minted = rt::Fut<'static, Result<view_wire::methods::Invite, view_wire::Error>>;

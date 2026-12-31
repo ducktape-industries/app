@@ -18,23 +18,24 @@ const BY_A_VIEW: &str = "copied by a view of ducktape";
 
 type Unread = Arc<Mutex<BTreeSet<String>>>;
 
-/// What a press or key gives a view of the person's addresses.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg(feature = "ui")]
+#[derive(Default)]
 pub(crate) struct Gives {
     pub fields: bool,
-    pub clipboard: bool,
+    pub paste: Option<super::clipboard::Paste>,
 }
 
+#[cfg(feature = "ui")]
 impl Gives {
     pub(crate) const THE_FIELDS: Self = Self {
         fields: true,
-        clipboard: false,
+        paste: None,
     };
 
     pub(crate) fn and(self, other: Self) -> Self {
         Self {
             fields: self.fields | other.fields,
-            clipboard: self.clipboard | other.clipboard,
+            paste: other.paste.or(self.paste),
         }
     }
 }
@@ -59,16 +60,16 @@ pub(super) fn copied(text: String) -> ClipboardItem {
     ClipboardItem::new_string_with_json_metadata(text, BY_A_VIEW)
 }
 
-/// Where the addresses of one read of the clipboard go: nowhere, unless the paste key asked for it.
-pub(super) struct Pasted(Option<Unread>);
+#[cfg(feature = "ui")]
+pub(super) struct Pasted(Unread);
 
+#[cfg(feature = "ui")]
 impl Pasted {
-    #[cfg(feature = "ui")]
     pub(super) fn handed(&self, words: &ClipboardString) {
         let by_a_view = words.metadata_json::<String>().as_deref() == Some(BY_A_VIEW);
-        if let Some(unread) = self.0.as_ref().filter(|_| !by_a_view) {
+        if !by_a_view {
             let held = addresses(words.text()).map(|(_, address)| address.to_owned());
-            super::lock(unread).extend(held);
+            super::lock(&self.0).extend(held);
         }
     }
 }
@@ -76,18 +77,16 @@ impl Pasted {
 #[derive(Default)]
 pub(super) struct ByHand {
     unread: Unread,
-    pastes: bool,
 }
 
 impl ByHand {
-    pub(super) fn given(&mut self, in_fields: Vec<String>, pastes: bool) {
+    pub(super) fn given(&mut self, in_fields: Vec<String>) {
         super::lock(&self.unread).extend(in_fields);
-        self.pastes = pastes;
     }
 
-    pub(super) fn pasted(&mut self) -> Pasted {
-        let pastes = std::mem::take(&mut self.pastes);
-        Pasted(pastes.then(|| self.unread.clone()))
+    #[cfg(feature = "ui")]
+    pub(super) fn pasted(&self) -> Pasted {
+        Pasted(self.unread.clone())
     }
 
     /// Whether the person gave this address and it was not read yet, which it now is.
@@ -124,12 +123,12 @@ mod tests {
         let mut view = ByHand::default();
         let page = "https://example.com/a?b=c";
         assert!(!view.spends(page));
-        view.given(vec![page.to_owned()], false);
+        view.given(vec![page.to_owned()]);
         assert!(!view.spends("https://example.com/a"), "a part of it");
-        view.given(Vec::new(), false);
+        view.given(Vec::new());
         assert!(view.spends(page));
         assert!(!view.spends(page));
-        view.given(vec![page.to_owned()], false);
+        view.given(vec![page.to_owned()]);
         assert!(view.spends(page), "given anew");
     }
 }

@@ -119,7 +119,7 @@ impl ViewTree {
             if let Some(at) = tip.take_activation() {
                 this.activation.set(Some(at));
                 this.held.set(tip.take_held());
-                this.gives.set(this.gives.get().and(tip.take_gives()));
+                this.gives.set(this.gives.take().and(tip.take_gives()));
             }
             cx.emit(said.clone());
         })

@@ -15,7 +15,8 @@
 //! (`runtime::devices`); what a press commanded meanwhile waits for the
 //! answer. A microphone that publishes is up without one, muted, so who is
 //! in a call is heard of whatever they answer; one the view muted opens no
-//! device, and so is not asked for.
+//! device, and so is not asked for. A screen takes a press to open and a choice for that
+//! opening alone, from the system picker or, without one, the app's consent card.
 //! - the tree: `ViewTree::run_camera`, `run_screen` and `run_microphone`
 //!   open a piece and change it as its frame arrives, [`ViewTree::camera`]
 //!   and [`ViewTree::microphone`] draw it, [`Media::retain`] keeps a frame's
@@ -28,6 +29,7 @@
 use super::*;
 #[cfg(not(feature = "av"))]
 use crate::locale::Words;
+use crate::runtime::Press;
 #[cfg(feature = "av")]
 use crate::runtime::devices::{self, Device};
 #[cfg(feature = "av")]
@@ -296,7 +298,7 @@ pub(super) struct Media {
     #[cfg(feature = "av")]
     commands: Revised<wire::MicCommand>,
     #[cfg(feature = "av")]
-    pressed: bool,
+    press: Option<Press>,
     #[cfg(feature = "av")]
     asking: Option<gpui_kit::Task<()>>,
     #[cfg(feature = "av")]
@@ -433,16 +435,19 @@ fn publishes(publish: &Option<methods::LiveTrack>) -> bool {
 }
 
 #[cfg(feature = "av")]
-impl Piece {
+impl Leave {
     /// Whether a closed piece opens now: what closed it, the person or another piece that has its
     /// device, is over.
-    fn may_open(&self, permitted: bool, is_free: bool) -> bool {
-        match self.leave {
+    fn may_open(self, permitted: bool, is_free: bool) -> bool {
+        match self {
             Leave::Given => is_free,
             Leave::Asking | Leave::Refused => permitted,
         }
     }
+}
 
+#[cfg(feature = "av")]
+impl Piece {
     fn is_on(&self) -> bool {
         let is_a_microphone = self.opened.kind() == ducktape_av::Kind::Microphone;
         let is_muted = is_a_microphone && self.publishing && self.needs.is_none();
@@ -513,7 +518,7 @@ impl Media {
         } = node
         {
             let mut commands = commands.clone();
-            commands.retain(|command| self.pressed || !needs_a_press(command));
+            commands.retain(|command| self.press.is_some() || !needs_a_press(command));
             self.commands.heard(path, *revision, &commands);
         }
     }
@@ -521,7 +526,7 @@ impl Media {
     #[cfg(feature = "av")]
     fn steer(&mut self, node: &wire::Node, path: &AuthoredPath, cx: &mut gpui_kit::App) {
         if let Some(piece) = self.pieces.get_mut(path) {
-            piece.steer(node, &mut self.commands, path, self.pressed, cx);
+            piece.steer(node, &mut self.commands, path, self.press.is_some(), cx);
         }
     }
 
@@ -615,7 +620,7 @@ impl Media {
 
     #[cfg(feature = "av")]
     fn refusal(
-        &self,
+        &mut self,
         path: &AuthoredPath,
         kind: ducktape_av::Kind,
         device: &Option<String>,
@@ -626,43 +631,42 @@ impl Media {
                 && piece.device == *device
                 && piece.opened.holds_a_device()
         });
-        let open_here = self
-            .pieces
-            .get(path)
-            .is_some_and(|piece| piece.opened.holds_a_device());
-        let screen_not_asked_for = kind == ducktape_av::Kind::Screen && !self.pressed && !open_here;
-        if screen_not_asked_for {
-            Some(crate::sentences::screen_is_shared_only_when)
-        } else if open_elsewhere {
-            Some(crate::sentences::this_screen_is_already_using)
-        } else {
-            None
+        if open_elsewhere {
+            return Some(crate::sentences::this_screen_is_already_using);
         }
+        if kind == ducktape_av::Kind::Screen {
+            let press = self.press.take().filter(Press::fresh);
+            if !press.is_some_and(|press| press.spend()) {
+                return Some(crate::sentences::screen_is_shared_only_when);
+            }
+        }
+        None
     }
 }
 
 impl ViewTree {
-    /// The seat says whether the frame it hands over came with the
-    /// person's press or key ([`Media`]'s `pressed`).
-    pub fn set_pressed(&mut self, pressed: bool) {
+    /// A screen spends the very same press the frame's requests may spend.
+    pub(crate) fn set_press(&mut self, press: Option<Press>) {
         #[cfg(feature = "av")]
         {
-            self.media.pressed = pressed;
+            self.media.press = press.filter(Press::fresh);
         }
-        let _ = pressed;
+        #[cfg(not(feature = "av"))]
+        let _ = press;
     }
 
-    /// Who asks for this tree's devices, and whether its first frame came with a press.
-    pub fn with_devices(mut self, asker: crate::runtime::devices::Asker, pressed: bool) -> Self {
+    pub(crate) fn with_devices(
+        mut self,
+        asker: crate::runtime::devices::Asker,
+        press: Option<Press>,
+    ) -> Self {
+        self.set_press(press);
         #[cfg(feature = "av")]
         {
             self.supplies.asker = Some(asker);
-            self.media.pressed = pressed;
         }
         #[cfg(not(feature = "av"))]
-        {
-            let _ = (&mut self, asker, pressed);
-        }
+        let _ = asker;
         self
     }
 
@@ -891,23 +895,31 @@ impl ViewTree {
         path: &AuthoredPath,
         source: Source,
         on_state: Option<u32>,
-        make: impl FnOnce(&mut Context<Self>) -> Opened,
+        make: impl FnOnce(&supplies::Supplies, &mut Context<Self>) -> Opened,
         cx: &mut Context<Self>,
     ) -> bool {
         if source.needs.is_some() {
             self.follow_grants(cx);
         }
-        let refusal = self.media.refusal(path, source.kind, &source.device);
         let permitted = self.supplies.permits(source.needs);
-        let again = self.media.pieces.get(path).is_none_or(|piece| {
+        let before = self.media.pieces.get(path);
+        let changed = before.is_none_or(|piece| {
             piece.opened.kind() != source.kind
                 || piece.device != source.device && !source.is_fed()
                 || piece.publishing != source.publishing
-                || !piece.opened.holds_a_device() && piece.may_open(permitted, refusal.is_none())
         });
-        if again {
-            self.open(path, source, on_state, refusal, make, cx);
-            return true;
+        let closed = before
+            .filter(|piece| !piece.opened.holds_a_device())
+            .map(|piece| piece.leave);
+        let opening = changed || closed.is_some();
+        if opening {
+            let refusal = self.media.refusal(path, source.kind, &source.device);
+            let opens_now =
+                changed || closed.is_some_and(|leave| leave.may_open(permitted, refusal.is_none()));
+            if opens_now {
+                self.open(path, source, on_state, refusal, make, cx);
+                return true;
+            }
         }
         let piece = self.media.pieces.get_mut(path).expect("held above");
         piece.on_state = on_state;
@@ -938,7 +950,7 @@ impl ViewTree {
         source: Source,
         on_state: Option<u32>,
         refusal: Option<Phrase>,
-        make: impl FnOnce(&mut Context<Self>) -> Opened,
+        make: impl FnOnce(&supplies::Supplies, &mut Context<Self>) -> Opened,
         cx: &mut Context<Self>,
     ) {
         let has_leave = self.supplies.permits(source.needs);
@@ -952,7 +964,7 @@ impl ViewTree {
         });
         let opens = refusal.is_none() && (has_leave || source.is_fed());
         let opened = match opens {
-            true => make(cx),
+            true => make(&self.supplies, cx),
             false => Opened::Closed(source.kind),
         };
         let (_state, _level, _release) = match &opened {
@@ -1126,7 +1138,7 @@ impl ViewTree {
             path,
             source,
             *on_state,
-            |cx| Opened::Camera(cx.new(|cx| ducktape_av::Camera::new(opens, mirror, fit(), cx))),
+            |_, cx| Opened::Camera(cx.new(|cx| ducktape_av::Camera::new(opens, mirror, fit(), cx))),
             cx,
         );
         let Some(camera) = self.media.captured(path) else {
@@ -1176,7 +1188,20 @@ impl ViewTree {
             path,
             source,
             *on_state,
-            |cx| Opened::Screen(cx.new(|cx| ducktape_av::Camera::screen(fit(), sound, cx))),
+            |supplies, cx| {
+                let asker = supplies.asker.clone();
+                let consent = async move {
+                    let Some(asker) = asker else { return false };
+                    asker.ask_screen(sound).await
+                };
+                #[cfg(not(test))]
+                let source = ducktape_av::Screen::here();
+                #[cfg(test)]
+                let source = ducktape_av::Screen::test_display();
+                Opened::Screen(
+                    cx.new(|cx| ducktape_av::Camera::screen(source, fit(), sound, consent, cx)),
+                )
+            },
             cx,
         );
         let Some(screen) = self.media.captured(path) else {
@@ -1226,7 +1251,7 @@ impl ViewTree {
             path,
             source,
             *on_state,
-            |cx| {
+            |_, cx| {
                 let color = Hsla::default();
                 Opened::Meter(cx.new(|cx| {
                     #[cfg(feature = "call")]
@@ -1446,7 +1471,7 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
-            ViewTree::new(holder(children)).with_devices(asker, pressed)
+            ViewTree::new(holder(children)).with_devices(asker, pressed.then(Press::now))
         });
         let tree = window.root(cx).unwrap();
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -1491,7 +1516,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let size = gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(300.));
         let window = cx.open_window(size, |_, cx| Pane {
-            tree: cx.new(|_| ViewTree::new(holder(Vec::new())).with_devices(asker, false)),
+            tree: cx.new(|_| ViewTree::new(holder(Vec::new())).with_devices(asker, None)),
             covered: true,
         });
         let pane = window.root(cx).unwrap();
@@ -1563,7 +1588,7 @@ mod tests {
     ) {
         native.cx.update(|cx| {
             tree.update(cx, |tree, cx| {
-                tree.set_pressed(pressed);
+                tree.set_press(pressed.then(Press::now));
                 tree.replace(holder(children), &[], cx)
             })
         });
@@ -1589,6 +1614,80 @@ mod tests {
         native.run_until_parked();
         native.update(|window, cx| window.draw(cx).clear(cx));
         native.run_until_parked();
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_screen_needs_its_own_yes_each_time_even_with_camera_and_mic_access(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::runtime::consent;
+        use ducktape_av::Status;
+        let screen = || {
+            vec![wire::Node::Screen {
+                id: wire::ElementIdWire::Name("same".into()),
+                style: crate::render::plain_style(),
+                object_fit: wire::ImageObjectFit::Cover,
+                on_state: Some(8),
+                publish: None,
+                audio: None,
+            }]
+        };
+        let (tree, mut native, heard) = drawn(vec![camera_on("same", Some("no-such"), None)], cx);
+        next(&tree, screen(), false, &mut native);
+        assert!(media(&tree, &native).0.is_empty());
+        assert!(consent::front().is_none());
+        let told = |status| {
+            heard.borrow().iter().any(|event| match event {
+                wire::Event::Media { handler: 8, state } => state.status == status,
+                _ => false,
+            })
+        };
+        assert!(told(wire::MediaStatus::Failed));
+        let press = Press::now();
+        let with_same_press = |native: &mut gpui_kit::VisualTestContext| {
+            tree.update(native, |tree, cx| {
+                tree.set_press(Some(press.clone()));
+                tree.replace(holder(screen()), &[], cx)
+            });
+            native.run_until_parked();
+        };
+        with_same_press(&mut native);
+        assert!(!press.fresh());
+        let (_, words) = consent::front().unwrap();
+        let card = words.said(Tongue::ENGLISH);
+        assert_eq!(card.head.as_str(), "Share your entire screen?");
+        assert_eq!(card.facts[0].value.as_str(), "allowed");
+        assert_eq!(card.facts[1].value.as_str(), "net");
+        let sharing = |native: &gpui_kit::VisualTestContext| {
+            media(&tree, native).0[0].read_with(native, |camera, _| camera.state().status.clone())
+        };
+        assert_eq!(sharing(&native), Status::Starting);
+        answered(false, &mut native);
+        assert!(told(wire::MediaStatus::Gone));
+        assert!(!told(wire::MediaStatus::Live));
+        next(&tree, Vec::new(), false, &mut native);
+        with_same_press(&mut native);
+        assert!(consent::front().is_none());
+        next(&tree, screen(), true, &mut native);
+        answered(true, &mut native);
+        assert!(told(wire::MediaStatus::Live));
+        next(&tree, screen(), false, &mut native);
+        assert_eq!(sharing(&native), Status::Live);
+        assert!(consent::front().is_none());
+        next(&tree, Vec::new(), false, &mut native);
+        next(&tree, screen(), true, &mut native);
+        assert_eq!(sharing(&native), Status::Starting);
+        let pending = media(&tree, &native).0.pop().unwrap();
+        let (id, _) = consent::front().unwrap();
+        next(&tree, Vec::new(), false, &mut native);
+        assert!(consent::front().is_none());
+        consent::answer(id, true);
+        native.run_until_parked();
+        pending.read_with(&native, |camera, _| {
+            assert!(camera.let_go());
+            assert_ne!(camera.state().status, Status::Live);
+        });
     }
 
     #[cfg(feature = "av")]
@@ -1996,7 +2095,7 @@ mod tests {
             for frame in frames {
                 native.cx.update(|cx| {
                     tree.update(cx, |tree, cx| {
-                        tree.set_pressed(pressed);
+                        tree.set_press(pressed.then(Press::now));
                         tree.replace(holder(vec![frame]), &[], cx)
                     })
                 });

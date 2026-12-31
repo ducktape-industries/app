@@ -4,10 +4,11 @@
 //! What a key does that nothing takes is its platform's to say ([`KeptKey`]). A phone goes on typing in the
 //! field a finger's press or a key took the focus from until that is answered ([`Window::still_types`]).
 
-use super::{DispatchEventResult, InputModality, Window};
+use super::{DispatchEventResult, FocusId, InputModality, Window};
 use crate::{
-    AnyWindowHandle, App, AsyncApp, ClipboardItem, FocusHandle, KeyDownEvent, Keystroke, Modifiers,
-    PlatformInput, PlatformInputHandler, TextInputStateChange, TouchPhase, UTF16Selection,
+    AnyWindowHandle, App, AsyncApp, ClipboardItem, ClipboardReadError, FocusHandle, KeyDownEvent,
+    Keystroke, Modifiers, PlatformInput, PlatformInputHandler, Task, TextInputStateChange,
+    TouchPhase, UTF16Selection,
 };
 use futures::channel::oneshot;
 use std::{collections::VecDeque, ops::Range, rc::Rc};
@@ -47,6 +48,8 @@ pub(crate) struct Keyboard {
     waiting: VecDeque<Waiting>,
     /// What is given has its effect now, and so has what its handlers dispatch themselves.
     giving: bool,
+    pending_paste: Option<Read>,
+    pub(super) pasting: Pasting,
     /// Something took the key given last.
     taken: bool,
     moves: Vec<oneshot::Sender<()>>,
@@ -57,8 +60,30 @@ pub(crate) struct Keyboard {
     pub(super) left: Option<PlatformInputHandler>,
 }
 
+type Read = Task<Result<Option<ClipboardItem>, ClipboardReadError>>;
+
+pub(super) struct Paste {
+    focus: Option<FocusId>,
+    read: Read,
+}
+
+/// What a paste key brings is read as it goes down: the clipboard may hold something else by the
+/// time a key that waited is given.
+fn read_of(key: &KeyDownEvent, cx: &App) -> Option<Read> {
+    key.keystroke
+        .is_paste()
+        .then(|| cx.read_from_clipboard_async())
+}
+
+#[derive(Default)]
+pub(super) enum Pasting {
+    #[default]
+    None,
+    Key(Option<Paste>),
+}
+
 enum Waiting {
-    Key(KeyDownEvent, KeptKey),
+    Key(KeyDownEvent, KeptKey, Option<Read>),
     /// A key that came up, or a modifier that moved.
     Moved(PlatformInput),
     Written(Written),
@@ -146,16 +171,17 @@ impl Keyboard {
         self.last_hold
     }
 
-    fn keep_key(&mut self, key: KeyDownEvent, kept: KeptKey) {
+    fn keep_key(&mut self, key: KeyDownEvent, kept: KeptKey, cx: &App) {
         if !self.repeats(&key, &kept) {
-            self.waiting.push_back(Waiting::Key(key, kept));
+            let read = read_of(&key, cx);
+            self.waiting.push_back(Waiting::Key(key, kept, read));
         }
     }
 
     /// Whether this only says once more that the key that waits last is down. Such repeats would go
     /// on being given long after the key came up.
     fn repeats(&self, key: &KeyDownEvent, kept: &KeptKey) -> bool {
-        let Some(Waiting::Key(last, _)) = self.waiting.back() else {
+        let Some(Waiting::Key(last, _, _)) = self.waiting.back() else {
             return false;
         };
         let writes = matches!(kept, KeptKey::Writes(Some(_)));
@@ -250,7 +276,7 @@ impl Keyboard {
     /// what that key does.
     pub(crate) fn paste(&mut self, item: ClipboardItem) {
         let last = self.waiting.iter().rev().find_map(|waiting| match waiting {
-            Waiting::Key(key, _) => Some(key.keystroke.pastes()),
+            Waiting::Key(key, _, _) => Some(key.keystroke.pastes()),
             Waiting::Moved(_) => None,
             Waiting::Written(_) | Waiting::Pasted { .. } => Some(false),
         });
@@ -270,6 +296,20 @@ impl Keyboard {
 }
 
 impl Keystroke {
+    /// The paste bindings used by the app, with no extra modifiers.
+    pub fn is_paste(&self) -> bool {
+        let command = if cfg!(target_os = "macos") {
+            Modifiers::super_key()
+        } else {
+            Modifiers::control()
+        };
+        match self.key.as_str() {
+            "v" => self.modifiers == command,
+            "insert" => !cfg!(target_os = "macos") && self.modifiers == Modifiers::shift(),
+            _ => false,
+        }
+    }
+
     /// Whether a browser pastes at this keystroke by itself where nothing takes it.
     pub fn pastes(&self) -> bool {
         match self.key.as_str() {
@@ -281,6 +321,52 @@ impl Keystroke {
 }
 
 impl Window {
+    pub(super) fn begin_paste(&mut self, event: &PlatformInput, cx: &App) -> Pasting {
+        let next = match event {
+            PlatformInput::KeyDown(key) if key.keystroke.is_paste() => {
+                let read = match self.keyboard.giving {
+                    true => self.keyboard.pending_paste.take(),
+                    false => read_of(key, cx),
+                };
+                // The key goes to what has the keys now, one that waited too, and so does its paste.
+                let focus = self.focus;
+                Pasting::Key(read.map(|read| Paste { focus, read }))
+            }
+            _ => Pasting::None,
+        };
+        std::mem::replace(&mut self.keyboard.pasting, next)
+    }
+
+    pub(super) fn end_paste(&mut self, outer: Pasting, cx: &mut App) {
+        if matches!(self.keyboard.pasting, Pasting::Key(None)) {
+            cx.stop_propagation();
+        }
+        self.keyboard.pasting = outer;
+    }
+
+    /// Take this paste key's item, once, by what had the keys as the key was given.
+    pub fn take_key_paste(
+        &mut self,
+    ) -> Option<Task<Result<Option<ClipboardItem>, ClipboardReadError>>> {
+        let Pasting::Key(paste) = &mut self.keyboard.pasting else {
+            return None;
+        };
+        let paste = paste.take()?;
+        (self.focus == paste.focus).then_some(paste.read)
+    }
+
+    /// A field's Paste may also be chosen from a menu, without a key.
+    pub fn read_paste(
+        &mut self,
+        cx: &App,
+    ) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        if matches!(self.keyboard.pasting, Pasting::None) {
+            return cx.read_from_clipboard_async();
+        }
+        self.take_key_paste()
+            .unwrap_or_else(|| Task::ready(Ok(None)))
+    }
+
     /// Keeps what is typed from now on until the hold, and every clone of it, is dropped. Take one as
     /// a key is handed to code that answers later and may move the focus: the keys after it then go
     /// where that answer leaves the focus, in the order they were pressed. A press, or the window
@@ -354,7 +440,7 @@ impl Window {
     /// Keeps a key while the keyboard waits, which no platform then acts on itself, and answers what
     /// its platform is told. One pressed inside a composition is the input method's own, and it writes
     /// what comes of it.
-    pub(super) fn keep(&mut self, event: &PlatformInput) -> Option<DispatchEventResult> {
+    pub(super) fn keep(&mut self, event: &PlatformInput, cx: &App) -> Option<DispatchEventResult> {
         if !self.keyboard.waits() {
             return None;
         }
@@ -367,7 +453,7 @@ impl Window {
             }
             PlatformInput::KeyDown(key) => {
                 let kept = self.platform_window.keep_key(key)?;
-                self.keyboard.keep_key(key.clone(), kept);
+                self.keyboard.keep_key(key.clone(), kept, cx);
             }
             PlatformInput::KeyUp(_) | PlatformInput::ModifiersChanged(_) => {
                 self.keyboard
@@ -384,11 +470,11 @@ impl Window {
     }
 
     /// Keeps a key the app presses itself while the keyboard waits, and says whether it did.
-    pub(super) fn keep_pressed_by_app(&mut self, key: &KeyDownEvent) -> bool {
+    pub(super) fn keep_pressed_by_app(&mut self, key: &KeyDownEvent, cx: &App) -> bool {
         let waits = self.keyboard.waits();
         if waits {
             let writes = KeptKey::Writes(key.keystroke.key_char.clone());
-            self.keyboard.keep_key(key.clone(), writes);
+            self.keyboard.keep_key(key.clone(), writes, cx);
         }
         waits
     }
@@ -397,13 +483,16 @@ impl Window {
     /// have moved.
     fn take_waiting(&mut self, cx: &mut App) -> Option<Waiting> {
         self.keyboard.moves.clear();
-        let Some(next) = self.keyboard.next() else {
+        let Some(mut next) = self.keyboard.next() else {
             self.tells_of_the_field_again();
             return None;
         };
         self.keyboard.giving = true;
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
+        }
+        if let Waiting::Key(_, _, paste) = &mut next {
+            self.keyboard.pending_paste = paste.take();
         }
         Some(next)
     }
@@ -420,7 +509,7 @@ impl Window {
 
     fn give(&mut self, waiting: Waiting, cx: &mut App) {
         match waiting {
-            Waiting::Key(key, kept) => {
+            Waiting::Key(key, kept, _) => {
                 let result = self.give_event(PlatformInput::KeyDown(key), cx);
                 if let KeptKey::Writes(Some(text)) = kept
                     && result.propagate
@@ -437,14 +526,14 @@ impl Window {
                 handler.write_kept(&written, window, cx);
             }),
             Waiting::Pasted { item, by_key } => {
-                let took = by_key && self.keyboard.taken;
-                if !took {
+                if !(by_key && self.keyboard.taken) {
                     self.write_given(cx, |handler, window, cx| {
                         handler.paste_during_update(item, window, cx);
                     });
                 }
             }
         }
+        self.keyboard.pending_paste = None;
         self.keyboard.giving = false;
     }
 
@@ -477,10 +566,13 @@ fn give_next(window: AnyWindowHandle, cx: &mut AsyncApp) -> bool {
         .flatten();
     match next {
         None => return false,
-        Some(Waiting::Key(_, KeptKey::IsPressedAgain(press))) => {
+        Some(Waiting::Key(_, KeptKey::IsPressedAgain(press), _)) => {
             press(dispatch_given(window, cx));
             window
-                .update(cx, |_, window, _| window.keyboard.giving = false)
+                .update(cx, |_, window, _| {
+                    window.keyboard.pending_paste = None;
+                    window.keyboard.giving = false;
+                })
                 .ok();
         }
         Some(waiting) => {

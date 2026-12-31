@@ -57,10 +57,10 @@ impl PasteKey {
         }
     }
 
-    /// Says that the person pressed something else since: a read from now on asks the browser what
-    /// its clipboard holds. One that waits already still hears what the paste key brings.
+    /// A later paste cannot complete an abandoned key.
     pub fn is_past(&self) {
         self.read.take();
+        self.awaits.take();
     }
 
     pub fn is_awaited(&self) -> bool {

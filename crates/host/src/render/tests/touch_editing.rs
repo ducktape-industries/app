@@ -275,6 +275,20 @@ fn a_paste_the_view_claims_is_its_key_and_offers_a_picture(cx: &mut gpui_kit::Te
         .write_to_clipboard(gpui_kit::ClipboardItem::new_string(" again".to_owned()));
     pick(&mut native, EditAction::Paste);
     assert_eq!(pasted(), 1, "the view did not hear the paste it claims");
+    native
+        .cx
+        .write_to_clipboard(gpui_kit::ClipboardItem::new_string("later".into()));
+    let took = tree
+        .read_with(&native, |tree, _| tree.take_gives().paste)
+        .expect("the field claimed the paste");
+    let item = futures::FutureExt::now_or_never(took)
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.text().as_deref(), Some(" again"));
+    native
+        .cx
+        .write_to_clipboard(gpui_kit::ClipboardItem::new_string(" again".into()));
     assert_eq!(shown(&tree, &mut native).1, VALUE, "the field pasted too");
     let pressed = tree.read_with(&native, |tree, _| tree.take_activation());
     assert!(
@@ -292,6 +306,7 @@ fn a_paste_the_view_claims_is_its_key_and_offers_a_picture(cx: &mut gpui_kit::Te
     );
     pick(&mut native, EditAction::Paste);
     assert_eq!(pasted(), 0);
+    assert!(tree.read_with(&native, |tree, _| tree.take_gives().paste.is_none()));
     assert!(shown(&tree, &mut native).1.contains(" again"));
     os_edits_touched_text_for_test(false);
     touch_first_for_test(false);

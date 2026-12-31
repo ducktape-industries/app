@@ -14,12 +14,12 @@ Published sources and the Apache-2.0 license retained.
   drop, so a drag that entered without them leaves and enters again with them just before it lands.
   Files: `src/events.rs`, `src/gpui_platform_web.rs`.
   Tests: none, a page's events need a canvas on a graphics device, which the gates' headless Chrome has not.
-- **A paste key brings what the clipboard holds, files too.** A browser gives a page the files of a clipboard with
-  the `paste` event of the key alone, and `navigator.clipboard`, which the published crate reads for a key the app
-  took, first asks the person. Such a key's own effect is no longer prevented: `src/paste.rs` keeps what its event
-  brings, a file under a path as a drop's is, and `read_from_clipboard_async` answers it until another press, a
-  screen reader's too, so a menu's Paste still asks the browser. Lines Windows ends with two characters come ended
-  with one.
+- **A paste key brings what the clipboard holds, files too.** Only the browser's `paste` event gives the
+  page the files. The published crate asks the person for a clipboard read instead. Here the window
+  starts the read at key down and `src/paste.rs` answers it with that event, keeping files under paths
+  as for a drop. Releasing the key, another press or leaving the window cancels an unanswered read;
+  it cannot take the next paste. A menu paste with an image goes only to the field that had focus
+  when the paste began. Windows line endings become single line breaks.
   Files: `src/paste.rs`, `src/events.rs`, `src/a11y.rs`, `src/platform.rs`, `src/window.rs`,
   `src/gpui_platform_web.rs`.
   Tests: `crates/web-shell/src/page.rs`: `a_read_a_paste_key_caused_waits_for_what_the_key_brings`.

@@ -3984,15 +3984,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         if !self.is_editable() {
             return;
         }
-        if let Some(clipboard) = cx.read_from_clipboard() {
-            self.insert_clipboard(clipboard, window, cx);
+        use futures::FutureExt as _;
+        let mut read = window.read_paste(cx);
+        if let Some(result) = (&mut read).now_or_never() {
+            match result {
+                Ok(Some(clipboard)) => self.insert_clipboard(clipboard, window, cx),
+                Ok(None) => {}
+                Err(error) => tracing::warn!("failed to read the clipboard for paste: {error}"),
+            }
             return;
         }
-        // The synchronous read is empty on platforms whose clipboard is
-        // asynchronous and permission-gated (the web), so fall back to the
-        // real read. It has to start here, still inside the user activation
-        // that dispatched `Paste`, or the browser refuses the read.
-        let read = cx.read_from_clipboard_async();
         let target = self.paste_target();
         cx.spawn_in(window, async move |this, cx| match read.await {
             Ok(Some(clipboard)) => {

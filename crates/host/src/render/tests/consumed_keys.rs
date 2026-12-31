@@ -211,3 +211,64 @@ fn escape_shuts_the_dialog_the_keys_are_in_ahead_of_the_node_it_floats_from(
     }
     assert_eq!(*bound.borrow(), 0, "no press was the host's");
 }
+
+#[gpui_kit::test]
+fn only_the_focused_listener_gets_what_was_pasted_even_if_the_key_waits(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native, _) = opened(Some(1), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let paste = if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    };
+    let take =
+        |native: &VisualTestContext| tree.read_with(native, |tree, _| tree.take_gives().paste);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        let handle = tree.read(cx).view_focus_targets[&1].clone();
+        handle.focus(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    press(&mut native, "ctrl-alt-v");
+    assert!(take(&native).is_none());
+    let hold = native.update(|window, cx| window.hold_keyboard(cx));
+    native
+        .cx
+        .write_to_clipboard(gpui_kit::ClipboardItem::new_string("then".into()));
+    press(&mut native, paste);
+    assert!(take(&native).is_none());
+    native
+        .cx
+        .write_to_clipboard(gpui_kit::ClipboardItem::new_string("now".into()));
+    drop(hold);
+    native.run_until_parked();
+    let read = take(&native).expect("paste to the page");
+    let item = futures::FutureExt::now_or_never(read)
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.text().as_deref(), Some("then"));
+    focus(&tree, &["screen", "page", "link"], &mut native);
+    events.borrow_mut().clear();
+    press(&mut native, paste);
+    assert_eq!(heard(&events), 1);
+    assert!(
+        take(&native).is_none(),
+        "hearing a child's key is not a paste"
+    );
+    let hold = native.update(|window, cx| window.hold_keyboard(cx));
+    press(&mut native, paste);
+    native.update(|window, cx| {
+        let handle = tree.read(cx).view_focus_targets[&1].clone();
+        handle.focus(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    drop(hold);
+    native.run_until_parked();
+    assert!(
+        take(&native).is_some(),
+        "a key that waited goes to who has the keys at its turn, and its paste with it"
+    );
+}

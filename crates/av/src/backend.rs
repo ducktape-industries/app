@@ -261,22 +261,17 @@ pub(crate) enum Got {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
-pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
-    #[cfg(target_os = "ios")]
-    use crate::broadcast::open;
-    #[cfg(target_os = "macos")]
-    use crate::sck::open;
-    #[cfg(target_os = "linux")]
-    use crate::x11::open;
+pub(crate) fn start_screen<S: Source + 'static>(
+    feed: Arc<CameraFeed>,
+    open: fn(&Arc<CameraFeed>) -> Result<S, Status>,
+) {
     let unstarted = feed.clone();
     let spawned = std::thread::Builder::new()
         .name("av-screen".into())
         .spawn(move || {
-            #[cfg(target_os = "linux")]
-            if crate::wayland::session() {
-                return shared(crate::wayland::open(&feed), &feed);
+            if !feed.stop.load(Ordering::Relaxed) {
+                shared(open(&feed), &feed);
             }
-            shared(open(&feed), &feed)
         });
     if let Err(error) = spawned {
         unstarted.set_status(Status::failed(&error));

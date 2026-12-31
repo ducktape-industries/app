@@ -167,19 +167,18 @@ one lock and one lookup for it, whatever the switch says.
 
 ### Views: `perf.views` and `perf.record`
 
-Both need the view's manifest to declare the `perf` capability, which the
-person sees in what the view may do, since they tell one view about every
-other.
+Both need the view's manifest to declare the `perf` capability.
 
 - `perf.views` (`PerfAsk { after, limit }` answered by a `PerfPage`) reads
-  the rows of the seats open now, in (program, instance) order, `limit` of
-  them after `after` (each seat's rows a range of the map on its key), with `next` naming the last one when more follow
-  (`perf::seats`, `crates/host/src/runtime/kernel/perf.rs`). Each seat's row
+  only the asking pane's row, if it has samples and follows `after`.
+  The smallest page still holds one row. `next` and `app_memory` are always
+  absent. Shared keys (preloads, notifiers and answerers) give no row.
+  The host looks up the seat directly on the request, without locking or
+  listing any other seat (`perf::readings`, `crates/host/src/runtime/kernel/perf.rs`). Its row
   has `memory` (the gauge's last value), `fuel.tick`, `tick.call`,
   `frame_bytes`, `events_bytes` and `render` as count, sum and max, and each
   `host_call.<kind>` as its kind's time. The page also says whether the
-  counters are on, and the app's own memory as the shell reads it at the
-  ask. It answers on the kernel runtime, off the asking seat's lock.
+  counters are on. The app's own debug screens still read all the figures.
 - `perf.record` holds the counters on while the view holds the
   subscription (`perf::watch`). The counters count while `perf::switch`
   says so or any hold is held, and a view's holds go with its cancel or

@@ -2185,18 +2185,54 @@ pub(super) fn device_invite(node: Node, _: Vec<u8>) -> Answered {
     })
 }
 
-pub(super) fn invite(node: Node, ask: Vec<u8>) -> Answered {
+pub(super) fn spawn_invite(view: &mut View, id: u64, payload: &[u8]) {
+    if !view.take_activation() {
+        return view.refuse(
+            id,
+            refusal::NEEDS_GESTURE,
+            "Signing an invite needs a press",
+        );
+    }
+    let asker = Asker::of(view);
+    spawn_method(
+        view,
+        id,
+        payload,
+        move |node, ask, _| invite(node, ask, asker),
+        "host_call.invite.create",
+        None,
+    );
+}
+
+fn invitation(
+    node: Node,
+    ask: &[u8],
+    asker: Asker,
+) -> Result<crate::contract::MintInvite, wire::Error> {
+    let days = wire::decode_asked::<methods::CreateInvite>(ask)
+        .map_err(malformed)?
+        .ttl_days;
+    if days == 0 {
+        return Err(malformed("ttl_days must be a positive integer"));
+    }
+    let network = node.network;
+    Ok(crate::contract::MintInvite {
+        client: node.client,
+        network: network.clone(),
+        confirm: Box::new(move |validator| {
+            Box::pin(async move {
+                let words =
+                    crate::runtime::consent::inviting(asker.program, &network, &validator, days);
+                asker.show(words).await?;
+                Ok(days)
+            })
+        }),
+    })
+}
+
+fn invite(node: Node, ask: Vec<u8>, asker: Asker) -> Answered {
     Box::pin(async move {
-        let ttl = wire::decode_asked::<methods::CreateInvite>(&ask)
-            .map_err(malformed)?
-            .ttl_days;
-        if ttl == 0 {
-            return Err(malformed("ttl_days must be a positive integer"));
-        }
-        let ask = crate::contract::MintInvite {
-            client: node.client.clone(),
-            ttl_days: ttl,
-        };
+        let ask = invitation(node, &ask, asker)?;
         let Some(minted) = crate::contract::os().mint_invite(ask) else {
             return Err(wire::Error::new(
                 refusal::INVITE_UNSUPPORTED,

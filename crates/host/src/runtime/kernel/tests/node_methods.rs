@@ -919,19 +919,6 @@ async fn blob_get_refuses_a_signed_hex_spelling() {
     assert_eq!(held.accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
-async fn invite_refuses_a_ttl_it_cannot_mint_before_asking_the_node() {
-    let held = fake_node(Vec::new());
-    let mint = |ttl_days| wire::encode(&methods::CreateInvite { ttl_days });
-    for ask in [Vec::new(), mint(0), b"7".to_vec()] {
-        assert_eq!(
-            invite(held.node.clone(), ask).await.unwrap_err().code,
-            refusal::MALFORMED_REQUEST
-        );
-    }
-    assert_eq!(held.accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
-}
-
 #[test]
 fn an_old_manifest_naming_targets_still_loads() {
     let text = "ducktape.view.manifest\nOld\nFrom before.\nop,program,\n480\n0123abcd\nchat,identity,\n\nteal\n";

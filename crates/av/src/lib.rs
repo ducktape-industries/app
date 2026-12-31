@@ -102,6 +102,7 @@ pub use camera::Camera;
 #[cfg(feature = "call")]
 pub use meter::Speaking;
 pub use player::{Heard, Opens, Player};
+pub use screen::Screen;
 
 pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
 #[cfg(all(feature = "test-support", not(target_family = "wasm")))]

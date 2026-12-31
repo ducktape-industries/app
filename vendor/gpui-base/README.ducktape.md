@@ -194,6 +194,12 @@ Published sources and the Apache-2.0 license retained.
   width the text has (`placeholder_within`); assistive technology still hears the whole.
   Files: `src/input/base/element.rs`.
   Tests: `a_placeholder_line_wider_than_its_field_ends_in_an_ellipsis_inside_it`.
+- **A field pastes what the key brought.** The published field reads the clipboard when the action runs.
+  That can be well after the key went down. The field now asks the window for the read the key started.
+  A menu action without a key still starts its own read.
+  Files: `src/input/base/state.rs`.
+  Tests: `crates/host/src/render/tests/inputs.rs`:
+  `only_enter_and_a_press_give_the_fields_and_an_ordinary_paste_stays_in_the_field`.
 - **A paste into one line loses the breaks that end it.** The published one-line field turns each line break
   of a paste into a space, so a key or a token copied with the end of its line went in with a space after
   it. Breaks between words are still spaces.

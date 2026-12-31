@@ -72,12 +72,18 @@ impl Camera {
         Self::on(feed, lease, ObjectFit::Cover, cx)
     }
 
-    pub fn screen(fit: ObjectFit, sound: bool, cx: &mut Context<Self>) -> Self {
+    pub fn screen(
+        source: crate::Screen,
+        fit: ObjectFit,
+        sound: bool,
+        consent: impl Future<Output = bool> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let feed = Arc::new(CameraFeed::default());
         feed.wanted.store(true, Ordering::Relaxed);
         feed.sound.wanted.store(sound, Ordering::Relaxed);
         let lease = feed.stopping();
-        let capture = crate::screen::start(feed.clone(), cx);
+        let capture = source.start(feed.clone(), consent, cx);
         let mut screen = Self::on(feed, lease, fit, cx);
         screen._capture = capture;
         screen

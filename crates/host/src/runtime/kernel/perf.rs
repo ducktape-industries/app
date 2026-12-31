@@ -1,29 +1,29 @@
-//! `perf.views`: what the app's perf registry holds for each view open now, a page of views at a time.
+//! `perf.views`: a cursor may skip the asking pane, never select another.
 use super::wire::methods::{HostCalls, PerfAsk, PerfPage, Samples, Seat, ViewCost};
 use crate::perf::{self, Reading, SeatReadings};
-use crate::runtime::Network;
-use std::sync::Arc;
+use crate::runtime::{View, notifier};
 
-pub(super) fn page(ask: &PerfAsk) -> PerfPage {
-    page_among(ask, &crate::runtime::networks())
-}
-
-pub(super) fn page_among(ask: &PerfAsk, networks: &[Arc<Network>]) -> PerfPage {
+pub(super) fn page(view: &View, ask: &PerfAsk) -> PerfPage {
     let after = ask
         .after
         .as_ref()
         .map(|seat| (seat.program.as_str(), seat.instance));
-    let open = crate::runtime::open_seats(networks);
-    let (seats, more) = perf::seats(after, (ask.limit as usize).max(1), &open);
-    let views: Vec<ViewCost> = seats.iter().map(cost).collect();
-    let next = views.last().filter(|_| more).map(|view| view.seat.clone());
+    let (program, instance) = (view.program, view.instance);
+    let own = instance != 0 && notifier::is_a_panes(instance);
+    let follows = after.is_none_or(|cursor| (program, instance) > cursor);
+    let views = match own && follows {
+        true => perf::readings(program, instance)
+            .as_ref()
+            .map(cost)
+            .into_iter()
+            .collect(),
+        false => Vec::new(),
+    };
     PerfPage {
         recording: perf::on(),
-        app_memory: crate::contract::os()
-            .memory(false)
-            .map(|memory| memory.bytes),
+        app_memory: None,
         views,
-        next,
+        next: None,
     }
 }
 

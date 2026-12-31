@@ -1031,10 +1031,11 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
 public func ducktapePhoneBroadcast(_ port: UInt16, _ token: UnsafeMutablePointer<UInt8>) -> UInt8 {
   var secret = [UInt8](repeating: 0, count: 16)
   guard SecRandomCopyBytes(kSecRandomDefault, secret.count, &secret) == errSecSuccess else { return 0 }
-  let left = DispatchQueue.main.sync { Broadcast.leave(secret + [UInt8(port & 0xff), UInt8(port >> 8)]) }
+  let left = DispatchQueue.main.sync {
+    Broadcast.pick(secret + [UInt8(port & 0xff), UInt8(port >> 8)])
+  }
   guard left else { return 0 }
   for (at, byte) in secret.enumerated() { token[at] = byte }
-  DispatchQueue.main.async { Broadcast.pick() }
   return 1
 }
 
@@ -1043,22 +1044,21 @@ enum Broadcast {
   static let kind = "industries.ducktape.mobile.broadcast.share"
   static var picker: RPSystemBroadcastPickerView?
 
-  static func leave(_ share: [UInt8]) -> Bool {
-    guard let pasteboard = UIPasteboard(name: board, create: true) else { return false }
-    pasteboard.setData(Data(share), forPasteboardType: kind)
-    return true
-  }
-
-  static func pick() {
+  static func pick(_ share: [UInt8]) -> Bool {
+    guard let window = UIWindow.ofTheApp, window.isKeyWindow,
+          window.windowScene?.activationState == .foregroundActive,
+          let pasteboard = UIPasteboard(name: board, create: true) else { return false }
     picker?.removeFromSuperview()
-    guard let window = UIWindow.ofTheApp else { return }
     let shown = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
     shown.preferredExtension = "industries.ducktape.mobile.Broadcast"
     shown.showsMicrophoneButton = false
     shown.alpha = 0.01
     window.addSubview(shown)
     picker = shown
-    shown.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .allTouchEvents)
+    guard let button = shown.subviews.compactMap({ $0 as? UIButton }).first else { return false }
+    pasteboard.setData(Data(share), forPasteboardType: kind)
+    button.sendActions(for: .allTouchEvents)
+    return true
   }
 }
 

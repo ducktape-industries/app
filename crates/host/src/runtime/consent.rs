@@ -1,5 +1,5 @@
 //! The person's native yes before a view gets what only they may give: the device key's signature on
-//! an op, or their camera or microphone.
+//! an op, the local validator’s signature on one network invite, or access to a device.
 //!
 //! An op is asked for in two cases. One is an op its own program says takes something away (`describe::WARNING_SECTION`, a pure module
 //! beside its describe module): the card says it in the program's words, whoever asks. The app keeps
@@ -46,7 +46,7 @@ pub use apps::{Itself, called};
 pub use card::{Hand, card, counts};
 pub use words::{
     Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
-    filled_field, identity_of, names_of, opening, outside_grant,
+    filled_field, identity_of, inviting, names_of, opening, outside_grant, sharing,
 };
 
 /// The request's end of its ask: what its task waits on for the person's

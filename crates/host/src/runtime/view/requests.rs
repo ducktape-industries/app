@@ -202,6 +202,7 @@ impl View {
         for request in std::mem::take(&mut self.frame.requests) {
             self.asked(request, props);
         }
+        self.clipboard.paste = None;
         self.carried = Default::default();
         crate::runtime::notify::center().lock().flush();
         for id in std::mem::take(&mut self.frame.cancels) {

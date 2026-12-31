@@ -359,6 +359,10 @@
     "Couldn't open this yet",
     "아직 열지 못했습니다"
   ],
+  "count_days": [
+    "{count, plural, one {# day} other {# days}}",
+    "{count}일"
+  ],
   "count_of_bytes": [
     "{count, plural, one {# byte} other {# bytes}}",
     "{count}바이트"
@@ -831,6 +835,10 @@
     "Name your account first.",
     "먼저 계정 이름을 지으세요."
   ],
+  "network": [
+    "Network",
+    "네트워크"
+  ],
   "network_cant_add_this_device": [
     "{network} can't add this device from another one yet. Whoever runs the network has to update it first. An account created here now is a new one, separate from yours.",
     "{network}에서 다른 기기를 통해 이 기기를 추가하려면 운영자가 먼저 네트워크를 업데이트해야 합니다. 지금 계정을 만들면 기존 계정과 별도의 새 계정이 생깁니다."
@@ -1119,9 +1127,21 @@
     "{program} answers no such query: {fault}",
     "{program, particle, 이/가} 지원하지 않는 조회입니다: {fault}"
   ],
+  "program_can_share_everything": [
+    "This program can share everything on your screen, including other windows and notifications.",
+    "이 프로그램은 다른 창과 알림을 포함해 화면에 보이는 모든 것을 공유할 수 있습니다."
+  ],
+  "program_can_share_everything_and_sound": [
+    "This program can share everything on your screen, including other windows and notifications, and the sound from your computer.",
+    "이 프로그램은 다른 창과 알림을 포함해 화면에 보이는 모든 것과 컴퓨터에서 나는 소리를 공유할 수 있습니다."
+  ],
   "program_cant_open_that_part": [
     "{program} can't open that part of the link.",
     "{program}에서 링크의 그 부분을 열 수 없습니다."
+  ],
+  "program_gets_a_signed_invite": [
+    "This program will get a signed invite. Whoever uses it can add a computer that keeps a copy of the entire network.",
+    "이 프로그램에 서명한 초대장을 건넵니다. 초대장을 받은 사람은 누구나 네트워크 전체를 복사해 보관하는 컴퓨터를 추가할 수 있습니다."
   ],
   "program_gets_what_is_in_it": [
     "{program} gets what is in it, this once. It asks again the next time.",
@@ -1291,6 +1311,18 @@
     "Settings",
     "설정"
   ],
+  "share_screen": [
+    "Share screen",
+    "화면 공유"
+  ],
+  "share_your_entire_screen": [
+    "Share your entire screen?",
+    "화면 전체를 공유할까요?"
+  ],
+  "share_your_entire_screen_and_sound": [
+    "Share your entire screen and sound?",
+    "화면 전체와 컴퓨터 소리를 공유할까요?"
+  ],
   "shown_replacement_did_not_publish": [
     "{shown}: the replacement did not publish a complete tree",
     "{shown}: 새 버전이 화면 전체를 그리지 않았습니다"
@@ -1307,9 +1339,17 @@
     "{shown}: the view's manifest cannot be read",
     "{shown}: 화면의 매니페스트를 읽지 못했습니다"
   ],
+  "sign_an_invite_for_a_full_node": [
+    "Sign an invite for a full node?",
+    "전체 노드 초대장에 서명할까요?"
+  ],
   "sign_in_did_not_come": [
     "The sign-in did not come back to this computer: {error}",
     "로그인 결과가 이 컴퓨터로 돌아오지 않았습니다: {error}"
+  ],
+  "sign_invite": [
+    "Sign invite",
+    "초대장에 서명"
   ],
   "silent": [
     "Silent",
@@ -1878,6 +1918,14 @@
   "updating_network_s_node": [
     "Updating {network}'s node",
     "{network} 노드를 새 버전으로 바꾸는 중"
+  ],
+  "valid_for": [
+    "Valid for",
+    "유효 기간"
+  ],
+  "validator": [
+    "Validator",
+    "검증 노드"
   ],
   "view_passed_its_memory": [
     "this screen is past the device's program memory setting",

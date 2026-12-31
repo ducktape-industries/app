@@ -40,12 +40,79 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
         unsealing: Default::default(),
     };
     let ask = wire::encode(&methods::CreateInvite { ttl_days: 7 });
-    let refusal = invite(node, ask).await.unwrap_err();
+    let refusal = invite(node, ask, Asker::of(&view())).await.unwrap_err();
     assert_eq!(refusal.code, refusal::INVITE_UNSUPPORTED);
     assert_eq!(
         refusal.message,
         "Only the machine running this node can mint its invites."
     );
+}
+
+#[tokio::test]
+async fn invite_refuses_a_ttl_it_cannot_mint_before_asking_the_node() {
+    let held = fake_node(Vec::new());
+    let mint = |ttl_days| wire::encode(&methods::CreateInvite { ttl_days });
+    for ask in [Vec::new(), mint(0), b"7".to_vec()] {
+        assert_eq!(
+            invite(held.node.clone(), ask, Asker::of(&view()))
+                .await
+                .unwrap_err()
+                .code,
+            refusal::MALFORMED_REQUEST
+        );
+    }
+    assert_eq!(held.accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_validator_invite_needs_its_own_yes_for_the_actual_signer() {
+    use crate::runtime::consent;
+    use futures::FutureExt as _;
+    let mut view = view();
+    view.instance = 1;
+    view.program = "an-office";
+    let ask = |days| {
+        let node = Node {
+            client: RpcClient::new("http://127.0.0.1:1"),
+            network: "test-network".into(),
+            seat: None,
+            on: crate::runtime::roster::On::none(),
+            unsealing: Default::default(),
+        };
+        let payload = wire::encode(&methods::CreateInvite { ttl_days: days });
+        invitation(node, &payload, Asker::of(&view))
+    };
+    for yes in [false, true, false] {
+        let mut permission = (ask(7).unwrap().confirm)([0xab; 32]);
+        assert!(permission.as_mut().now_or_never().is_none());
+        let (id, words) = consent::front().unwrap();
+        let card = words.said(crate::locale::Tongue::ENGLISH);
+        let facts = card
+            .facts
+            .iter()
+            .map(|fact| fact.value.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            facts,
+            [
+                "an-office",
+                "test-network",
+                "ab".repeat(32).as_str(),
+                "7 days"
+            ]
+        );
+        assert!(!consent::answer(id, yes));
+        let result = permission.now_or_never().unwrap();
+        if yes {
+            assert_eq!(result.unwrap(), 7);
+        } else {
+            assert_eq!(result.unwrap_err().code, refusal::CONSENT_REFUSED);
+        }
+    }
+    let mut left = (ask(1).unwrap().confirm)([0; 32]);
+    assert!(left.as_mut().now_or_never().is_none());
+    drop(left);
+    assert!(consent::front().is_none());
 }
 
 #[test]

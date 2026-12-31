@@ -695,6 +695,24 @@ fn a_paste_behind_its_key_is_written_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn two_pastes_behind_a_key_each_write_their_own(cx: &mut TestAppContext) {
+    let (seat, mut native, pump, [old, _]) = page_of("keyboard-two-pastes", "", cx);
+    native.simulate_click(old, Default::default());
+    pump.hold();
+    let copies = |native: &mut VisualTestContext, words: &str| {
+        native.write_to_clipboard(ClipboardItem::new_string(words.into()))
+    };
+    copies(&mut native, "Bo");
+    native.simulate_keystrokes("enter secondary-v");
+    copies(&mut native, "Oak");
+    native.simulate_keystrokes("secondary-v");
+    copies(&mut native, "Elm");
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "BoOak"]);
+}
+
+#[gpui_kit::test]
 fn a_key_held_down_in_the_wait_goes_on_no_longer_than_it_is_held(cx: &mut TestAppContext) {
     let (seat, mut native, pump, [old, _]) = page_of("keyboard-repeats", "abc", cx);
     native.simulate_click(old, Default::default());

@@ -1106,6 +1106,19 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`, `src/platform/test/window.rs`,
   `src/app/test_context.rs`.
   Tests: `crates/host/src/runtime/seat/entity_tests/keyboard.rs`.
+- **A paste key carries its own clipboard item.** Reading the clipboard when the key comes out of a hold
+  would give the field or the view whatever was copied in the meantime. The window starts the read as
+  the key comes in and keeps it with that key. When the key is given, what has the focus takes the
+  item once, during its dispatch: a key that waited goes where the focus is by then, and its paste
+  with it. Replaying a previous key during that dispatch cannot borrow the item.
+  Files: `src/window/keyboard_hold.rs`, `src/window.rs`, `src/platform.rs`.
+  Tests: `a_replayed_prefix_cannot_take_the_next_keys_paste`;
+  `crates/host/src/runtime/seat/entity_tests/keyboard.rs`: `a_paste_behind_its_key_is_written_once`,
+  `two_pastes_behind_a_key_each_write_their_own`;
+  `crates/host/src/render/tests/consumed_keys.rs`:
+  `only_the_focused_listener_gets_what_was_pasted_even_if_the_key_waits`;
+  `crates/host/src/render/tests/touch_editing.rs`:
+  `a_paste_the_view_claims_is_its_key_and_offers_a_picture`.
 - **A finger's press or a key leaves the keyboard on the screen up until it is answered.** The published window gives what is
   pressed the focus as the press lands, and once the frame after it is drawn it tells the platform that nothing is
   typed in any more. A phone then puts its keyboard down, though the answer of a Send or a Bold gives the field its

@@ -627,10 +627,6 @@ impl CameraFeed {
         })
     }
 
-    #[cfg_attr(
-        not(any(target_os = "macos", target_os = "ios", target_family = "wasm", test)),
-        allow(dead_code)
-    )]
     pub(crate) fn once_stopped(&self, told: impl FnOnce() + Send + 'static) {
         *self.on_stop.lock().expect("feed stop") = Some(Box::new(told));
         if self.stop.load(Ordering::Relaxed) {

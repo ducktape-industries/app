@@ -128,7 +128,7 @@ pub enum Reading {
     Samples { n: u64, sum: u64, max: u64 },
 }
 
-/// One seat's stages, as [`seats`] reads them.
+/// One seat’s stages.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatReadings {
     pub program: &'static str,
@@ -136,34 +136,18 @@ pub struct SeatReadings {
     pub stages: BTreeMap<&'static str, Reading>,
 }
 
-/// The seats `open` names, after `after` in (program, instance) order, at most `limit` of them,
-/// and whether more follow. A closed seat's rows stay counted and go unlisted.
-pub fn seats(
-    after: Option<(&str, u64)>,
-    limit: usize,
-    open: &[(&'static str, u64)],
-) -> (Vec<SeatReadings>, bool) {
-    let registry = registry();
-    let first_after = after.map_or(0, |after| open.partition_point(|&seat| seat <= after));
-    let mut seats: Vec<SeatReadings> = Vec::new();
-    for &(program, instance) in &open[first_after..] {
-        let stages: BTreeMap<&'static str, Reading> =
-            rows_of(&registry, Key::View { program, instance })
-                .map(|(stage, metric)| (stage, reading(metric)))
-                .collect();
-        if stages.is_empty() {
-            continue;
-        }
-        if seats.len() == limit {
-            return (seats, true);
-        }
-        seats.push(SeatReadings {
-            program,
-            instance,
-            stages,
-        });
+pub(crate) fn readings(program: &'static str, instance: u64) -> Option<SeatReadings> {
+    let stages: BTreeMap<_, _> = rows_of(&registry(), Key::View { program, instance })
+        .map(|(stage, metric)| (stage, reading(metric)))
+        .collect();
+    if stages.is_empty() {
+        return None;
     }
-    (seats, false)
+    Some(SeatReadings {
+        program,
+        instance,
+        stages,
+    })
 }
 
 fn rows_of(registry: &Registry, key: Key) -> impl Iterator<Item = (&'static str, &Metric)> + '_ {
@@ -720,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn seats_read_a_page_of_views_in_order_after_the_one_named() {
+    fn readings_never_mix_two_seats() {
         let _on = on_for_test();
         let other = Key::View {
             program: "perf-test",
@@ -738,34 +722,28 @@ mod tests {
             };
             count(key, "renders", 1);
         }
-        let fixture = [("perf-test", 7), ("perf-test", 8)];
-        let (first, more) = seats(None, 1, &fixture);
-        assert!(more);
-        assert_eq!((first[0].program, first[0].instance), ("perf-test", 7));
+        let first = readings("perf-test", 7).unwrap();
+        assert_eq!((first.program, first.instance), ("perf-test", 7));
         assert_eq!(
-            first[0].stages["memory"],
+            first.stages["memory"],
             Reading::Gauge {
                 max: 4096,
                 last: 4096
             }
         );
         assert_eq!(
-            first[0].stages["fuel.tick"],
+            first.stages["fuel.tick"],
             Reading::Samples {
                 n: 2,
                 sum: 40,
                 max: 30
             }
         );
-        let (rest, more) = seats(Some(("perf-test", 7)), 1, &fixture);
-        assert!(!more);
-        assert_eq!(rest[0].instance, 8);
-        assert_eq!(rest[0].stages["renders"], Reading::Count(2));
-        let end = seats(Some(("perf-test", 8)), 1, &fixture);
-        assert_eq!(end, (Vec::new(), false));
-        let (open, more) = seats(None, 2, &[("perf-test", 8)]);
-        assert!(!more);
-        assert_eq!((open.len(), open[0].instance), (1, 8));
+        assert!(!first.stages.contains_key("renders"));
+        let second = readings("perf-test", 8).unwrap();
+        assert_eq!(second.stages["renders"], Reading::Count(2));
+        assert!(!second.stages.contains_key("memory"));
+        assert_eq!(readings("perf-test", 9), None);
     }
 
     #[test]

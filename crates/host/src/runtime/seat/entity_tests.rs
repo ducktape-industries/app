@@ -1959,12 +1959,7 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
         requests,
         ..Default::default()
     };
-    let ask = frame(vec![wire::Request {
-        id: 5,
-        kind: "clipboard.read".into(),
-        payload: Vec::new(),
-    }]);
-    let code = crate::runtime::frames_code(&ask, 1, &frame(Vec::new()));
+    let code = crate::runtime::frames_code(&frame(Vec::new()), 1, &frame(Vec::new()));
     crate::runtime::seat_code_for_test(&network, PROGRAM, 320, code);
     {
         let registry = network.seats.lock().unwrap();
@@ -1972,8 +1967,18 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
             panic!("seated")
         };
         view.listing.capabilities.push(Capability::Clipboard);
-        // the read is asked on the first redraw, under a fresh activation
+        view.clipboard.paste = Some(gpui_kit::Task::ready(Ok(Some(
+            gpui_kit::ClipboardItem::new_string("one".into()),
+        ))));
         view.activation = Some(crate::runtime::view::Press::now());
+        view.answer(
+            wire::Request {
+                id: 5,
+                kind: "clipboard.read".into(),
+                payload: Vec::new(),
+            },
+            &None,
+        );
     }
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     native.run_until_parked();

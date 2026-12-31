@@ -365,9 +365,8 @@ impl OsServices for DesktopOs {
 
     /// By the validator node of this network the machine runs; none such refuses inside `mint`.
     fn mint_invite(&self, ask: MintInvite) -> Option<Minted> {
-        let client = ask.client.clone();
         Some(Box::pin(async move {
-            let invite = crate::backend::invite::mint(&client, ask.ttl_days).await?;
+            let invite = crate::backend::invite::mint(ask).await?;
             Ok(view_wire::methods::Invite {
                 invite,
                 notes: Vec::new(),

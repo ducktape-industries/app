@@ -953,6 +953,7 @@ impl WebWindowInner {
         self.listen_keys("keyup", move |event: JsValue| {
             let event: web_sys::KeyboardEvent = event.unchecked_into();
             this.input_method_keys.goes_up();
+            this.paste_key.is_past();
 
             let modifiers = modifiers_from_keyboard_event(&event, this.is_mac);
             let capslock = capslock_from_keyboard_event(&event);
@@ -1211,11 +1212,9 @@ impl WebWindowInner {
     /// exposes `clipboardData` synchronously inside the event. It fires for
     /// any browser-initiated paste (keyboard, menu bar, context menu).
     ///
-    /// Text-only pastes reach the input handler synchronously. Pasted image
-    /// files only expose their bytes through asynchronous blob reads, so
-    /// pastes containing images are delivered once those reads resolve — to
-    /// whichever input handler is focused at that point, matching how an
-    /// application-level paste action would behave.
+    /// A key that the app took gets its own event. Otherwise text goes to
+    /// the input handler directly. A paste containing images waits for the
+    /// blob reads and is dropped if that field no longer has focus.
     fn register_paste(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen_keys("paste", move |event: JsValue| {
@@ -1279,6 +1278,12 @@ impl WebWindowInner {
                 return;
             }
 
+            let Some(target) = this
+                .with_input_handler(|handler| handler.focus_id())
+                .flatten()
+            else {
+                return;
+            };
             let this = Rc::clone(&this);
             wasm_bindgen_futures::spawn_local(async move {
                 let mut entries = Vec::new();
@@ -1302,7 +1307,9 @@ impl WebWindowInner {
                     return;
                 }
                 this.with_input_handler(|handler| {
-                    handler.paste(ClipboardItem { entries });
+                    if handler.focus_id() == Some(target) {
+                        handler.paste(ClipboardItem { entries });
+                    }
                 });
             });
         })
@@ -1378,6 +1385,7 @@ impl WebWindowInner {
             self.browser_window.as_ref(),
             "blur",
             move |_event: JsValue| {
+                this.paste_key.is_past();
                 if this.suppress_focus_status_events.get() {
                     return;
                 }

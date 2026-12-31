@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use abi::carrier::valset::Grant;
 use commonware_cryptography::{Signer as _, ed25519};
 use ducktape_host::contract::{
-    Apart, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started,
+    Apart, ConfirmInvite, Door, Fetched, Kept, LocalNode, NodeEnd, Release, Stands, Started,
 };
 use ducktape_host::locale::Phrase;
 use ducktape_host::teardown::Found;
@@ -516,33 +516,26 @@ fn identity(node: &Workspace) -> Result<ed25519::PrivateKey, Phrase> {
     key.map_err(|error| failed_at(node.dir().display(), error))
 }
 
-/// Why this computer signs no invite, and the code a view hears it by: `invite_unsupported` where it runs no validator
-/// of the network, which another try leaves so, and another code for what may pass.
-pub(super) struct Unsigned {
-    pub(super) code: &'static str,
-    pub(super) said: Phrase,
-}
-
-fn unsigned(code: &'static str) -> impl Fn(Phrase) -> Unsigned {
-    move |said| Unsigned { code, said }
+fn unsigned(code: &'static str) -> impl Fn(Phrase) -> view_wire::Error {
+    move |said| view_wire::Error::new(code, said.said(crate::os::tongue()).to_string())
 }
 
 /// An invite to `network`, which `client` reads, signed by the validator node this computer runs of it.
 pub(super) async fn invite(
     client: &RpcClient,
     network: &(String, u64),
-    hours: u64,
-) -> Result<String, Unsigned> {
+    confirm: ConfirmInvite,
+) -> Result<String, view_wire::Error> {
     let held = held().await.map_err(unsigned(refusal::HOST_FAULT))?;
-    signed(held, client, network, hours).await
+    signed(held, client, network, confirm).await
 }
 
 async fn signed(
     held: Vec<Held>,
     client: &RpcClient,
     network: &(String, u64),
-    hours: u64,
-) -> Result<String, Unsigned> {
+    confirm: ConfirmInvite,
+) -> Result<String, view_wire::Error> {
     let makes_none = unsigned(refusal::INVITE_UNSUPPORTED);
     let failed = unsigned(refusal::HOST_FAULT);
     let here = match workspace_of(held, network) {
@@ -562,6 +555,7 @@ async fn signed(
     if !votes {
         return Err(makes_none(VOTES_NOT));
     }
+    let days = confirm(key_of(&key)).await?;
     let since = rt::time::SystemTime::now().duration_since(rt::time::UNIX_EPOCH);
     let since =
         since.map_err(|error| failed(phrase!(this_computers_clock_does_not, why = own(error))))?;
@@ -569,7 +563,7 @@ async fn signed(
     let grant = Grant {
         network: network.clone().into_bytes(),
         nonce: rand::random(),
-        expires: now.saturating_add(hours.saturating_mul(HOUR_MS)),
+        expires: now.saturating_add(days.saturating_mul(24 * HOUR_MS)),
     };
     Ok(hex_encode(&abi::encode(&node_home::invite(&key, grant))))
 }
@@ -1210,24 +1204,28 @@ mod tests {
         let unread = Phrase::as_is("its descriptor does not read");
         let client = RpcClient::new("http://127.0.0.1:1");
         let code = async |held: Vec<Held>| {
-            let answer = signed(held, &client, &home_net(), 24).await;
+            let confirm: ConfirmInvite = Box::new(|_| panic!("no validator, no card"));
+            let answer = signed(held, &client, &home_net(), confirm).await;
             answer.err().map(|unsigned| unsigned.code)
         };
         let elsewhere = holding("/nodes/a", Ok(Some(("other", 7))));
         assert_eq!(
-            code(vec![elsewhere]).await,
+            code(vec![elsewhere]).await.as_deref(),
             Some(refusal::INVITE_UNSUPPORTED)
         );
         let silent = holding("/nodes/a", Err(unread));
-        assert_eq!(code(vec![silent]).await, Some(refusal::HOST_FAULT));
         assert_eq!(
-            code(vec![runs_it()]).await,
+            code(vec![silent]).await.as_deref(),
+            Some(refusal::HOST_FAULT)
+        );
+        assert_eq!(
+            code(vec![runs_it()]).await.as_deref(),
             Some(refusal::HOST_FAULT),
             "it holds no key"
         );
         std::fs::write(node.identity_path(), hex_encode(&[0x75; 32])).unwrap();
         assert_eq!(
-            code(vec![runs_it()]).await,
+            code(vec![runs_it()]).await.as_deref(),
             Some(refusal::NODE_FAILED),
             "it is not reached"
         );

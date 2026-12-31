@@ -368,8 +368,19 @@ newest Linux archive of each channel.
   card of that view waits or there is no window to ask in, is refused `not_asked`.
   A view asks on a press or a key of its person that is at most 5 seconds old and asks once; the time the first `op.put` of
   that press took isn't counted, since the op after it names what went up (`Press`, `crates/host/src/runtime/view.rs`).
+  A `Screen` piece spends a press to open, even in place of a camera. For each opening the person
+  picks what to share in the system picker, or, on X11 and a Mac without a picker, the app asks
+  before sharing the whole screen (`crates/av/README.md`). It keeps no screen permission.
+  `clipboard.write` and `clipboard.image` spend one press to copy text or a picture. For `clipboard.read`
+  and `clipboard.files`, only a Paste to the focused view counts. The key carries its own clipboard item,
+  even while it waits behind a key the view is answering. A key that waited goes to what has the focus by
+  then, and its paste goes with it. A field takes it as text unless the view claims the key. The view can
+  take that item once in the turn that delivers the key. It never gets to read the clipboard as it stands
+  later.
   Then `program.describe`,
-  `chain.status`/`ask`/`block`/`blocks`/`heads`, `invite.create`,
+  `chain.status`/`ask`/`block`/`blocks`/`heads`, `invite.create` (only an office's own view, on a fresh press.
+  This computer's validator signs one full-node invite only after the person approves the program,
+  network, validator and lifetime on the app's card. This neither invites a device nor registers its owner),
   `invite.device` (with feature `reach`: a link that opens this app with a fresh invite secret for one more
   device, and needs no server: the network's own link where any device finds the network by it, else `duck://#` and
   the letters of the access info this node signs now, or of the one held where it gives none. The view draws it as a QR code or copies it,

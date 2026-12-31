@@ -2283,31 +2283,28 @@ fn an_address_undo_brings_back_is_not_given(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn enter_gives_the_fields_the_paste_key_the_clipboard_and_other_keys_nothing(
+fn only_enter_and_a_press_give_the_fields_and_an_ordinary_paste_stays_in_the_field(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use crate::runtime::Gives;
     let paste = if cfg!(target_os = "macos") {
         "cmd-v"
     } else {
         "ctrl-v"
     };
-    let the_clipboard = Gives {
-        fields: false,
-        clipboard: true,
-    };
     let (tree, mut native) = document("", cx);
     let taken = |native: &gpui_kit::VisualTestContext| {
         tree.read_with(native, |tree, _| {
-            (tree.take_activation(), tree.take_gives())
+            let gives = tree.take_gives();
+            assert!(gives.paste.is_none());
+            (tree.take_activation(), gives.fields)
         })
     };
     taken(&native);
     for (key, given) in [
-        ("a", Gives::default()),
-        ("backspace", Gives::default()),
-        (paste, the_clipboard),
-        ("enter", Gives::THE_FIELDS),
+        ("a", false),
+        ("backspace", false),
+        (paste, false),
+        ("enter", true),
     ] {
         pressed(&mut native, &[key]);
         let (activation, gives) = taken(&native);
@@ -2315,7 +2312,7 @@ fn enter_gives_the_fields_the_paste_key_the_clipboard_and_other_keys_nothing(
         assert_eq!(gives, given, "{key}");
     }
     tree.read_with(&native, |tree, _| tree.activate());
-    assert_eq!(taken(&native).1, Gives::THE_FIELDS, "a click");
+    assert!(taken(&native).1, "a click");
 }
 
 #[gpui_kit::test]

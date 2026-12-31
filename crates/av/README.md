@@ -2,6 +2,12 @@
 
 This crate owns capture and playback devices. The host maps wire camera and microphone pieces to Camera and Meter; it does not open OS streams itself. The Cargo.toml header describes supported backends and build features.
 
+## Sharing a screen
+
+`Screen::here` chooses the source once, before opening. A browser, the Wayland portal, ReplayKit on iPhone and the Mac's sharing picker ask for the stream themselves. Cancelling or failing never falls through to another source. The first Mac choice has no stream id, so the shared picker takes only one new question at a time, even if the piece has gone by the time it answers. A later choice names its own stream. On the phone only one share can leave its token for the broadcast extension at a time.
+
+X11 and Macs without a picker read a whole display. There the host asks once per opening, including whether it will take the computer's sound. A yes belongs to the waiting feed alone. Dropping the piece withdraws its ask even if a call still holds the camera. A no ends sharing as dismissing a picker does, not as an OS permission failure.
+
 ## One owner a device
 
 `Owner` (`src/owner.rs`) opens a device once while anything leases it, and tells each lease where the device is and how it ended. There is one for the cameras, one for the microphones (`src/backend.rs`) and one for the speakers (`src/speaker.rs`), which plays the sum of what its leases give it: a recording played back, a monitor, a chime, a sound and a placed sound all go through it. Nothing else opens a device, and what the window draws opens none: the host leases one for a piece its tree places, never for a copy of the tree (`crates/host/src/render/placed.rs`).

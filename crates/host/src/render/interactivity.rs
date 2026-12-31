@@ -272,6 +272,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
+                if !inside {
+                    this.paste_key(window);
+                }
                 let typing = is_typing(cx);
                 let press = (&event.keystroke, !inside, typing);
                 let takes = taken.as_ref().is_some_and(|keys| keys.holds(press));
@@ -304,6 +307,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
+                if !inside {
+                    this.paste_key(window);
+                }
                 let typing = is_typing(cx);
                 let press = (&event.keystroke, !inside, typing);
                 let takes = taken.as_ref().is_some_and(|keys| keys.holds(press));
@@ -634,6 +640,9 @@ impl ViewTree {
         };
         mark_key(self, &down);
         let inside = !self.holds_the_keyboard(taker.path.as_ref(), taker.own, window);
+        if !inside {
+            self.paste_key(window);
+        }
         let typing = is_typing(cx);
         let phases = [
             (taker.capture, wire::DispatchPhase::Capture),

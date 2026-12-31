@@ -1,14 +1,15 @@
-//! Invites to the network, which the Nodes view asks for: the validator node this computer runs of it
-//! signs them with its key.
+//! An invite signed by this computer's validator of the asking view's network.
+use ducktape_host::contract::MintInvite;
+use view_wire::{Error, methods::refusal};
 
-use super::{RpcClient, refused};
-
-pub(crate) async fn mint(client: &RpcClient, ttl_days: u64) -> Result<String, view_wire::Error> {
-    let status = client.status().await.map_err(refused)?;
+pub(crate) async fn mint(ask: MintInvite) -> Result<String, Error> {
+    let status = ask.client.status().await.map_err(super::refused)?;
+    if status.network != ask.network {
+        return Err(Error::new(
+            refusal::STALE_CONNECTION,
+            "the node now runs another network",
+        ));
+    }
     let network = (status.network, status.time);
-    let signed = super::local_node::invite(client, &network, ttl_days.saturating_mul(24)).await;
-    signed.map_err(|unsigned| {
-        let said = unsigned.said.said(crate::os::tongue());
-        view_wire::Error::new(unsigned.code, said.to_string())
-    })
+    super::local_node::invite(&ask.client, &network, ask.confirm).await
 }

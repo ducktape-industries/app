@@ -1,6 +1,8 @@
 //! macOS: the display, window or app the person picks in the system's sharing picker (macOS 14 on;
 //! before it the main display) through a ScreenCaptureKit stream of ours, at most SCREEN_FPS a
 //! second at its size in points, and when asked the Mac's sound, none of ours; Gone when it stops.
+//! The picker is shared. A first answer names no stream, so there can be only one such question
+//! until the picker answers, even if its view leaves. Further choices name their own stream.
 use ducktape_locale::Phrase;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,20 +118,25 @@ struct Picks {
 }
 
 impl Picks {
-    fn answer(&self, picked: Picked) -> bool {
+    fn answer(&self, picked: Picked) {
         let first = self
             .first
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        first.map(|tell| tell.send(picked)).is_some()
+        if let Some(tell) = first {
+            let _ = tell.send(picked);
+        }
     }
 
-    fn repicked(&self, filter: &SCContentFilter) {
+    fn repicked(&self, filter: &SCContentFilter, for_stream: &SCStream) {
         let stream = self.stream.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(stream) = stream.as_ref() else {
+        let Some(stream) = stream.as_deref() else {
             return;
         };
+        if !std::ptr::eq(stream, for_stream) {
+            return;
+        }
         // SAFETY: the filter the picker lends for this call, read only
         let size = unsafe { filter.contentRect() }.size;
         let hears = self.hears.load(Ordering::Relaxed);
@@ -153,8 +160,10 @@ define_class!(
 
     unsafe impl SCContentSharingPickerObserver for Picker {
         #[unsafe(method(contentSharingPicker:didCancelForStream:))]
-        fn cancelled(&self, _: &SCContentSharingPicker, _: Option<&SCStream>) {
-            self.ivars().answer(Err(Status::Gone(Phrase::default())));
+        fn cancelled(&self, _: &SCContentSharingPicker, stream: Option<&SCStream>) {
+            if stream.is_none() {
+                self.ivars().answer(Err(Status::Gone(Phrase::default())));
+            }
         }
 
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
@@ -162,11 +171,12 @@ define_class!(
             &self,
             _: &SCContentSharingPicker,
             filter: &SCContentFilter,
-            _: Option<&SCStream>,
+            stream: Option<&SCStream>,
         ) {
             let picks = self.ivars();
-            if !picks.answer(Ok(Filter(filter.retain()))) {
-                picks.repicked(filter);
+            match stream {
+                None => picks.answer(Ok(Filter(filter.retain()))),
+                Some(stream) => picks.repicked(filter, stream),
             }
         }
 
@@ -197,6 +207,10 @@ impl Handed {
     }
 }
 
+thread_local! {
+    static OBSERVERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 struct Picking(Option<Retained<Picker>>);
 
 impl Drop for Picking {
@@ -211,7 +225,10 @@ impl Drop for Picking {
             unsafe {
                 let picker = SCContentSharingPicker::sharedPicker();
                 picker.removeObserver(ProtocolObject::from_ref(&*observer));
-                picker.setActive(false);
+                OBSERVERS.set(OBSERVERS.get() - 1);
+                if OBSERVERS.get() == 0 {
+                    picker.setActive(false);
+                }
             }
         });
     }
@@ -244,15 +261,14 @@ fn configure(width: usize, height: usize, hears: bool) -> Retained<SCStreamConfi
     }
 }
 
-fn pick(feed: &CameraFeed) -> Result<(Picking, Option<Retained<SCContentFilter>>), Status> {
-    if AnyClass::get(c"SCContentSharingPicker").is_none() {
-        return Ok((Picking(None), None));
-    }
+pub(crate) fn has_picker() -> bool {
+    AnyClass::get(c"SCContentSharingPicker").is_some()
+}
+
+fn pick(feed: &CameraFeed) -> Result<(Picking, Retained<SCContentFilter>), Status> {
+    static PRESENTING: Mutex<()> = Mutex::new(());
+    let _presentation = PRESENTING.try_lock().map_err(|_| Status::Busy)?;
     let (tell, picks) = mpsc::channel();
-    let stopped = tell.clone();
-    feed.once_stopped(move || {
-        let _ = stopped.send(Err(Status::Gone(Phrase::default())));
-    });
     let observer = Picker::new(Picks {
         first: Mutex::new(Some(tell)),
         stream: Mutex::new(None),
@@ -264,14 +280,20 @@ fn pick(feed: &CameraFeed) -> Result<(Picking, Option<Retained<SCContentFilter>>
         // SAFETY: ScreenCaptureKit's shared picker, on the main queue; it keeps the observer
         unsafe {
             let picker = SCContentSharingPicker::sharedPicker();
-            picker.setActive(true);
+            if OBSERVERS.get() == 0 {
+                picker.setActive(true);
+            }
+            OBSERVERS.set(OBSERVERS.get() + 1);
             picker.addObserver(ProtocolObject::from_ref(&*observer));
             picker.present();
         }
     });
     let picked = picks.recv().unwrap_or(Err(Status::Gone(Phrase::default())));
     let picking = Picking(Some(observer));
-    Ok((picking, Some(picked?.0)))
+    if feed.stop.load(Ordering::Relaxed) {
+        return Err(Status::Gone(Phrase::default()));
+    }
+    Ok((picking, picked?.0))
 }
 
 fn heard(feed: &CameraFeed, buffer: &CMSampleBuffer) {
@@ -334,34 +356,49 @@ pub(crate) struct Screen {
     _picking: Picking,
 }
 
-pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
+pub(crate) fn picked(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
+    let (picking, filter) = pick(feed)?;
+    // SAFETY: the picked filter's size in points, read only
+    let size = unsafe { filter.contentRect() }.size;
+    open(
+        feed,
+        picking,
+        filter,
+        points(size.width),
+        points(size.height),
+    )
+}
+
+pub(crate) fn display(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     if AnyClass::get(c"SCStream").is_none() {
         return Err(Status::NoDevice);
     }
-    let (picking, picked) = pick(feed)?;
-    let (filter, width, height) = match picked {
-        Some(filter) => {
-            // SAFETY: the picked filter's size in points, read only
-            let size = unsafe { filter.contentRect() }.size;
-            (filter, points(size.width), points(size.height))
-        }
-        None => {
-            if !crate::platform::screen_allowed() {
-                return Err(Status::Denied);
-            }
-            let display = main_display()?;
-            // SAFETY: ScreenCaptureKit's documented call and the display's size, read only
-            let (filter, width, height) = unsafe {
-                let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    &display,
-                    &NSArray::<SCWindow>::new(),
-                );
-                (filter, display.width() as usize, display.height() as usize)
-            };
-            (filter, width, height)
-        }
+    if !crate::platform::screen_allowed() {
+        return Err(Status::Denied);
+    }
+    let display = main_display()?;
+    // SAFETY: ScreenCaptureKit's documented call and the display's size, read only
+    let (filter, width, height) = unsafe {
+        let filter = SCContentFilter::initWithDisplay_excludingWindows(
+            SCContentFilter::alloc(),
+            &display,
+            &NSArray::<SCWindow>::new(),
+        );
+        (filter, display.width() as usize, display.height() as usize)
     };
+    open(feed, Picking(None), filter, width, height)
+}
+
+fn open(
+    feed: &Arc<CameraFeed>,
+    picking: Picking,
+    filter: Retained<SCContentFilter>,
+    width: usize,
+    height: usize,
+) -> Result<Screen, Status> {
+    if feed.stop.load(Ordering::Relaxed) {
+        return Err(Status::Gone(Phrase::default()));
+    }
     let (tell, frames) = mpsc::channel();
     let wanted = Arc::new(AtomicBool::new(false));
     let sound = feed

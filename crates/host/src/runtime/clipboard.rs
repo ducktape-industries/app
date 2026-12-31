@@ -1,6 +1,5 @@
-//! The clipboard, read and written on the window thread for one view. A browser's page is answered
-//! late, with what its paste key brings or once the person lets it read, so a read starts under the press
-//! and is waited for; it may refuse a write, so a view hears of one only once the clipboard has it.
+//! A paste starts a read in the focused tree. Only that turn may take the result, even where the
+//! browser answers later. A write runs on the window thread and may itself be refused.
 //! `clipboard.files` holds the files and pictures as a pick's are (`picker`), its text beside them.
 #[cfg(feature = "ui")]
 use super::Seat;
@@ -18,14 +17,20 @@ use gpui_kit::{
     ClipboardEntry, ClipboardItem, ClipboardReadError, ClipboardWriteError, Context, Task,
 };
 
+#[cfg(feature = "ui")]
+pub(crate) type Paste = Task<Read>;
+#[cfg(not(feature = "ui"))]
+type Paste = std::convert::Infallible;
+
 #[derive(Default)]
 pub(super) struct Clipboard {
+    pub(super) paste: Option<Paste>,
     pending: Vec<(u64, Request)>,
 }
 enum Request {
-    Read,
+    Read(Paste),
     Write(String),
-    Files,
+    Files(Paste),
     Image(methods::SaveFile),
 }
 
@@ -33,6 +38,20 @@ impl Clipboard {
     pub(super) fn cancel(&mut self, id: u64) {
         self.pending.retain(|(pending, _)| *pending != id);
     }
+}
+
+/// What a paste into the view brought goes to the first request of its turn that asks for it alone.
+fn of_the_paste(view: &mut View, id: u64, request: fn(Paste) -> Request) -> bool {
+    let activated = view.take_activation();
+    match view.clipboard.paste.take().filter(|_| activated) {
+        Some(paste) => view.clipboard.pending.push((id, request(paste))),
+        None => view.refuse(
+            id,
+            refusal::NEEDS_GESTURE,
+            "paste into this view to share the clipboard",
+        ),
+    }
+    true
 }
 
 pub(super) fn answer(
@@ -43,12 +62,13 @@ pub(super) fn answer(
     payload: &[u8],
 ) -> bool {
     let request = match (capability, operation) {
-        (Capability::Clipboard, "read") => Ok(Request::Read),
+        (Capability::Clipboard, "read") => return of_the_paste(view, id, Request::Read),
+        (Capability::Clipboard, "files") => match wire::decode_asked::<()>(payload) {
+            Ok(()) => return of_the_paste(view, id, Request::Files),
+            Err(error) => Err(error),
+        },
         (Capability::Clipboard, "write") => {
             wire::decode_asked::<String>(payload).map(Request::Write)
-        }
-        (Capability::Clipboard, "files") => {
-            wire::decode_asked::<()>(payload).map(|()| Request::Files)
         }
         (Capability::Clipboard, "image") => {
             wire::decode_asked::<methods::SaveFile>(payload).map(Request::Image)
@@ -71,21 +91,18 @@ pub(super) fn answer(
 pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
     for (id, request) in std::mem::take(&mut view.clipboard.pending) {
         match request {
-            Request::Read => {
-                let mut read = cx.read_from_clipboard_async();
-                match (&mut read).now_or_never() {
-                    Some(read) => {
-                        let pasted = view.by_hand.pasted();
-                        view.reply(id, seen(read).map(|entries| words(&entries, &pasted)))
-                    }
-                    None => text(view, id, read),
+            Request::Read(mut read) => match (&mut read).now_or_never() {
+                Some(read) => {
+                    let pasted = view.by_hand.pasted();
+                    view.reply(id, seen(read).map(|entries| words(&entries, &pasted)))
                 }
-            }
+                None => text(view, id, read),
+            },
             Request::Write(text) => {
                 let write = cx.write_to_clipboard_async(by_hand::copied(text));
                 written(view, id, write);
             }
-            Request::Files => files(view, id, cx.read_from_clipboard_async()),
+            Request::Files(read) => files(view, id, read),
             Request::Image(picture) => image(view, id, picture, cx),
         }
     }
@@ -235,6 +252,91 @@ mod tests {
     use crate::runtime::kernel::tests::view;
     use gpui_kit::{ImageFormat, TestAppContext};
 
+    #[test]
+    fn a_read_needs_the_paste_of_this_turn_and_only_one_request_can_take_it() {
+        use crate::runtime::kernel::tests::refusal_code;
+        use crate::runtime::view::Press;
+        let press = |view: &mut View| view.activation = Some(Press::now());
+        let paste = |view: &mut View| {
+            press(view);
+            view.clipboard.paste = Some(Task::ready(Ok(Some(ClipboardItem::new_string(
+                "given".into(),
+            )))));
+        };
+        let denied = Some(refusal::NEEDS_GESTURE);
+        for kind in ["clipboard.files", "clipboard.read"] {
+            let mut view = view();
+            let ask = |view: &mut View, id| {
+                view.answer(
+                    wire::Request {
+                        id,
+                        kind: kind.into(),
+                        payload: wire::encode(&()),
+                    },
+                    &None,
+                );
+                refusal_code(view)
+            };
+            assert_eq!(ask(&mut view, 1).as_deref(), denied);
+            press(&mut view);
+            assert_eq!(ask(&mut view, 2).as_deref(), denied);
+            paste(&mut view);
+            view.finish_redraw(&None);
+            press(&mut view);
+            assert_eq!(ask(&mut view, 3).as_deref(), denied);
+            assert!(view.clipboard.pending.is_empty());
+            paste(&mut view);
+            assert_eq!(ask(&mut view, 4), None);
+            let (_, request) = view.clipboard.pending.pop().unwrap();
+            let read = match (kind, request) {
+                ("clipboard.read", Request::Read(read))
+                | ("clipboard.files", Request::Files(read)) => read,
+                _ => panic!("wrong paste"),
+            };
+            assert_eq!(
+                read.now_or_never()
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .text()
+                    .as_deref(),
+                Some("given")
+            );
+            press(&mut view);
+            assert_eq!(ask(&mut view, 5).as_deref(), denied);
+        }
+    }
+
+    #[test]
+    fn copying_a_picture_needs_one_press_not_a_paste() {
+        use crate::runtime::kernel::tests::refusal_code;
+        let mut view = view();
+        let copy = |id| wire::Request {
+            id,
+            kind: "clipboard.image".into(),
+            payload: wire::encode(&methods::SaveFile {
+                name: "a.png".into(),
+                blobs: vec![[4; 32]],
+            }),
+        };
+        view.answer(copy(1), &None);
+        assert_eq!(
+            refusal_code(&mut view).as_deref(),
+            Some(refusal::NEEDS_GESTURE)
+        );
+        view.activation = Some(crate::runtime::view::Press::now());
+        view.answer(copy(2), &None);
+        assert!(matches!(
+            view.clipboard.pending.pop(),
+            Some((2, Request::Image(_)))
+        ));
+        view.answer(copy(3), &None);
+        assert_eq!(
+            refusal_code(&mut view).as_deref(),
+            Some(refusal::NEEDS_GESTURE)
+        );
+    }
+
     fn heard(view: &View) -> kernel::Answer {
         let mut changes = view.replies.changes();
         let mut events = Vec::new();
@@ -286,19 +388,16 @@ mod tests {
         let address = "https://example.com/copied";
         for ask in [text, files] {
             let mut view = view();
-            let mut gives = |pastes: bool, held: ClipboardItem| {
-                view.by_hand.given(Vec::new(), pastes);
+            let mut gives = |held: ClipboardItem| {
                 ask(&mut view, 1, Task::ready(Ok(Some(held))));
                 heard(&view).expect("the clipboard was read");
                 view.by_hand.spends(address)
             };
             let theirs = || ClipboardItem::new_string(format!("see {address}"));
-            assert!(!gives(false, theirs()), "read at some other press");
-            assert!(gives(true, theirs()));
-            assert!(!gives(false, theirs()), "read again at the next press");
-            assert!(gives(true, theirs()), "pasted anew");
+            assert!(gives(theirs()));
+            assert!(gives(theirs()), "pasted anew");
             let of_a_view = by_hand::copied(format!("see {address}"));
-            assert!(!gives(true, of_a_view), "a view of this app copied it");
+            assert!(!gives(of_a_view), "a view of this app copied it");
         }
     }
 

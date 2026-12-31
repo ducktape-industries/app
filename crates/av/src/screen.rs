@@ -1,26 +1,101 @@
-//! A shared screen as a camera's pictures: the main display, captured by ScreenCaptureKit on
-//! macOS, read off the X display or picked in the ScreenCast portal on Linux, broadcast by
-//! ReplayKit's extension on iOS, or picked in the browser, left in a camera feed for the piece
-//! that draws it and a call's encoder.
+//! A screen share: one choice of source and who asks for it. The system picker yields the
+//! stream itself. Where there is none, a display opens only after a yes for this camera.
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use gpui_kit::*;
 
-use crate::feed::CameraFeed;
+use crate::feed::{CameraFeed, Status};
 
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(crate) const SCREEN_FPS: u32 = 10;
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
-pub(crate) fn start(feed: Arc<CameraFeed>, _: &mut Context<crate::Camera>) -> Option<Task<()>> {
-    crate::backend::start_screen(feed);
-    None
+/// What this device shares and whether the system asks which screen to share.
+pub struct Screen {
+    picker: bool,
+    open: fn(Arc<CameraFeed>),
 }
 
-#[cfg(target_family = "wasm")]
-pub(crate) fn start(feed: Arc<CameraFeed>, _: &mut Context<crate::Camera>) -> Option<Task<()>> {
-    crate::web::start_screen(feed);
-    None
+impl Screen {
+    pub fn here() -> Self {
+        #[cfg(target_os = "linux")]
+        if crate::wayland::session() {
+            Self {
+                picker: true,
+                open: |feed| crate::backend::start_screen(feed, crate::wayland::open),
+            }
+        } else {
+            Self {
+                picker: false,
+                open: |feed| crate::backend::start_screen(feed, crate::x11::open),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if crate::sck::has_picker() {
+            Self {
+                picker: true,
+                open: |feed| crate::backend::start_screen(feed, crate::sck::picked),
+            }
+        } else {
+            Self {
+                picker: false,
+                open: |feed| crate::backend::start_screen(feed, crate::sck::display),
+            }
+        }
+        #[cfg(target_os = "ios")]
+        {
+            Self {
+                picker: true,
+                open: |feed| crate::backend::start_screen(feed, crate::broadcast::open),
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            Self {
+                picker: true,
+                open: crate::web::start_screen,
+            }
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_display() -> Self {
+        Self {
+            picker: false,
+            open: |feed| feed.set_status(Status::Live),
+        }
+    }
+
+    pub(crate) fn start(
+        self,
+        feed: Arc<CameraFeed>,
+        consent: impl Future<Output = bool> + 'static,
+        cx: &mut Context<crate::Camera>,
+    ) -> Option<Task<()>> {
+        if self.picker {
+            (self.open)(feed);
+            return None;
+        }
+        let (end, stopped) = futures_channel::oneshot::channel();
+        feed.once_stopped(move || {
+            let _ = end.send(());
+        });
+        Some(cx.spawn(async move |_, _| {
+            let stop = async {
+                let _ = stopped.await;
+                false
+            };
+            let agreed = futures_lite::future::or(stop, consent).await;
+            if feed.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            if agreed {
+                (self.open)(feed);
+            } else {
+                feed.set_status(Status::Gone(ducktape_locale::Phrase::default()));
+            }
+        }))
+    }
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -71,6 +146,30 @@ pub(crate) fn rows_to_bgra(
 #[cfg(test)]
 mod tests {
     use super::{bgra_of, rows_to_bgra};
+
+    #[cfg(feature = "call")]
+    #[gpui_kit::test]
+    fn a_picker_is_itself_the_ask_and_cancellation_opens_no_display(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{Screen, Status};
+        let picker = Screen {
+            picker: true,
+            open: |feed| feed.set_status(Status::Gone(Default::default())),
+        };
+        let (camera, cx) = cx.add_window_view(|_, cx| {
+            crate::Camera::screen(
+                picker,
+                gpui_kit::ObjectFit::Cover,
+                false,
+                async { panic!("a second ask") },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let status = camera.read_with(cx, |camera, _| camera.state().status.clone());
+        assert!(matches!(status, Status::Gone(_)));
+    }
 
     #[test]
     fn a_pixel_keeps_its_colour_and_is_opaque() {

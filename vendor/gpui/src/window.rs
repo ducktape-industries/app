@@ -7410,7 +7410,7 @@ impl Window {
             is_held: false,
             prefer_character_input: false,
         };
-        if self.keep_pressed_by_app(&key) {
+        if self.keep_pressed_by_app(&key, cx) {
             return true;
         }
         let result = self.dispatch_event(PlatformInput::KeyDown(key), cx);
@@ -7447,11 +7447,12 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-        if let Some(kept) = self.keep(&event) {
+        if let Some(kept) = self.keep(&event, cx) {
             return kept;
         }
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
+        let outer_paste = self.begin_paste(&event, cx);
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
@@ -7620,6 +7621,7 @@ impl Window {
         }
         #[cfg(feature = "profiler")]
         self.window_profiler.end_input(caused_invalidation);
+        self.end_paste(outer_paste, cx);
 
         DispatchEventResult {
             propagate: cx.propagate_event,
@@ -8376,6 +8378,10 @@ impl Window {
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let dispatch_path = self.rendered_frame.dispatch_tree.dispatch_path(node_id);
 
+        let outer = std::mem::replace(
+            &mut self.keyboard.pasting,
+            keyboard_hold::Pasting::Key(None),
+        );
         'replay: for replay in replays {
             let event = KeyDownEvent {
                 keystroke: replay.keystroke.clone(),
@@ -8409,6 +8415,7 @@ impl Window {
                 self.platform_window.set_input_handler(input_handler)
             }
         }
+        self.keyboard.pasting = outer;
     }
 
     fn focus_node_id_in_rendered_frame(&self, focus_id: Option<FocusId>) -> DispatchNodeId {
@@ -12549,6 +12556,55 @@ mod tests {
             .expect("window exists");
         cx.run_until_parked();
         assert_eq!(handled.get(), 1);
+    }
+
+    #[gpui::test]
+    fn a_replayed_prefix_cannot_take_the_next_keys_paste(cx: &mut TestAppContext) {
+        struct Listener {
+            focus: FocusHandle,
+            heard: Vec<(String, bool)>,
+        }
+        impl Render for Listener {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().track_focus(&self.focus).on_key_down(cx.listener(
+                    |this, event: &KeyDownEvent, window, _| {
+                        this.heard.push((
+                            event.keystroke.key.clone(),
+                            window.take_key_paste().is_some(),
+                        ));
+                    },
+                ))
+            }
+        }
+        cx.update(|cx| {
+            cx.bind_keys([crate::KeyBinding::new(
+                "ctrl-k ctrl-u",
+                StandaloneModifierAction,
+                None,
+            )]);
+        });
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Listener {
+                focus,
+                heard: Vec::new(),
+            }
+        });
+        let paste = if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        };
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(Keystroke::parse("ctrl-k").unwrap(), cx);
+            assert!(window.has_pending_keystrokes());
+            window.dispatch_keystroke(Keystroke::parse(paste).unwrap(), cx);
+            assert_eq!(
+                view.read(cx).heard,
+                [("k".to_owned(), false), ("v".to_owned(), true)]
+            );
+        });
     }
 
     #[gpui::test]

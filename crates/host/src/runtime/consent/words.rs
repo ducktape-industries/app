@@ -688,6 +688,46 @@ pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
     })
 }
 
+pub fn sharing(view: &Grantee, sound: bool) -> InEach<Card> {
+    InEach::made(|t| {
+        let (head, body) = match sound {
+            true => (
+                say!(t, share_your_entire_screen_and_sound),
+                say!(t, program_can_share_everything_and_sound),
+            ),
+            false => (
+                say!(t, share_your_entire_screen),
+                say!(t, program_can_share_everything),
+            ),
+        };
+        Card {
+            head,
+            body,
+            facts: vec![
+                identifier(say!(t, program), view.program.clone()),
+                identifier(say!(t, network), view.network().to_owned()),
+            ],
+            verb: say!(t, share_screen),
+            ..Card::default()
+        }
+    })
+}
+
+pub fn inviting(program: &str, network: &str, validator: &[u8; 32], days: u64) -> InEach<Card> {
+    InEach::made(|t| Card {
+        head: say!(t, sign_an_invite_for_a_full_node),
+        body: say!(t, program_gets_a_signed_invite),
+        facts: vec![
+            identifier(say!(t, program), program.to_owned()),
+            identifier(say!(t, network), network.to_owned()),
+            identifier(say!(t, validator), noded_client::hex::hex_encode(validator)),
+            fact(say!(t, valid_for), say!(t, count_days, count = days)),
+        ],
+        verb: say!(t, sign_invite),
+        ..Card::default()
+    })
+}
+
 pub fn opening(asking: &str, kept_by: &str, what: &str) -> InEach<Card> {
     let name = crate::runtime::name_as_read;
     let (program, keeper, what) = (name(asking), name(kept_by), clip(what));

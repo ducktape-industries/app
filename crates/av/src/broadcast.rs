@@ -1,6 +1,7 @@
 //! iOS: the shared screen through ReplayKit. The app's broadcast extension (`phone/ios/Broadcast`) captures the
 //! whole screen in its own process and sends its pictures as BGRA rows to a loopback port this side listens on only
 //! while a share waits, after the share's token; [`Broadcaster`] hands both to it and shows the system's picker.
+//! The extension reads one named pasteboard, so only one share can be waiting for it.
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
 use ducktape_locale::Phrase;
 use std::io::Read;
@@ -37,6 +38,8 @@ fn failed(error: std::io::Error) -> Status {
 }
 
 pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
+    static WAITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _waiting = WAITING.try_lock().map_err(|_| Status::Busy)?;
     let broadcaster = BROADCASTER.get().ok_or(Status::NoDevice)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(failed)?;
     let port = listener.local_addr().map_err(failed)?.port();

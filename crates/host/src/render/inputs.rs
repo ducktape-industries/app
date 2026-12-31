@@ -884,6 +884,7 @@ impl ViewTree {
         }
         let held = match field.key(keystroke, window, cx) {
             Pressed::Claimed(event) => {
+                self.paste_key(window);
                 self.keep_keys_waiting(window, cx);
                 cx.emit(*event);
                 window.prevent_default();

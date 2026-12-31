@@ -118,7 +118,7 @@ pub(super) fn holding(held: gpui_kit::Modifiers) -> crate::runtime::Holding {
 pub(super) fn given_by(keystroke: &gpui_kit::Keystroke) -> crate::runtime::Gives {
     crate::runtime::Gives {
         fields: keystroke.key == "enter",
-        clipboard: keystroke.key == "v" && secondary(keystroke.modifiers),
+        paste: None,
     }
 }
 
@@ -154,7 +154,7 @@ impl ViewTree {
         at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
         gives: crate::runtime::Gives,
     ) {
-        self.gives.set(self.gives.get().and(gives));
+        self.gives.set(self.gives.take().and(gives));
         self.held.set(crate::runtime::Holding {
             at: at.map(|at| {
                 super::zoom::place_in_view_pixels(
@@ -195,6 +195,14 @@ impl ViewTree {
 
     pub fn take_held(&self) -> crate::runtime::Holding {
         self.held.take()
+    }
+
+    pub(super) fn paste_key(&self, window: &mut Window) {
+        if let Some(read) = window.take_key_paste() {
+            let mut gives = self.gives.take();
+            gives.paste = Some(read);
+            self.gives.set(gives);
+        }
     }
 
     pub(crate) fn take_gives(&self) -> crate::runtime::Gives {
