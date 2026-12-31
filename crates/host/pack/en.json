@@ -56,7 +56,7 @@
     "it_stopped_answering": "it stopped answering",
     "its_computer_doesnt_answer": "Its computer doesn't answer",
     "its_computer_hasnt_answered_since": "Its computer hasn't answered since {when}",
-    "its_computer_is_on_but": "Its computer is on, but the network here or the one it is on blocks the link. Try another Wi-Fi or mobile data.",
+    "its_computer_is_on_but": "Its computer is on, but the network here or the one it is on blocks the link. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
     "jan": "Jan",
     "jul": "Jul",
     "jun": "Jun",

@@ -12,7 +12,7 @@ use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::intern;
 use ducktape_host::session::{
-    Direct, ForgetAsk, KnownNetwork, KnownState, Link, NetworkAction, SessionState, networks_of,
+    ForgetAsk, KnownNetwork, KnownState, Link, NetworkAction, SessionState, networks_of,
 };
 use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -456,10 +456,10 @@ fn node_in_use(
 }
 
 fn reached_by(url: &str, drawn: &AccountDrawn, palette: Palette, t: Tongue) -> Vec<Stateful<Div>> {
-    let direct = drawn.networks.direct.as_ref();
-    let own = direct.filter(|direct| **direct == Direct::Open || !has_address(url));
     let heard = drawn.known.door(url);
-    own.map(|direct| direct::rows(direct, heard, palette, t))
+    let answers_at_address = has_address(url) & (drawn.networks.link == Link::Connected);
+    (drawn.networks.direct.as_ref())
+        .map(|direct| direct::rows(direct, heard, answers_at_address, palette, t))
         .unwrap_or_default()
 }
 

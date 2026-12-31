@@ -20,7 +20,7 @@ fn seat_files(shared: &Shared, program: &'static str) {
     seat_started_for_test(&shared.net.network, program, &lines);
 }
 
-fn is_drawn(words: &str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn is_drawn(words: &str, cx: &mut VisualTestContext) -> bool {
     cx.update(ducktape_host::render::refresh_and_draw);
     cx.update(|window, _| {
         window

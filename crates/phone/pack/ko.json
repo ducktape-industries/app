@@ -432,8 +432,8 @@
     "호스트 그리기 {renders}번 · 입력 {inputs}번"
   ],
   "if_phone_is_on_nodes_wi_fi": [
-    "If this phone is on the node's own Wi-Fi, the last line below says why. Anywhere else, try another Wi-Fi or mobile data.",
-    "이 휴대폰이 노드와 같은 와이파이에 있다면 맨 아래 줄의 이유 때문입니다. 다른 곳이라면 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+    "If this phone is on the node's own Wi-Fi, the last line below says why. Anywhere else, try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "이 휴대폰이 노드와 같은 와이파이에 있다면 맨 아래 줄의 이유 때문입니다. 다른 곳이라면 다른 와이파이나 모바일 데이터로 바꿔 보시고, VPN을 쓰고 있다면 꺼 보세요."
   ],
   "images_source_source_decoded_decoded": [
     "Images {source} source · {decoded} decoded",
@@ -692,12 +692,16 @@
     "네트워크 링크로 찾은 노드"
   ],
   "node_had_way_in_open": [
-    "The node had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data.",
-    "노드 쪽 문은 열려 있었습니다. 이 휴대폰이 지금 쓰는 네트워크가 막는 것 같으니 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+    "The node had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "노드 쪽 문은 열려 있었습니다. 이 휴대폰이 지금 쓰는 네트워크가 막는 것 같으니 다른 와이파이나 모바일 데이터로 바꿔 보시고, VPN을 쓰고 있다면 꺼 보세요."
   ],
   "node_is_open_to_outside": [
     "The node is open to the outside by itself",
     "밖에서 노드로 바로 들어갈 수 있습니다"
+  ],
+  "node_isnt_linked_to_server": [
+    "The node isn't linked to the server that tells where it is, so nothing links straight to it.",
+    "노드가 위치를 알려 주는 서버에 연결돼 있지 않아서, 바로 연결할 수 없습니다."
   ],
   "node_reached_by_access_info": [
     "Node reached by access info",
@@ -716,8 +720,8 @@
     "노드의 맥이 집 안의 다른 기기를 막고 있습니다"
   ],
   "nodes_router_opened_no_way": [
-    "The node's router opened no way in, and no link got through from the network this phone is on now. Try another Wi-Fi or mobile data.",
-    "노드의 공유기가 문을 열어 주지 않았고, 이 휴대폰이 지금 쓰는 네트워크에서는 연결이 되지 않았습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+    "The node's router opened no way in, and no link got through from the network this phone is on now. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "노드의 공유기가 문을 열어 주지 않았고, 이 휴대폰이 지금 쓰는 네트워크에서는 연결이 되지 않았습니다. 다른 와이파이나 모바일 데이터로 바꿔 보시고, VPN을 쓰고 있다면 꺼 보세요."
   ],
   "nodes_router_opened_no_way_in": [
     "The node's router opened no way in",
@@ -890,6 +894,10 @@
   "quiet": [
     "Quiet",
     "차분하게"
+  ],
+  "reached_at_its_web_address": [
+    "Reached at its web address",
+    "웹 주소로 연결돼 있습니다"
   ],
   "reaching_host": [
     "Reaching {host}…",
@@ -1124,12 +1132,12 @@
     "이 휴대폰의 최대치"
   ],
   "this_phones_network_or_firewall": [
-    "This phone's network or a firewall at the node may block it. Try another Wi-Fi or mobile data, or let UDP {port} in through that firewall.",
-    "이 휴대폰의 네트워크나 노드 쪽 방화벽이 막고 있을 수 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보시거나, 그 방화벽에서 UDP {port}번을 열어 주세요."
+    "This phone's network or a firewall at the node may block a direct link. Try another Wi-Fi or mobile data, turn off the VPN if one is on, or let UDP {port} in through that firewall.",
+    "이 휴대폰의 네트워크나 노드 쪽 방화벽이 바로 연결되는 것을 막고 있을 수 있습니다. 다른 와이파이나 모바일 데이터로 바꾸거나, 쓰고 있는 VPN을 끄거나, 그 방화벽에서 UDP {port}번을 열어 보세요."
   ],
   "this_phones_network_or_nodes": [
-    "This phone's network or the node's may block it. Try another Wi-Fi or mobile data.",
-    "이 휴대폰의 네트워크나 노드의 네트워크가 막고 있을 수 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+    "This phone's network or the node's may block a direct link. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "이 휴대폰의 네트워크나 노드의 네트워크가 바로 연결되는 것을 막고 있을 수 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보시고, VPN을 쓰고 있다면 꺼 보세요."
   ],
   "this_qr_is_not_ducktape": [
     "This QR is not a Ducktape invite",
@@ -1154,6 +1162,10 @@
   "try_again": [
     "Try again",
     "다시 시도"
+  ],
+  "trying_to_link_straight_to": [
+    "Trying to link straight to the node…",
+    "노드에 바로 연결해 보는 중…"
   ],
   "turn_it_on_in_settings": [
     "Turn it on in Settings to scan.",

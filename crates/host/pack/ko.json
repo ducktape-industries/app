@@ -640,8 +640,8 @@
     "컴퓨터가 {when}부터 응답하지 않습니다"
   ],
   "its_computer_is_on_but": [
-    "Its computer is on, but the network here or the one it is on blocks the link. Try another Wi-Fi or mobile data.",
-    "그 컴퓨터는 켜져 있지만, 이곳이나 그쪽의 네트워크가 연결을 막고 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보세요."
+    "Its computer is on, but the network here or the one it is on blocks the link. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "그 컴퓨터는 켜져 있지만, 이곳이나 그쪽의 네트워크가 연결을 막고 있습니다. 다른 와이파이나 모바일 데이터로 바꿔 보시고, VPN을 쓰고 있다면 꺼 보세요."
   ],
   "its_log_log": [
     "Its log: {log}",

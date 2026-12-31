@@ -1,6 +1,7 @@
 //! How this phone reaches the node in use over a link of its own: rows under that node on its network's
 //! page (`network`), the phone's end, the node's router and a Mac that keeps the devices beside it out, so
-//! a person sees which of them keeps the link shut.
+//! a person sees which of them keeps the link shut. A node that answers at its web address is reached
+//! without that link, so there the same is said in no alarm.
 
 use super::account;
 use super::look::Palette;
@@ -17,6 +18,7 @@ const STILL_REACHED: Phrase = crate::sentences::most_places_still_connect;
 pub(super) fn rows(
     direct: &Direct,
     heard: Option<&HeardDoor>,
+    answers_at_address: bool,
     palette: Palette,
     t: Tongue,
 ) -> Vec<Stateful<Div>> {
@@ -25,11 +27,16 @@ pub(super) fn rows(
         Direct::Open => None,
         _ => heard.map(|heard| heard.at),
     };
+    let goes_by_address = answers_at_address & !matches!(direct, Direct::Open | Direct::Offline);
     let ink = match direct {
         Direct::Opening | Direct::Open | Direct::Offline => palette.muted(),
+        _ if goes_by_address => palette.muted(),
         Direct::Absent | Direct::Barred | Direct::Unlisted | Direct::Failed(_) => palette.danger(),
     };
-    let (title, said) = this_end(direct, door.as_ref(), t);
+    let (title, said) = match goes_by_address {
+        true => at_its_address(direct, door.as_ref(), t),
+        false => this_end(direct, door.as_ref(), t),
+    };
     let link = Row::new("network/link", "icons/smartphone.svg", title, palette)
         .lines(said.map(|said| Line::new(said, ink)))
         .status();
@@ -68,6 +75,15 @@ fn this_end(direct: &Direct, door: Option<&Door>, t: Tongue) -> (Words, Option<W
     };
     let title = say!(t, no_link_to_node);
     (title, Some(why))
+}
+
+fn at_its_address(direct: &Direct, door: Option<&Door>, t: Tongue) -> (Words, Option<Words>) {
+    let why = match direct {
+        Direct::Opening => Some(say!(t, trying_to_link_straight_to)),
+        Direct::Absent => Some(say!(t, node_isnt_linked_to_server)),
+        _ => this_end(direct, door, t).1,
+    };
+    (say!(t, reached_at_its_web_address), why)
 }
 
 fn barred(door: Option<&Door>, t: Tongue) -> Words {
@@ -181,6 +197,27 @@ mod tests {
                 .to_string()
                 .starts_with("그 컴퓨터가 잠들었거나")
         );
+    }
+
+    #[test]
+    fn a_node_that_answers_at_its_address_is_not_called_out_of_reach() {
+        for direct in [
+            Direct::Opening,
+            Direct::Barred,
+            Direct::Absent,
+            Direct::Unlisted,
+        ] {
+            let (title, why) = at_its_address(&direct, None, Tongue::ENGLISH);
+            assert_eq!(
+                title.to_string(),
+                "Reached at its web address",
+                "{direct:?}"
+            );
+            let why = why.unwrap().to_string();
+            assert!(!why.contains("asleep"), "{direct:?}: {why}");
+        }
+        let (_, barred) = at_its_address(&Direct::Barred, None, Tongue::ENGLISH);
+        assert!(barred.unwrap().to_string().contains("VPN"));
     }
 
     #[test]

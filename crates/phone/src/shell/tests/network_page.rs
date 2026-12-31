@@ -1,9 +1,10 @@
 //! Settings' Networks and a network's page, each reached by its press: where a row leads, where a switch stands and
 //! why it did not land, a node's menu, and what forgetting leaves.
+use super::names::is_drawn;
 use super::*;
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::session::tests::source;
-use ducktape_host::session::{Direct, SessionState, StatusSource};
+use ducktape_host::session::{Direct, Link, SessionState, Silence, StatusSource};
 use futures::FutureExt as _;
 use join::tests::until;
 use noded_client::wire::{HaloDoor, OnRouter};
@@ -448,8 +449,30 @@ fn the_node_in_use_says_how_this_phone_reaches_it_and_what_its_router_did(cx: &m
     let none = reached(UNADDRESSED, None, cx);
     assert_eq!(none, [false; 3], "a node reached by no link of its own");
     let answers_at_its_address = reached(NORTH, Some(Direct::Barred), cx);
-    assert_eq!(answers_at_its_address, [false; 3]);
+    assert_eq!(answers_at_its_address, [true, false, false]);
     assert_eq!(reached(NORTH, Some(Direct::Open), cx), [true, false, false]);
+}
+
+#[gpui_kit::test]
+fn a_node_is_said_to_be_reached_at_its_address_only_while_it_answers_there(
+    cx: &mut TestAppContext,
+) {
+    let (_, shared, cx) = on_north(cx);
+    cx.update(|_, cx| ducktape_host::locale::choose(Some("en"), cx));
+    click(NORTHS, cx);
+    let titles = |link: Link, cx: &mut VisualTestContext| {
+        let state = SessionState {
+            link,
+            direct: Some(Direct::Absent),
+            ..session(&shared, cx)
+        };
+        (shared.session).update(cx, |session, cx| session.seed(state, cx));
+        run_out(cx);
+        ["Reached at its web address", "No link to the node"].map(|title| is_drawn(title, cx))
+    };
+    assert_eq!(titles(Link::Connected, cx), [true, false]);
+    let asleep = Silence::Absent { answered: None };
+    assert_eq!(titles(Link::Away(asleep), cx), [false, true]);
 }
 
 #[gpui_kit::test]
