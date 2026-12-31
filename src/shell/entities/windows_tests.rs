@@ -683,6 +683,49 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
         Some("room/9"),
         "the pop-out was not handed the route"
     );
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/room/10"),
+            None,
+            cx,
+        )
+    });
+    assert_eq!(programs(&app, console, cx), ["chat", PROGRAM]);
+    assert_eq!(
+        routed(&app, console, PROGRAM, cx).as_deref(),
+        Some("room/10")
+    );
+    assert_eq!(
+        crate::runtime::take_route(&app.net.network, PROGRAM, forward),
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn only_a_started_view_can_say_that_it_has_no_item_reader(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "without-an-item-reader";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    let open = |route: &str, cx: &mut TestAppContext| {
+        app.windows.update(cx, |windows, cx| {
+            windows.open_link(
+                &windows.home().clone(),
+                &format!("duck://{PROGRAM}/{route}"),
+                None,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+    };
+    open("first", cx);
+    open("second", cx);
+    open("first", cx);
+    assert_eq!(programs(&app, console, cx), ["chat", PROGRAM, PROGRAM]);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 320);
+    open("third", cx);
+    assert_eq!(programs(&app, console, cx), ["chat", PROGRAM, PROGRAM]);
+    assert_eq!(routed(&app, console, PROGRAM, cx).as_deref(), Some("third"));
 }
 
 #[gpui_kit::test]
@@ -837,7 +880,7 @@ fn a_views_link_opens_a_tab_behind_it_where_two_do_not_fit_or_a_pane_in_front(
     intent_for_test(&app.net.network, PROGRAM, instance, Intent::OpenPane(link));
     turn(&app, &mut native);
     let (in_front, focused) = panes(&native);
-    assert_eq!(in_front.len(), 3, "{in_front:?}");
+    assert_eq!(in_front, behind, "Beside opened the same item twice");
     assert_eq!(in_front[0], instance);
     assert_eq!(
         focused, in_front[1],
@@ -3751,8 +3794,28 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
         windows.open_link_pane(&windows.home().clone(), &link, from, cx)
     });
     cx.run_until_parked();
+    assert_eq!(
+        windows_of(cx),
+        first,
+        "the asking window already shows this item"
+    );
+    let second = format!("duck://{PROGRAM}/room/8");
     app.windows.update(cx, |windows, cx| {
-        windows.open_link_aside(&windows.home().clone(), &link, from, cx)
+        windows.open_link_pane(&windows.home().clone(), &second, from, cx)
+    });
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&windows.home().clone(), &second, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(windows_of(cx).len(), 2);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link_aside(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/room/9"),
+            from,
+            cx,
+        )
     });
     cx.run_until_parked();
     let opened = windows_of(cx);
@@ -4500,17 +4563,32 @@ fn every_pane_a_link_opens_waits_for_the_name_of_its_thing(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(waits(console, cx), [true], "on the desk");
     app.windows.update(cx, |windows, cx| {
-        windows.open_link_pane(&windows.home().clone(), &link, None, cx)
+        windows.open_link_pane(
+            &windows.home().clone(),
+            &format!("duck://{ROOMS}/pane"),
+            None,
+            cx,
+        )
     });
     cx.run_until_parked();
     app.windows.update(cx, |windows, cx| {
-        windows.open_link_window(&windows.home().clone(), &link, None, cx)
+        windows.open_link_window(
+            &windows.home().clone(),
+            &format!("duck://{ROOMS}/window"),
+            None,
+            cx,
+        )
     });
     cx.run_until_parked();
     let window = popped(&app, console, cx);
     assert_eq!(waits(window, cx), [true], "in a window of its own");
     app.windows.update(cx, |windows, cx| {
-        windows.open_link_aside(&windows.home().clone(), &link, None, cx)
+        windows.open_link_aside(
+            &windows.home().clone(),
+            &format!("duck://{ROOMS}/aside"),
+            None,
+            cx,
+        )
     });
     cx.run_until_parked();
     assert_eq!(waits(console, cx), [true; 3], "in panes of their own");

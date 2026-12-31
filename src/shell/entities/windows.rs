@@ -234,11 +234,12 @@ struct Pressed {
     row: Option<WindowKey>,
 }
 
-/// What a view was asked, and whether it does nothing else before it answers.
+/// A view can be busy, have no item reader, or not yet have started.
 #[derive(Clone, Copy)]
-struct ItemAsk {
-    ask: u64,
-    is_answered_next: bool,
+enum ItemAsk {
+    Asked { ask: u64, is_answered_next: bool },
+    NoItems,
+    Loading,
 }
 
 /// A link into `program` whose item a view of it was asked, by the number of that ask.
@@ -253,6 +254,13 @@ struct LinkAsking {
 struct OpenedAhead {
     link: LinkAsking,
     pane: u64,
+}
+
+/// A pending link needs a pane of its own: a late answer can give that pane up, never an existing one.
+enum LinkItem {
+    Pending,
+    Named(String),
+    None,
 }
 
 /// A link waiting for its network to list what it opens: `on` the network it was pressed in, or
@@ -355,7 +363,7 @@ fn starting(net: &Net, cx: &App) -> Option<Opening> {
     net.rail.read(cx).starting(here, cx)
 }
 
-fn taking(layout: &Layout, program: &'static str, seat: layout::Seat) -> Option<u64> {
+fn taking(layout: &Layout, program: &'static str, seat: layout::Seat<'_>) -> Option<u64> {
     let mut panes = layout.panes.iter();
     let pane = panes.find(|pane| seat.takes(pane, program.into()));
     pane.map(|pane| pane.instance)
@@ -729,7 +737,7 @@ impl Windows {
         };
         if net == self.home() {
             if let Some((program, route)) = start {
-                self.open_seat(program, route, None, net, cx);
+                self.seat_opens(net, program, route, Opens::Desk(None), cx);
             }
             return self.open_help(cx);
         }
@@ -1142,15 +1150,11 @@ impl Windows {
         else {
             return None;
         };
-        let taken = match route.is_some() {
-            true => layout::Seat::Any,
-            false => layout::Seat::Root,
-        };
         let showing = (route.as_deref())
             .and_then(|route| self.pane_showing(net, program, route, cx))
             .map(|(key, ..)| key);
         showing.or_else(|| {
-            self.popped_taking(net, program, taken, cx)
+            self.popped_taking(net, program, layout::Seat::Root, cx)
                 .map(|(key, _)| key)
         })
     }
@@ -3290,7 +3294,7 @@ impl Windows {
         &self,
         net: &Net,
         program: &'static str,
-        seat: layout::Seat,
+        seat: layout::Seat<'_>,
         cx: &App,
     ) -> Option<(WindowKey, u64)> {
         (self.by_window.iter())
@@ -3299,6 +3303,21 @@ impl Windows {
                 let pane = taking(own.desk.read(cx).get(), program, seat)?;
                 Some((*key, pane))
             })
+    }
+
+    fn take_pop_out(
+        &mut self,
+        key: WindowKey,
+        program: &'static str,
+        seat: layout::Seat<'_>,
+        cx: &mut Context<Self>,
+    ) {
+        if let layout::Seat::Item(_) = seat {
+            self.by_window[&key]
+                .desk
+                .update(cx, |desk, cx| desk.open_for_link(program, seat, cx));
+        }
+        self.raise(key, cx);
     }
 
     /// `program` asked for on window `key`'s desk (a tab, a pick in an empty
@@ -3311,7 +3330,7 @@ impl Windows {
         &mut self,
         key: WindowKey,
         program: &'static str,
-        seat: layout::Seat,
+        seat: layout::Seat<'_>,
         arrival: Arrival,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
@@ -3326,7 +3345,7 @@ impl Windows {
         let away = self.popped_taking(&net, program, seat, cx);
         match away.filter(|(away, _)| !here && *away != key) {
             Some((away, instance)) => {
-                self.raise(away, cx);
+                self.take_pop_out(away, program, seat, cx);
                 Some(instance)
             }
             None => {
@@ -3411,7 +3430,7 @@ impl Windows {
     /// one of its own.
     pub(crate) fn select_view(&mut self, program: &'static str, on: &Net, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.open_seat(program, None, None, on, cx);
+        self.open_seat(program, (None, None), None, on, cx);
     }
 
     /// What a person opens from Settings, seen as Settings goes from over it.
@@ -3422,12 +3441,12 @@ impl Windows {
         on: &Net,
         cx: &mut Context<Self>,
     ) {
-        self.open_seat(program, route.map(str::to_owned), None, on, cx);
         let shows_it = !self.headless() & (on == self.home());
         if let Some(console) = self.console().filter(|_| shows_it) {
             self.raise(console, cx);
             self.close_settings_lying_over(console, cx);
         }
+        self.seat_page(on, program, route.map(str::to_owned), cx);
     }
 
     fn close_settings_lying_over(&self, console: WindowKey, cx: &mut Context<Self>) {
@@ -3477,20 +3496,30 @@ impl Windows {
                 instance
             }
             None => {
-                let pane = Pane::new(content);
-                let instance = pane.instance;
-                let kind = WindowKind::View(content);
                 let arrival = Arrival::handed(route.is_some());
-                let key = self.open_at(on, kind, at.map(Placement::windowed), None, cx);
-                self.by_window[&key]
-                    .desk
-                    .update(cx, |desk, cx| desk.popin(pane, arrival, cx));
-                instance
+                self.window_for_pane(on, Pane::new(content), arrival, at, cx)
             }
         };
         if let Some((program, route)) = content.program().zip(route) {
             self.send_pane_to(on, (program, instance), route, cx);
         }
+    }
+
+    fn window_for_pane(
+        &mut self,
+        on: &Net,
+        pane: Pane,
+        arrival: Arrival,
+        at: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let kind = WindowKind::View(pane.content);
+        let key = self.open_at(on, kind, at.map(Placement::windowed), None, cx);
+        let instance = pane.instance;
+        self.by_window[&key]
+            .desk
+            .update(cx, |desk, cx| desk.popin(pane, arrival, cx));
+        instance
     }
 
     /// Help on the desk: into the focused window if it is empty, else
@@ -3517,7 +3546,7 @@ impl Windows {
         route: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        self.open_seat(program, route.map(str::to_owned), None, on, cx);
+        self.seat_page(on, program, route.map(str::to_owned), cx);
     }
 
     pub(crate) fn open_memory(&mut self, cx: &mut Context<Self>) {
@@ -4107,9 +4136,13 @@ impl Windows {
             (false, false) => self.open_link(on, &entry.link, None, cx),
             (true, false) => self.open_link_window(on, &entry.link, None, cx),
             (_, true) if !listed => {}
-            (false, true) => {
-                self.open_seat(crate::runtime::intern(&entry.program), None, None, on, cx)
-            }
+            (false, true) => self.open_seat(
+                crate::runtime::intern(&entry.program),
+                (None, None),
+                None,
+                on,
+                cx,
+            ),
             (true, true) => {
                 self.open_window_seat(on, crate::runtime::intern(&entry.program), None, cx)
             }
@@ -4176,6 +4209,27 @@ impl Windows {
         .detach();
     }
 
+    /// `route` as a page of `program` the app itself leads to, as a menu's row does. No link named an
+    /// item, so it takes the program's pane and its view is asked nothing.
+    fn seat_page(
+        &mut self,
+        on: &Net,
+        program: &'static str,
+        route: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_the_link_that_waits(cx);
+        let live = self.pane_in_a_live_room(on, program, cx);
+        if let Some((pane, route)) = live.zip(route.clone()) {
+            return self.raise_pane(on, program, pane, route, cx);
+        }
+        let pressed = Pressed {
+            opens: Opens::Desk(None),
+            row: None,
+        };
+        _ = self.seat_opens_at(on, program, LinkItem::None, route, pressed, cx);
+    }
+
     fn seat_opens(
         &mut self,
         on: &Net,
@@ -4195,34 +4249,42 @@ impl Windows {
             Opens::Desk(from) | Opens::Tagged(from, _) => {
                 from.is_none_or(|(from, _)| from != program)
             }
-            Opens::Window | Opens::Aside(_) | Opens::At(..) => true,
-            Opens::Pane(_) => false,
+            Opens::Window | Opens::Aside(_) | Opens::At(..) | Opens::Pane(_) => true,
         };
         let route = match route {
             Some(route) if by_item => route,
             route => {
-                _ = self.seat_opens_at(on, program, None, route, pressed, cx);
+                _ = self.seat_opens_at(on, program, LinkItem::None, route, pressed, cx);
                 return;
             }
         };
-        let its_pane_is_open =
-            opens.turns_to_what_is_open() && self.raise_item(on, program, &route, &route, cx);
-        if its_pane_is_open {
+        if self.raise_item(on, program, &route, &route, opens, cx) {
             return;
         }
-        let Some(asked) = self.ask_item_of(on, program, &route, cx) else {
-            let to = Some(route);
-            _ = self.seat_opens_at(on, program, to.clone(), to, pressed, cx);
+        let asked = self.ask_item_of(on, program, &route, cx);
+        let ItemAsk::Asked {
+            ask,
+            is_answered_next,
+        } = asked
+        else {
+            let takes_its_program = matches!(asked, ItemAsk::NoItems)
+                && matches!(opens, Opens::Desk(_) | Opens::Tagged(..))
+                && row.is_none();
+            let item = match takes_its_program {
+                true => LinkItem::None,
+                false => LinkItem::Named(route.clone()),
+            };
+            _ = self.seat_opens_at(on, program, item, Some(route), pressed, cx);
             return;
         };
         let link = LinkAsking {
-            ask: asked.ask,
+            ask,
             on: on.clone(),
             program,
             route,
         };
         self.link_that_waits = Some((link, pressed));
-        let waits_for_a_busy_view = row.is_some() && !asked.is_answered_next;
+        let waits_for_a_busy_view = row.is_some() && !is_answered_next;
         if waits_for_a_busy_view {
             self.open_the_link_that_waits(cx);
         }
@@ -4233,16 +4295,15 @@ impl Windows {
             return;
         };
         let to = Some(link.route.clone());
-        let opened_from_a_row =
-            self.seat_opens_at(&link.on, link.program, to.clone(), to, pressed, cx);
-        let ahead = opened_from_a_row.map(|pane| OpenedAhead { link, pane });
+        let opened = self.seat_opens_at(&link.on, link.program, LinkItem::Pending, to, pressed, cx);
+        let ahead = opened.map(|pane| OpenedAhead { link, pane });
         self.opened_ahead.extend(ahead);
     }
 
     pub(crate) fn item_named(&mut self, ask: u64, item: String, cx: &mut Context<Self>) {
         let waited = self.link_that_waits.take_if(|(link, _)| link.ask == ask);
         if let Some((link, pressed)) = waited {
-            let (item, route) = (Some(item), Some(link.route));
+            let (item, route) = (LinkItem::Named(item), Some(link.route));
             _ = self.seat_opens_at(&link.on, link.program, item, route, pressed, cx);
             return;
         }
@@ -4278,7 +4339,7 @@ impl Windows {
         let shown = self.pane_of_net(&on, cx, shows_it).filter(|_| !stays);
         let Some((shown_in, at, shows)) = shown else {
             if let Some((opened_for, _)) = self.origins.get_mut(&opened) {
-                *opened_for = Some(item.clone());
+                *opened_for = (!item.is_empty()).then(|| item.clone());
             }
             return desk.update(cx, |desk, cx| desk.names_what_it_opened(opened, item, cx));
         };
@@ -4302,7 +4363,7 @@ impl Windows {
         program: &'static str,
         route: &str,
         cx: &mut Context<Self>,
-    ) -> Option<ItemAsk> {
+    ) -> ItemAsk {
         let seats = (self.by_window.values())
             .filter(|own| own.net == *on)
             .flat_map(|own| {
@@ -4316,29 +4377,40 @@ impl Windows {
         let (busy, free): (Vec<_>, Vec<_>) = seats.partition(|seat| seat.read(cx).in_flight());
         let free = free.into_iter().map(|seat| (seat, true));
         let busy = busy.into_iter().map(|seat| (seat, false));
-        free.chain(busy).find_map(|(seat, is_answered_next)| {
+        let mut answer = ItemAsk::Loading;
+        for (seat, is_answered_next) in free.chain(busy) {
             match seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)) {
-                ItemAsked::Asked(ask) => Some(ItemAsk {
-                    ask,
-                    is_answered_next,
-                }),
-                ItemAsked::NoAsker => None,
+                ItemAsked::Asked(ask) => {
+                    return ItemAsk::Asked {
+                        ask,
+                        is_answered_next,
+                    };
+                }
+                ItemAsked::NoAsker => answer = ItemAsk::NoItems,
+                ItemAsked::NotReady => {}
             }
-        })
+        }
+        answer
     }
 
     fn seat_opens_at(
         &mut self,
         on: &Net,
         program: &'static str,
-        item: Option<String>,
+        item: LinkItem,
         route: Option<String>,
         Pressed { opens, row }: Pressed,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
+        let pending = matches!(item, LinkItem::Pending);
+        let item = match item {
+            LinkItem::Pending => route.clone(),
+            LinkItem::Named(item) => (!item.is_empty()).then_some(item),
+            LinkItem::None => None,
+        };
         let open = item.as_deref().zip(route.as_deref());
-        let raised = (open.filter(|_| opens.turns_to_what_is_open()))
-            .is_some_and(|(item, route)| self.raise_item(on, program, item, route, cx));
+        let raised =
+            open.is_some_and(|(item, route)| self.raise_item(on, program, item, route, opens, cx));
         let origin = match opens {
             Opens::Tagged(_, origin) => Some(origin),
             _ => None,
@@ -4353,10 +4425,10 @@ impl Windows {
         match (shown, row) {
             (true, _) => None,
             (false, Some(key)) => self.open_row_pane(key, program, item, route, origin, cx),
-            (false, None) => {
-                self.open_as_asked(on, program, (item, route), opens, cx);
-                None
+            (false, None) if pending && asks_for_no_place => {
+                self.open_pane_seat(on, (program, item, route), None, cx)
             }
+            (false, None) => self.open_as_asked(on, program, (item, route), opens, cx),
         }
     }
 
@@ -4472,8 +4544,12 @@ impl Windows {
         program: &'static str,
         item: &str,
         route: &str,
+        opens: Opens,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !opens.turns_to_what_is_open() {
+            return false;
+        }
         let Some(pane) = self.pane_showing(on, program, item, cx) else {
             return false;
         };
@@ -4559,42 +4635,47 @@ impl Windows {
         (item, route): (Option<String>, Option<String>),
         opens: Opens,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<u64> {
         match opens {
             Opens::Desk(from) | Opens::Tagged(from, _) => {
-                self.open_seat(program, route, from, on, cx)
+                self.open_seat(program, (item, route), from, on, cx)
             }
             Opens::Window => self.open_window_seat(on, program, route, cx),
             Opens::At(landing, key) => {
                 self.open_where_let_go(on, key, landing, (program, item, route), cx)
             }
-            Opens::Pane(from) => self.open_pane_seat(on, program, route, from, cx),
+            Opens::Pane(from) => {
+                let beside = from.map(|(_, instance)| instance);
+                return self.open_pane_seat(on, (program, item, route), beside, cx);
+            }
             Opens::Aside(from) => self.open_aside(on, (program, item, route), from, cx),
         }
+        None
     }
 
     fn open_pane_seat(
         &mut self,
         on: &Net,
-        program: &'static str,
-        route: Option<String>,
-        from: Option<(&'static str, u64)>,
+        (program, item, route): (&'static str, Option<String>, Option<String>),
+        beside: Option<u64>,
         cx: &mut Context<Self>,
-    ) {
-        if self.headless() {
-            return self.own_window_seat(on, program.into(), route, true, None, cx);
-        }
-        let beside = from.map(|(_, instance)| instance);
-        let Some((desk, net)) = self.desk_asked_of(on, beside, cx) else {
-            return;
-        };
+    ) -> Option<u64> {
         let arrival = Arrival::handed(route.is_some());
-        let instance = desk.update(cx, |desk, cx| {
-            desk.open_new(program, None, beside, arrival, cx)
-        });
+        let instance = if self.headless() {
+            self.own_window_asked(cx);
+            let mut pane = Pane::new(program);
+            pane.opened_for = item;
+            self.window_for_pane(on, pane, arrival, None, cx)
+        } else {
+            let desk = self.desk_asked_of(on, beside, cx)?;
+            desk.update(cx, |desk, cx| {
+                desk.open_new(program, item, beside, arrival, cx)
+            })
+        };
         if let Some(route) = route {
-            self.send_pane_to(&net, (program, instance), route, cx);
+            self.send_pane_to(on, (program, instance), route, cx);
         }
+        Some(instance)
     }
 
     fn open_aside(
@@ -4605,7 +4686,7 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         let asking = from.map(|(_, instance)| instance);
-        let Some((desk, net)) = self.desk_asked_of(on, asking, cx) else {
+        let Some(desk) = self.desk_asked_of(on, asking, cx) else {
             return;
         };
         let arrival = Arrival::handed(route.is_some());
@@ -4613,7 +4694,7 @@ impl Windows {
             desk.open_aside(program, item, asking, arrival, cx)
         });
         if let Some(route) = route {
-            self.send_pane_to(&net, (program, instance), route, cx);
+            self.send_pane_to(on, (program, instance), route, cx);
         }
     }
 
@@ -4623,14 +4704,13 @@ impl Windows {
         on: &Net,
         asking: Option<u64>,
         cx: &mut Context<Self>,
-    ) -> Option<(Entity<Desk>, Net)> {
+    ) -> Option<Entity<Desk>> {
         let seen_in = asking.and_then(|instance| self.window_of(instance, cx));
-        let key = seen_in.or_else(|| {
-            self.bring_console_of(on, cx);
-            self.console()
-        });
-        let own = self.by_window.get(&key?)?;
-        Some((own.desk.clone(), own.net.clone()))
+        seen_in
+            .and_then(|key| self.by_window.get(&key))
+            .filter(|own| own.net == *on)
+            .map(|own| own.desk.clone())
+            .or_else(|| self.console_desk(on, cx))
     }
 
     fn open_window_seat(
@@ -4667,14 +4747,8 @@ impl Windows {
                 instance
             }
             None => {
-                let pane = Pane::new(program);
-                let instance = pane.instance;
                 let arrival = Arrival::handed(route.is_some());
-                let kind = WindowKind::View(program.into());
-                let key = self.open_at(on, kind, None, None, cx);
-                self.by_window[&key]
-                    .desk
-                    .update(cx, |desk, cx| desk.popin(pane, arrival, cx));
+                let instance = self.window_for_pane(on, Pane::new(program), arrival, None, cx);
                 self.linked
                     .insert(instance, (on.clone(), program, route.clone()));
                 instance
@@ -4692,7 +4766,7 @@ impl Windows {
     fn open_seat(
         &mut self,
         program: &'static str,
-        route: Option<String>,
+        (item, route): (Option<String>, Option<String>),
         from: Option<(&'static str, u64)>,
         on: &Net,
         cx: &mut Context<Self>,
@@ -4703,24 +4777,34 @@ impl Windows {
             }
             return;
         }
-        if self.headless() {
-            return self.own_window_seat(on, program.into(), route, false, None, cx);
+        let plain_window = self.headless() && item.is_none();
+        if plain_window {
+            self.own_window_seat(on, program.into(), route, false, None, cx);
+            return;
         }
-        let (taken, arrival) = match route.is_some() {
-            true => (layout::Seat::Any, Arrival::Link),
-            false => (layout::Seat::Root, Arrival::Front),
+        let taken = match (item.as_deref(), route.is_some()) {
+            (Some(item), _) => layout::Seat::Item(item),
+            (None, true) => layout::Seat::Any,
+            (None, false) => layout::Seat::Root,
         };
         let console_in_front = on == self.home() && self.console().is_some();
-        let popped_alone = (self.popped_taking(on, program, taken, cx))
-            .filter(|_| !console_in_front && !self.console_holds(on, program, cx));
+        let popped_alone = (self.popped_taking(on, program, taken, cx)).filter(|_| {
+            self.headless() || (!console_in_front && !self.console_holds(on, program, cx))
+        });
         let seat = match popped_alone {
             Some((key, instance)) => {
-                self.raise(key, cx);
+                self.own_window_asked(cx);
+                self.take_pop_out(key, program, taken, cx);
                 Some(instance)
+            }
+            None if self.headless() => {
+                _ = self.open_pane_seat(on, (program, item, route), None, cx);
+                return;
             }
             None => {
                 self.bring_console_of(on, cx);
-                (self.console())
+                let arrival = Arrival::handed(route.is_some());
+                self.console()
                     .and_then(|console| self.open_program(console, program, taken, arrival, cx))
             }
         };

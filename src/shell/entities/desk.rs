@@ -240,14 +240,19 @@ impl Desk {
         self.moved(|layout| _ = layout.select(content), cx);
     }
 
-    pub(crate) fn open(&mut self, content: impl Into<Content>, seat: Seat, cx: &mut Context<Self>) {
+    pub(crate) fn open(
+        &mut self,
+        content: impl Into<Content>,
+        seat: Seat<'_>,
+        cx: &mut Context<Self>,
+    ) {
         self.moved(|layout| _ = layout.open(content, seat), cx);
     }
 
     pub(crate) fn open_for_link(
         &mut self,
         program: &'static str,
-        seat: Seat,
+        seat: Seat<'_>,
         cx: &mut Context<Self>,
     ) {
         self.arrived(Arrival::Link, |layout| _ = layout.open(program, seat), cx);

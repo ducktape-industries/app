@@ -1518,3 +1518,34 @@ fn a_pane_holds_what_it_was_opened_for_until_its_view_goes_elsewhere() {
     layout.set_showing(instance, None);
     assert!(Seat::Root.takes(&layout.panes[0], "chat".into()));
 }
+
+#[test]
+fn an_item_takes_a_root_or_empty_tab_then_opens_in_the_programs_place() {
+    let mut layout = desk(&["list"]);
+    let list = layout.front_pane().unwrap().instance;
+    let first = aside(&mut layout, "documents", "first");
+    layout.open("documents", Seat::Item("second"));
+    assert_eq!(programs(&layout), ["list", "documents"]);
+    assert_eq!(tabs(&layout), ["documents", "documents"]);
+    assert_eq!(layout.front_pane().unwrap().item(), Some("second"));
+    assert_eq!(
+        layout.panes[layout.index_of(first).unwrap()].item(),
+        Some("first")
+    );
+    layout.open("documents", Seat::Root);
+    let root = layout.front_pane().unwrap().instance;
+    layout.focus(layout.index_of(list).unwrap());
+    layout.open("documents", Seat::Item("third"));
+    assert_eq!(layout.front_pane().unwrap().instance, root);
+    assert_eq!(layout.front_pane().unwrap().item(), Some("third"));
+    layout.open("documents", Seat::Item("fourth"));
+    assert_ne!(layout.front_pane().unwrap().instance, root);
+    layout.another(Content::Empty);
+    let count = layout.panes.len();
+    layout.open("documents", Seat::Item("fifth"));
+    assert_eq!(layout.panes.len(), count);
+    let fifth = layout.front_pane().unwrap();
+    assert_eq!(fifth.item(), Some("fifth"));
+    layout.set_item(fifth.instance, Some(String::new()));
+    assert_eq!(layout.front_pane().unwrap().item(), None);
+}

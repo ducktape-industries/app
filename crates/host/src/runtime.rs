@@ -330,14 +330,15 @@ impl Reveal {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Turn(pub Vec<Intent>);
 
-/// What asking a view for a route's item came to: an ask it will answer as `Intent::Item`, or
-/// no ask, since the view takes none, and the route is its own item.
+/// Whether the view can name the item of a route. Until it starts, nothing is known about its items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemAsked {
     /// Asked under this number.
     Asked(u64),
     /// The view follows no `host.items`.
     NoAsker,
+    /// No view yet to say whether it follows `host.items`.
+    NotReady,
 }
 
 fn loaders() -> usize {

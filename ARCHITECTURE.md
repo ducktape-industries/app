@@ -296,22 +296,24 @@ programs and then moves the pin here.
   named at once is read by its own name alone (`Pane::name_is_out`,
   `Seat::names_while_it_loads`). Over the words that say why no view is there
   nothing else can name the place, so it stands with them (`Layout::stopped`).
-- **A press waits for no view that is busy.** Which item of a program a link leads
-  into only that program's views know (`host.item`), and the desk turns to the pane
-  that shows the item. A link that names the item itself brings that pane up at
-  once. For any other the desk asks an open view of the program, one with nothing
-  else to do before one that is busy (`Windows::ask_item_of`). A row of the sidebar
-  waits for the first and never for the second: it opens by its route, ahead of the
-  answer (`Windows::opened_ahead`). Once the view has said that another pane shows
-  the item, the pane opened ahead gives way to that one. It stays if what it was
-  opened for stands in it by then, if a person sees it beside the pane that has the
-  keys, or if another link has sent it on (`Windows::send_pane_to`). A window comes
-  forward for that only in the place of the one in front. A link pressed in a page
-  waits for a busy view too, since by its route alone it leads the program's first
-  pane away from what that shows. Each new press first opens the link that still
-  waits (`Windows::open_the_link_that_waits`), so none goes unopened and what is
-  pressed last is in front. A link that opens in the view over every screen stays
-  there, whatever pane is named after it.
+- **A link to an open item brings its tab forward.** On the desk a view can navigate its own
+  pane (`Here`). From elsewhere, or when the view asks for a pane in front (`Beside`), the desk
+  first looks for a pane of that program showing the item on that network. A link naming the
+  item itself finds it directly. Otherwise `Windows::ask_item_of` asks the program's view for
+  the item of the route (`host.items`), preferring a free view. The route still goes to the
+  chosen pane: two links to one item can lead to different places in it.
+  A new item coming from elsewhere takes a focused empty pane, a free root of its program, or
+  a new tab where the program is shown. `Beside` opens a new tab next to the asker. The pane
+  holds the item until its view reports what it shows. While no view has started, the route
+  stands for the item. A running view that names no item can still take an ordinary link in
+  its existing pane. A live call stays in its own view. A press with the secondary key held
+  keeps the reader in front and opens to the right instead. A page the app itself leads to, such
+  as a menu's row, is no link to an item: it takes the program's pane (`Windows::seat_page`).
+- **Sidebar rows open even while a view is busy.** A row opens by route ahead of a busy
+  view's answer. Each new press first opens any link still waiting for an answer, so no press
+  is lost. These early visits open a pane of their own rather than borrowing a root, so the
+  pane can give way if the answer names an item already open (`Windows::opened_ahead`). A pane that has arrived, is visible beside the one with
+  the keys, or has been sent on stays. Only the window in front can bring another forward.
 - **One scale of text sizes.** The app sets its own words on the scale every
   view is set on, the `design` crate's (`type_scale`): four sizes under a
   pointer, five under a finger, each on its own line height. A screen names what

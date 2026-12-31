@@ -108,20 +108,22 @@ pub(crate) fn least_width(network: &Network, program: &str) -> f32 {
 
 /// Which pane of a program an opening takes, when the desk has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Seat {
-    /// Any pane of the program: a route goes to its seat.
+pub(crate) enum Seat<'a> {
+    /// Any pane of the program, for a place with no item of its own.
     Any,
     /// Only a pane showing the program's root, with no item and no link in it or on its way there.
     Root,
+    /// A new item takes a root, never another item, and claims its tab before its view starts.
+    Item(&'a str),
 }
 
-impl Seat {
+impl Seat<'_> {
     pub(crate) fn takes(self, pane: &Pane, content: Content) -> bool {
         let shows_root = pane.item().is_none() & pane.showing.is_none();
         (pane.content == content)
             & match self {
                 Seat::Any => true,
-                Seat::Root => shows_root,
+                Seat::Root | Seat::Item(_) => shows_root,
             }
     }
 }
@@ -819,16 +821,27 @@ impl Layout {
         true
     }
 
-    pub(crate) fn open(&mut self, content: impl Into<Content>, seat: Seat) -> bool {
+    pub(crate) fn open(&mut self, content: impl Into<Content>, seat: Seat<'_>) -> bool {
         let content = content.into();
         if self.front_pane().is_some_and(Pane::is_empty) {
             self.load(content);
-            return true;
+        } else if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, content)) {
+            let changed = self.focus(index);
+            if !matches!(seat, Seat::Item(_)) {
+                return changed;
+            }
+        } else {
+            if let Seat::Item(_) = seat {
+                let mut places = self.tops().into_iter().chain(0..self.panes.len());
+                if let Some(index) = places.find(|&i| self.panes[i].content == content) {
+                    self.focus(index);
+                }
+            }
+            self.another(content);
         }
-        if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, content)) {
-            return self.focus(index);
+        if let Seat::Item(item) = seat {
+            self.panes[self.focused].opened_for = Some(item.to_owned());
         }
-        self.another(content);
         true
     }
 
@@ -1359,15 +1372,16 @@ impl Layout {
     pub(crate) fn names_what_it_opened(&mut self, instance: u64, item: String) {
         let mut panes = self.panes.iter_mut();
         let pane = panes.find(|pane| pane.instance == instance);
-        if let Some(opened_for) = pane.and_then(|pane| pane.opened_for.as_mut()) {
-            *opened_for = item;
+        if let Some(pane) = pane.filter(|pane| pane.opened_for.is_some()) {
+            pane.opened_for = (!item.is_empty()).then_some(item);
         }
     }
 
     pub(crate) fn set_item(&mut self, instance: u64, item: Option<String>) -> bool {
         let item = item.filter(|item| !item.is_empty());
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
-            Some(pane) if pane.awaits_item | (pane.item != item) => {
+            Some(pane) if pane.awaits_item | (pane.item != item) | pane.opened_for.is_some() => {
+                pane.opened_for = None;
                 if item.is_none() && pane.title.is_none() {
                     pane.name = Name::Settled;
                 }

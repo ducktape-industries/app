@@ -1,5 +1,4 @@
-//! A press on a row of the sidebar while the view that says which item the row names does something else. The row
-//! opens or comes to the front at once, and what the view says later changes no more than it has to.
+//! How a press finds the tab of an item while its view is free, busy, or still on its way.
 use super::{Entities, desk_of, floating_console, popped, turn, window_count};
 use crate::runtime::{
     WindowKey, follow_items_for_test, item_asks_for_test, seat_drawing_for_test,
@@ -87,6 +86,15 @@ impl Console {
         let link = format!("duck://{}/{route}", self.chat);
         self.app.windows.update(&mut self.native, |windows, cx| {
             windows.open_link(&windows.home().clone(), &link, Some(view), cx)
+        });
+        turn(&self.app, &mut self.native);
+    }
+
+    fn beside(&mut self, route: &str) {
+        let link = format!("duck://{}/{route}", self.chat);
+        let from = Some((self.chat, self.shows_room_1));
+        self.app.windows.update(&mut self.native, |windows, cx| {
+            windows.open_link_pane(&windows.home().clone(), &link, from, cx)
         });
         turn(&self.app, &mut self.native);
     }
@@ -245,34 +253,17 @@ fn the_row_pressed_last_is_in_front_and_no_press_is_lost(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_pane_opened_ahead_and_sent_on_stays_where_it_was_sent(cx: &mut TestAppContext) {
-    const PAGE: &str = "busy-sent-on-page";
     let mut console = Console::whose_view_is_busy("busy-sent-on", cx);
     let shows_room_1 = console.shows_room_1;
-    let desk = desk_of(&console.app, console.key, &console.native);
-    let page = desk.update(&mut console.native, |desk, cx| {
-        desk.another(PAGE, cx);
-        let instance_of = |desk: &crate::shell::entities::Desk, program| {
-            let mut panes = desk.get().panes.iter();
-            let at = panes.position(|pane| pane.program() == Some(program));
-            at.expect("its pane")
-        };
-        let at = instance_of(desk, console.chat);
-        let after_the_page = desk.take_out(at, cx).expect("the pane of room 1");
-        desk.take_in(after_the_page, cx);
-        let at = instance_of(desk, PAGE);
-        desk.focus(at, cx);
-        desk.get().panes[at].instance
-    });
-    turn(&console.app, &mut console.native);
     console.press("room/1/9");
     let opened = console.in_front();
-    console.press_in((PAGE, page), "room/2/5");
+    console.press_in((console.chat, opened), "room/2/5");
     console.press("room/3");
     let pressed_last = console.in_front();
     assert_eq!(console.sent_to(opened).as_deref(), Some("room/2/5"));
     console.view_says_the_item_of("room/1/9", "room/1");
     let (panes, in_front) = console.panes();
-    assert!(panes.contains(&opened), "the page's link went with it");
+    assert!(panes.contains(&opened), "its own link went with it");
     assert_eq!(in_front, Some(pressed_last));
     assert_eq!(console.sent_to(shows_room_1), None);
 }
@@ -312,4 +303,118 @@ fn a_pane_opened_ahead_in_a_window_of_its_own_takes_that_window_along(cx: &mut T
     console.view_says_the_item_of("room/1/9", "room/1");
     assert_eq!(window_count(&console.app, &console.native), 1);
     assert_eq!(console.panes(), (vec![shows_room_1], Some(shows_room_1)));
+}
+
+#[gpui_kit::test]
+fn a_link_from_elsewhere_leaves_the_open_item_and_reuses_the_tab_of_its_own(
+    cx: &mut TestAppContext,
+) {
+    let mut console = Console::with("other-program-link", cx);
+    let first = console.shows_room_1;
+    let from = ("other", 999);
+    console.press_in(from, "room/2/5");
+    console.view_says_the_item_of("room/2/5", "room/2");
+    let second = console.in_front();
+    assert_ne!(first, second);
+    assert_eq!(console.sent_to(first), None);
+    assert_eq!(console.sent_to(second).as_deref(), Some("room/2/5"));
+    console.press_in(from, "room/1");
+    assert_eq!(console.in_front(), first);
+    console.press_in(from, "room/2");
+    assert_eq!((console.count(), console.in_front()), (2, second));
+    console.press_in(from, "room/1/9");
+    console.view_says_the_item_of("room/1/9", "room/1");
+    assert_eq!((console.count(), console.in_front()), (2, first));
+    assert_eq!(console.sent_to(first).as_deref(), Some("room/1/9"));
+}
+
+#[gpui_kit::test]
+fn a_link_with_no_item_can_still_use_the_programs_pane(cx: &mut TestAppContext) {
+    let mut console = Console::with("no-link-item", cx);
+    console.press_in(("other", 999), "pick");
+    console.view_says_the_item_of("pick", "");
+    assert_eq!(console.count(), 1);
+    assert_eq!(
+        console.sent_to(console.shows_room_1).as_deref(),
+        Some("pick")
+    );
+}
+
+#[gpui_kit::test]
+fn beside_raises_the_tab_even_for_another_route_in_the_asking_tab(cx: &mut TestAppContext) {
+    let mut console = Console::with("beside-an-item", cx);
+    console.beside("room/2/5");
+    console.view_says_the_item_of("room/2/5", "room/2");
+    let second = console.in_front();
+    assert_ne!(second, console.shows_room_1);
+    console.press_in(("other", 999), "room/1");
+    console.beside("room/2/9");
+    console.view_says_the_item_of("room/2/9", "room/2");
+    assert_eq!((console.count(), console.in_front()), (2, second));
+    assert_eq!(console.sent_to(second).as_deref(), Some("room/2/9"));
+    console.beside("room/1/3");
+    console.view_says_the_item_of("room/1/3", "room/1");
+    assert_eq!(
+        (console.count(), console.in_front()),
+        (2, console.shows_room_1)
+    );
+    assert_eq!(
+        console.sent_to(console.shows_room_1).as_deref(),
+        Some("room/1/3")
+    );
+}
+
+#[gpui_kit::test]
+fn a_second_press_keeps_the_earlier_item_without_giving_it_the_keys_back(cx: &mut TestAppContext) {
+    let mut console = Console::with("two-linked-items", cx);
+    let from = ("other", 999);
+    console.press_in(from, "room/2/5");
+    console.press_in(from, "room/3/2");
+    let second = console.in_front();
+    assert_ne!(second, console.shows_room_1);
+    console.view_says_the_item_of("room/3/2", "room/3");
+    let third = console.in_front();
+    console.view_says_the_item_of("room/2/5", "room/2");
+    assert_eq!((console.count(), console.in_front()), (3, third));
+    console.press_in(from, "room/2");
+    assert_eq!(console.in_front(), second);
+}
+
+#[gpui_kit::test]
+fn beside_waits_for_the_busy_view_to_identify_its_own_item(cx: &mut TestAppContext) {
+    let mut console = Console::whose_view_is_busy("busy-beside", cx);
+    console.beside("room/1/3");
+    assert_eq!(console.count(), 1);
+    console.view_says_the_item_of("room/1/3", "room/1");
+    assert_eq!(
+        (console.count(), console.in_front()),
+        (1, console.shows_room_1)
+    );
+    assert_eq!(
+        console.sent_to(console.shows_room_1).as_deref(),
+        Some("room/1/3")
+    );
+}
+
+#[gpui_kit::test]
+fn a_late_item_name_does_not_close_a_root_that_was_already_open(cx: &mut TestAppContext) {
+    let mut console = Console::with("waiting-with-a-root", cx);
+    let desk = desk_of(&console.app, console.key, &console.native);
+    desk.update(&mut console.native, |desk, cx| {
+        desk.another(console.chat, cx)
+    });
+    let root = console.in_front();
+    console.press_in(("other", 999), "room/1/5");
+    console.press_in(("other", 999), "room/1");
+    assert_eq!(console.sent_to(root), None);
+    assert_eq!(console.count(), 3);
+    console.view_says_the_item_of("room/1/5", "room/1");
+    assert_eq!(
+        console.panes(),
+        (vec![console.shows_room_1, root], Some(console.shows_room_1))
+    );
+    assert_eq!(
+        console.sent_to(console.shows_room_1).as_deref(),
+        Some("room/1/5")
+    );
 }

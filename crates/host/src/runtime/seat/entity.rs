@@ -1411,7 +1411,7 @@ impl Seat {
     pub fn ask_item(&mut self, route: String, cx: &mut Context<Self>) -> crate::runtime::ItemAsked {
         let asked = match &mut lock(&self.mounted).slot {
             Slot::Ready(view) => view.ask_item(route),
-            _ => crate::runtime::ItemAsked::NoAsker,
+            _ => crate::runtime::ItemAsked::NotReady,
         };
         if let crate::runtime::ItemAsked::Asked(_) = asked {
             self.wake(cx);
