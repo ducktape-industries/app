@@ -693,6 +693,34 @@ pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
     })
 }
 
+pub fn for_site(
+    view: &Grantee,
+    site: &str,
+    uses: &InEach<Words>,
+    shows_the_screen: bool,
+) -> InEach<Card> {
+    let (screen, network) = (view.screen(), view.network());
+    InEach::made(|t| Card {
+        head: say!(
+            t,
+            let_site_use_your_named,
+            site = in_whole(site),
+            named = uses.said(t)
+        ),
+        body: match shows_the_screen {
+            true => say!(t, page_would_see_your_screen, screen, network),
+            false => say!(t, page_is_open_in_screen, screen, network),
+        },
+        facts: vec![
+            identifier(say!(t, program), view.program.clone()),
+            identifier(say!(t, network), network.to_owned()),
+        ],
+        refuse: Some(say!(t, dont_allow)),
+        verb: say!(t, allow),
+        ..Card::default()
+    })
+}
+
 pub fn sharing(view: &Grantee, sound: bool) -> InEach<Card> {
     InEach::made(|t| {
         let (head, body) = match sound {

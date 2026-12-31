@@ -46,7 +46,7 @@ pub use apps::{Itself, called};
 pub use card::{Hand, Question, card};
 pub use words::{
     Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
-    filled_field, identity_of, inviting, names_of, opening, outside_grant, sharing,
+    filled_field, for_site, identity_of, inviting, names_of, opening, outside_grant, sharing,
 };
 
 /// The request's end of its ask: what its task waits on for the person's

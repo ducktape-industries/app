@@ -76,11 +76,17 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
   pressed: a site's sign-in popup hands its answer back to the page. What the popup leaves for
   is told to the owner as the page's own. Any other new window opens in the page that asked for
   it, the popup's own in the popup.
-- What a page asks permission for (camera, microphone, screen, location, notifications and the
-  rest) is asked of the person in a bar over the page, and their answer is kept for the site in
-  the profile's `site-permissions.json` (`asks.rs`), one set for every page of the profile: a
-  site asking again for what was answered hears the same answer, in any of its tabs. A screen
-  share is never kept: it is asked each time.
+- What the site of a page wishes to use (camera, microphone, screen, location, notifications and
+  the rest) its owner puts to the person (`AsksThePerson`), one at a time: the page draws no
+  question itself, since whoever placed the page can draw over it. The ask is withdrawn as the
+  site takes it back, the page goes to another document or it closes. A yes is kept for the site
+  in the profile's `site-permissions.json` (`asks.rs`), one set for every page of the profile, but
+  for a screen share, which is asked each time, whatever was said to the last one. Any other no
+  holds in that page until it is closed, so a site can't go on asking. Chromium remembers none. It
+  hears a no as a dismissal, since it would keep a denial for good. It also counts how often a
+  site's prompts end without a yes, and past a few refuses that site for a week and tells nobody:
+  that count is taken back as a prompt ends and as a page loads, in a task of its own, since
+  Chromium counts only after it told of the end (`takes_back_what_chromium_counted`).
 - A web page's download (never an artifact's) saves to `~/Downloads` (`downloads.rs`), its
   progress drawn over the page's foot, and the file is shown in the file manager (Finder) once
   saved.
@@ -88,7 +94,7 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
   drop); the page's icon is downloaded through CEF and handed on as PNG in `PageState`; a page
   asking for fullscreen (a video's) fills only the area it is drawn in, never the app window, until
   the page leaves it or Escape is pressed: window fullscreen is the app's alone.
-- What it draws itself (the permission bar, the download line, a popup's frame, a refusal) is said in
+- What it draws itself (the download line, a popup's frame, a refusal) is said in
   the app's language (`ducktape-locale`) and drawn in the kit theme's colours.
 - A `duck://` address is answered by what the app hands `serve` (`scheme.rs`), never by the web.
 - `shutdown` after gpui returns: browsers closed, CEF turned until each has, then CEF. On macOS

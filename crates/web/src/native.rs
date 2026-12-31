@@ -169,7 +169,13 @@ impl EventEmitter<Leave> for Page {}
 impl EventEmitter<crate::SocketHeard> for Page {}
 
 impl Page {
-    pub fn new(url: &str, _profile: PathBuf, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        url: &str,
+        _profile: PathBuf,
+        _asks: crate::AsksThePerson,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         listen(cx);
         let id = NEXT.get();
         NEXT.set(id + 1);

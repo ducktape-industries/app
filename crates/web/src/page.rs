@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cef::{ImplBrowser as _, ImplBrowserHost as _, ImplFrame as _};
-use ducktape_locale::{Phrase, Tongue, Words};
+use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::{Leave, PageState};
+use crate::{AsksThePerson, Leave, PageState};
 
 /// The words of a bar the app lays over a page.
 fn in_a_bar<E: Styled>(bar: E) -> E {
@@ -60,7 +60,7 @@ pub(crate) struct Shared {
     pub(crate) finding: RefCell<String>,
     pub(crate) icon_url: RefCell<String>,
     pub(crate) fullscreen: Cell<bool>,
-    pub(crate) asks: RefCell<crate::asks::Asks>,
+    pub(crate) asks: crate::asks::Asks,
     /// The newest frame CEF painted, not yet shown.
     pub(crate) frames: crate::frame::Frames,
     pub(crate) popup: crate::frame::Frames,
@@ -99,7 +99,7 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub(crate) fn new(profile: PathBuf, url: &str, hidden: bool, scale: f32) -> Self {
-        let asks = RefCell::new(crate::asks::Asks::new(crate::answers(&profile)));
+        let asks = crate::asks::Asks::new(crate::answers(&profile));
         Self {
             browser: RefCell::default(),
             profile,
@@ -514,6 +514,8 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
 /// [`PageState`] as it changes; closed when dropped.
 pub struct Page {
     shared: Rc<Shared>,
+    asks_the_person: AsksThePerson,
+    asking: Option<(u64, Task<()>)>,
     /// The window its pane is in, as its owner says ([`Page::set_window`]).
     window: AnyWindowHandle,
     focus: FocusHandle,
@@ -554,7 +556,13 @@ impl Page {
     /// A page opening `url`, its cookies and cache in `profile`. Every
     /// profile directory sits in one parent, CEF's root cache, which the
     /// first page starts CEF with.
-    pub fn new(url: &str, profile: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        url: &str,
+        profile: PathBuf,
+        asks_the_person: AsksThePerson,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let root = profile.parent().unwrap_or(&profile).to_path_buf();
         crate::start(&root, cx);
         let shared = Rc::new(Shared::new(
@@ -563,12 +571,17 @@ impl Page {
             !window.is_visible(),
             window.scale_factor(),
         ));
-        let mut page = Self::drawing(shared, window, cx);
+        let mut page = Self::drawing(shared, asks_the_person, window, cx);
         page.load(url, cx);
         page
     }
 
-    fn drawing(shared: Rc<Shared>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn drawing(
+        shared: Rc<Shared>,
+        asks_the_person: AsksThePerson,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         if crate::refused().is_none() {
             crate::register(cx.weak_entity(), shared.clone());
         }
@@ -576,6 +589,8 @@ impl Page {
         let _in_window = Self::hears(&focus, window, cx);
         Self {
             shared,
+            asks_the_person,
+            asking: None,
             window: window.window_handle(),
             focus,
             shown: None,
@@ -907,8 +922,9 @@ impl Page {
     fn open(&self, opened: OpenedWindow, window: &mut Window, cx: &mut Context<Self>) -> Opened {
         let hidden = self.hidden_by_owner;
         let shared = opened.shared.clone();
+        let asks_the_person = self.asks_the_person.clone();
         let page = cx.new(|cx| {
-            let mut page = Page::drawing(shared, window, cx);
+            let mut page = Page::drawing(shared, asks_the_person, window, cx);
             page.set_hidden(hidden, cx);
             page
         });
@@ -978,9 +994,29 @@ impl Page {
             self.told = state.clone();
             cx.emit(state);
         }
+        self.puts_the_first_ask(cx);
         if self.shared.dirty.replace(false) {
             cx.notify();
         }
+    }
+
+    fn puts_the_first_ask(&mut self, cx: &mut Context<Self>) {
+        let first = self.shared.asks.first();
+        let put = self.asking.as_ref().map(|(id, _)| *id);
+        if first.as_ref().map(|(id, _)| *id) == put {
+            return;
+        }
+        self.asking = first.map(|(id, wish)| {
+            let answer = (self.asks_the_person)(wish);
+            let asking = cx.spawn(async move |page, cx| {
+                let answer = answer.await;
+                let _ = page.update(cx, |page, cx| {
+                    page.shared.asks.answer(id, answer);
+                    page.puts_the_first_ask(cx);
+                });
+            });
+            (id, asking)
+        });
     }
 
     pub(crate) fn settle(page: &WeakEntity<Self>, cx: &mut AsyncApp) {
@@ -1131,7 +1167,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
-        self.shared.asks.borrow_mut().refuse_all();
+        self.shared.asks.refuse_all();
         self.shared.close();
         if let Some(parked) = self.shared.opened_window.borrow_mut().take() {
             parked.shared.close();
@@ -1203,57 +1239,6 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         .bg(colors.overlay)
         .occlude()
         .child(pane)
-        .into_any_element()
-}
-
-fn ask_bar(asked: Words, cx: &mut Context<Page>) -> AnyElement {
-    let t = Tongue::of(cx).asking();
-    let colors = cx.theme().colors;
-    let answer = |id: &'static str, label: Words, allowed: bool| {
-        div()
-            .id(id)
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .focusable()
-            .cursor_pointer()
-            .px_2()
-            .when(allowed, |answer| {
-                answer
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.shared.asks.borrow_mut().answer(allowed);
-                cx.notify();
-            }))
-            .child(label)
-    };
-    let block = answer("web-ask-block", say!(t, block), false);
-    let allow = answer("web-ask-allow", say!(t, allow), true);
-    div()
-        .id("web-ask")
-        .role(Role::Status)
-        .aria_label(asked.clone())
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_2()
-        .py_1()
-        .map(in_a_bar)
-        .bg(colors.popover)
-        .text_color(colors.popover_foreground)
-        .border_b_1()
-        .border_color(colors.border)
-        .cursor_default()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(div().flex_1().min_w_0().child(asked))
-        .child(block)
-        .child(allow)
         .into_any_element()
 }
 
@@ -1398,8 +1383,6 @@ impl Render for Page {
         let title = self.shared.state.borrow().title.clone();
         let downloads = self.shared.downloads.borrow().rows().to_vec();
         let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
-        let asked = self.shared.asks.borrow().shown(t.asking());
-        let ask_bar = asked.map(|asked| ask_bar(asked, cx));
         // the context menu sits beside the page, not in it: the page's node
         // lists only the page's own tree to assistive technology, and keys
         // pressed in the menu do not bubble into the page
@@ -1506,7 +1489,6 @@ impl Render for Page {
                         .child(notice),
                 )
             })
-            .children(ask_bar)
             .children(download_bar);
         let opened = self.opened.as_ref().map(|opened| opened_pane(opened, cx));
         div()

@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 use super::consent;
 use crate::backend::{edit_prefs, read_prefs};
-use crate::locale::Phrase;
+use crate::locale::{InEach, Phrase, Words};
 
 const PREF: &str = "view_devices";
 
@@ -240,6 +240,18 @@ impl Asker {
         told.answer().await == Some(true)
     }
 
+    pub async fn ask_for_site(
+        &self,
+        site: &str,
+        uses: &InEach<Words>,
+        shows_the_screen: bool,
+    ) -> Option<bool> {
+        let words = consent::for_site(&self.view, site, uses, shows_the_screen);
+        let mut told = consent::queue_device_in(self.waiting, self.program, self.instance, words);
+        consent::moved();
+        told.answer().await
+    }
+
     pub async fn ask(&self, devices: &BTreeSet<Device>) -> bool {
         let moved = self.moved();
         if self.grants.holds(&self.view, devices) {
@@ -282,7 +294,8 @@ impl Asker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::locale::{InEach, Tongue};
+    use crate::locale::Tongue;
+    use consent::names_of;
     use futures::FutureExt as _;
 
     fn both() -> BTreeSet<Device> {
@@ -333,6 +346,28 @@ mod tests {
         assert_eq!(answer(true), Some(true));
         assert_eq!(asker.ask(&both()).now_or_never(), Some(true));
         assert!(consent::front().is_none());
+    }
+
+    #[test]
+    fn what_a_site_wishes_to_use_is_asked_on_a_card_that_goes_with_its_page() {
+        let asker = Asker::new("net#1", "huddle", 1);
+        let uses = InEach::made(|t| names_of(&[Device::Camera].into(), t));
+        let mut asked = Box::pin(asker.ask_for_site("meet.example", &uses, false));
+        assert_eq!(asked.as_mut().now_or_never(), None);
+        let (id, words) = consent::front().expect("the person is asked");
+        let words = words.said(Tongue::ENGLISH);
+        assert_eq!(words.head.as_str(), "Let meet.example use your camera?");
+        assert!(words.body.as_str().contains("open in Huddle"));
+        consent::answer(id, false);
+        assert_eq!(asked.now_or_never(), Some(Some(false)));
+        assert!(!asker.allows(Device::Camera), "the view's own is its own");
+        let mut asked = Box::pin(asker.ask_for_site("meet.example", &uses, true));
+        assert_eq!(asked.as_mut().now_or_never(), None);
+        let (_, words) = consent::front().expect("the person is asked");
+        let words = words.said(Tongue::ENGLISH);
+        assert!(words.body.as_str().contains("everything on your screen"));
+        drop(asked);
+        assert!(consent::front().is_none(), "its page is gone");
     }
 
     #[test]

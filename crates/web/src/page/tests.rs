@@ -10,6 +10,11 @@ use gpui_kit::{
 };
 
 use super::{Density, Tell, density, owns_wheel, rezoom, tell};
+use crate::AsksThePerson;
+
+fn asks_nobody() -> AsksThePerson {
+    Rc::new(|_| Box::pin(std::future::ready(None)))
+}
 
 struct Document {
     scroll: ScrollHandle,
@@ -128,7 +133,7 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur(cx: &mut TestAp
     ));
     let window = cx.add_window({
         let shared = shared.clone();
-        move |window, cx| super::Page::drawing(shared, window, cx)
+        move |window, cx| super::Page::drawing(shared, asks_nobody(), window, cx)
     });
     let page = window.root(cx).expect("the page in its window");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
@@ -170,7 +175,7 @@ fn a_popup_opens_as_the_page_is_told_and_no_draw_opens_it(cx: &mut TestAppContex
     ));
     let window = cx.add_window({
         let shared = shared.clone();
-        move |window, cx| super::Page::drawing(shared, window, cx)
+        move |window, cx| super::Page::drawing(shared, asks_nobody(), window, cx)
     });
     let page = window.root(cx).expect("the page in its window");
     let mut visual = VisualTestContext::from_window(window.into(), cx);
@@ -198,7 +203,7 @@ fn a_page_opened_before_the_engine_begins_waits_and_is_told_when_it_refuses(
     assert!(!again, "one engine, however many pages ask for it");
     let window = cx.add_window(|window, cx| {
         let shared = super::Shared::new(Default::default(), "about:blank", false, 1.);
-        super::Page::drawing(Rc::new(shared), window, cx)
+        super::Page::drawing(Rc::new(shared), asks_nobody(), window, cx)
     });
     let page = window.root(cx).expect("the page in its window");
     let told = Rc::new(RefCell::new(Vec::new()));
@@ -276,7 +281,7 @@ impl Read {
         let window = cx.add_window({
             let shared = shared.clone();
             move |window, cx| Owner {
-                page: cx.new(|cx| super::Page::drawing(shared, window, cx)),
+                page: cx.new(|cx| super::Page::drawing(shared, asks_nobody(), window, cx)),
                 draws,
                 rows: UniformListScrollHandle::new(),
             }

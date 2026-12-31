@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ducktape_web::{Leave, Loaded, Network, Page, PageState, Served};
+use ducktape_web::{AsksThePerson, Leave, Loaded, Network, Page, PageState, Served};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
     ParentElement as _, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window,
@@ -40,6 +40,7 @@ const SIGNED_IN: &str = "<!doctype html><meta charset=utf-8><title>signing in</t
 const LEAVING: &str = "<!doctype html><meta charset=utf-8><title>leaving</title><p>leaving</p><script>location.href = 'duck://duckpond-live/files/live/landing.html';</script>";
 const LEFT_FROM_POPUP: &str = "duck://duckpond-live/files/live/landing.html";
 const CLIPBOARD: &str = "<!doctype html><meta charset=utf-8><title>loading</title><input value=j988-copied style=\"position: fixed; inset: 0\"><script>const field = document.querySelector('input'); addEventListener('copy', () => { document.title = 'copied'; }); field.addEventListener('input', () => { document.title = 'pasted:' + field.value; }); new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });</script>";
+const ASKING: &str = "<!doctype html><meta charset=utf-8><title>loading</title><p>asking</p><script>navigator.permissions.query({ name: 'geolocation' }).then(async (status) => { const say = () => { document.title = 'geolocation:' + status.state; }; status.onchange = say; for (let asked = 0; asked < 3; asked += 1) { await new Promise((heard) => navigator.geolocation.getCurrentPosition(heard, heard)); } say(); });</script>";
 const COPIED: &str = "j988-copied";
 const PASTED: &str = "j988-pasted";
 
@@ -357,6 +358,10 @@ fn after(log: &Log, only: &str, shipped: bool) -> i32 {
     i32::from(!fenced)
 }
 
+fn has_a_screen() -> bool {
+    cfg!(target_os = "macos") | std::env::var_os("DISPLAY").is_some()
+}
+
 fn run(
     runner: &Path,
     ports: &str,
@@ -370,7 +375,6 @@ fn run(
         .map(|(_, port)| format!("http://public.test:{port}"))
         .collect();
     let mut args = vec![
-        "--ozone-platform=headless".to_owned(),
         "--host-resolver-rules=MAP public.test 127.0.0.1".to_owned(),
         format!(
             "--unsafely-treat-insecure-origin-as-secure={}",
@@ -379,6 +383,9 @@ fn run(
     ];
     if cfg!(target_os = "macos") {
         args.push("--use-mock-keychain".to_owned());
+    }
+    if !has_a_screen() {
+        args.push("--ozone-platform=headless".to_owned());
     }
     if !local_network_check {
         args.push("--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights".to_owned());
@@ -599,6 +606,7 @@ fn site_answer(mut stream: TcpStream) {
         Some("/signed-in") => ("200 OK", SIGNED_IN.to_owned()),
         Some("/leaving") => ("200 OK", LEAVING.to_owned()),
         Some("/clipboard") => ("200 OK", CLIPBOARD.to_owned()),
+        Some("/asking") => ("200 OK", ASKING.to_owned()),
         _ => ("404 Not Found", String::new()),
     };
     let reply = format!(
@@ -607,6 +615,10 @@ fn site_answer(mut stream: TcpStream) {
     );
     let _ = stream.write_all(reply.as_bytes());
     let _ = stream.shutdown(Shutdown::Write);
+}
+
+fn refuses() -> AsksThePerson {
+    Rc::new(|_| Box::pin(std::future::ready(None)))
 }
 
 fn pasteboard() -> String {
@@ -702,11 +714,19 @@ impl Run {
     }
 
     fn open(&mut self, url: &str) -> (WindowHandle<Page>, Entity<Page>) {
+        self.open_asking(url, refuses())
+    }
+
+    fn open_asking(
+        &mut self,
+        url: &str,
+        asks: AsksThePerson,
+    ) -> (WindowHandle<Page>, Entity<Page>) {
         let profile = self.profile.clone();
         let address = url.to_owned();
         let window = self
             .cx
-            .add_window(move |window, cx| Page::new(&address, profile, window, cx));
+            .add_window(move |window, cx| Page::new(&address, profile, asks, window, cx));
         let page = window.root(&mut self.cx).expect("the page in its window");
         self.watch(&page);
         (window, page)
@@ -892,7 +912,15 @@ impl Run {
         let kept = Rc::new(Cell::new(None));
         let window = self.cx.add_window(move |window, cx| {
             let told = kept.clone();
-            let page = cx.new(|cx| Page::new(&format!("{SITE}outline.html"), profile, window, cx));
+            let page = cx.new(|cx| {
+                Page::new(
+                    &format!("{SITE}outline.html"),
+                    profile,
+                    refuses(),
+                    window,
+                    cx,
+                )
+            });
             cx.subscribe(&page, move |_, _, state: &PageState, cx| {
                 if told.replace(state.height) != state.height {
                     cx.notify();
@@ -1097,6 +1125,47 @@ impl Run {
         verdict.say();
         self.close(window.into());
         verdict
+    }
+
+    fn asking(&mut self, port: u16) -> Verdict {
+        println!("live asking: opens");
+        let (refused, wished_once) = self.asks_three_times(port, false);
+        let (title, wished_again) = self.asks_three_times(port, true);
+        let site = [format!("127.0.0.1:{port}")];
+        let is_remembered = (refused == "geolocation:prompt") & (wished_once == site);
+        let is_forgotten = (title == "geolocation:granted") & (wished_again == site);
+        let missing = (!(is_remembered & is_forgotten)).then(|| {
+            format!(
+                "a page that asks three times puts it once and hears one no: {refused} {wished_once:?}; \
+                 the next page of the site is asked for anew: {wished_again:?}"
+            )
+        });
+        let verdict = Verdict {
+            case: "asking",
+            title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        verdict
+    }
+
+    fn asks_three_times(&mut self, port: u16, allowed: bool) -> (String, Vec<String>) {
+        let wished = Rc::new(RefCell::new(Vec::new()));
+        let put = wished.clone();
+        let answers: AsksThePerson = Rc::new(move |wish| {
+            put.borrow_mut().push(wish.site);
+            Box::pin(std::future::ready(Some(allowed)))
+        });
+        let (window, page) = self.open_asking(&format!("http://127.0.0.1:{port}/asking"), answers);
+        self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
+        self.refusal = None;
+        self.until(&page, |run| {
+            run.state(&page).title.starts_with("geolocation:") || run.refusal.is_some()
+        });
+        let title = self.state(&page).title;
+        self.close(window.into());
+        (title, wished.take())
     }
 
     fn clipboard(&mut self, port: u16) -> Verdict {
@@ -1397,6 +1466,11 @@ fn every_case(mut run: Run, root: &Path) -> i32 {
     }
     if chosen("popup-leaves") {
         verdicts.push(run.popup_leaves(port));
+    }
+    match (chosen("asking"), has_a_screen()) {
+        (true, true) => verdicts.push(run.asking(port)),
+        (true, false) => println!("live asking: left out: Chromium refuses all where no screen is"),
+        (false, _) => {}
     }
     if cfg!(target_os = "macos") && chosen("clipboard") {
         verdicts.push(run.clipboard(port));

@@ -60,7 +60,7 @@ pub use page::Page;
 #[cfg(feature = "cef")]
 pub use scheme::serve;
 pub use served::{Answer, Network, SCHEME, Served};
-pub use state::{Found, Heard, Leave, Loaded, PageState, SocketHeard};
+pub use state::{AsksThePerson, Found, Heard, Leave, Loaded, PageState, SocketHeard, Wish};
 
 /// What this build's pages do beyond loading, going back and forward, reloading and stopping.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

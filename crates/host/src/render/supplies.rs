@@ -15,7 +15,7 @@ pub(super) struct Supplies {
     pub(super) reader: Option<crate::runtime::pictures::PictureReader>,
     pub(super) code: Option<crate::runtime::code::CodeReader>,
     pub(super) live: Option<crate::runtime::HostLive>,
-    #[cfg(feature = "av")]
+    #[cfg(any(feature = "av", feature = "web"))]
     pub(super) asker: Option<crate::runtime::devices::Asker>,
     #[cfg(feature = "av")]
     pub(super) holds: Option<Holds>,

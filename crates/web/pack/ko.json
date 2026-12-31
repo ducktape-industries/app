@@ -1,12 +1,4 @@
 {
-  "allow": [
-    "Allow",
-    "허용"
-  ],
-  "another_permission": [
-    "another permission",
-    "다른 권한"
-  ],
   "artifact_opens_another_address_only": [
     "An artifact opens another address only when you click a link to it; not {url}",
     "아티팩트는 링크를 눌렀을 때만 다른 주소를 엽니다: {url}"
@@ -18,10 +10,6 @@
   "back": [
     "Back",
     "뒤로"
-  ],
-  "block": [
-    "Block",
-    "차단"
   ],
   "camera": [
     "camera",
@@ -79,13 +67,13 @@
     "Only http, https and duck pages open here; not {url}",
     "http, https, duck 주소만 열 수 있습니다: {url}"
   ],
+  "other_device_features": [
+    "other device features",
+    "다른 기기 기능"
+  ],
   "paste": [
     "Paste",
     "붙여넣기"
-  ],
-  "permission": [
-    "a permission",
-    "권한"
   ],
   "print": [
     "Print…",
@@ -118,10 +106,6 @@
   "show_in_folder": [
     "Show in folder",
     "폴더에서 보기"
-  ],
-  "site_asks_to_use_your": [
-    "{site} asks to use your {words}",
-    "{site}에서 {words} 사용을 허용할까요?"
   ],
   "web_view_did_not_start": [
     "The web view did not start (CEF exit code {code}).",

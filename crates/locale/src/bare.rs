@@ -9,23 +9,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// What draws a dialog, a sheet or a bar that waits for an answer.
-const ASKS: [&str; 5] = [
+const ASKS: [&str; 4] = [
     "Role::Dialog",
     "Role::AlertDialog",
     "sheet::title(",
     "t: Tongue,\n) -> Sheet {",
-    "asks.borrow_mut().answer(",
 ];
 /// What says a yes in the app's own words alone: a [`crate::Tongue::asking`], or a card said in each language the app
 /// brings.
 const IN_ITS_OWN_WORDS: [&str; 2] = [".asking()", "consent::card("];
 /// The dialogs and sheets that ask for no yes: a menu, a list, a page, an address to type.
-const ASKS_FOR_NO_YES: [&str; 9] = [
+const ASKS_FOR_NO_YES: [&str; 10] = [
     "crates/host/src/render/accessibility.rs",
     "crates/phone/src/shell/leads_in.rs",
     "crates/phone/src/shell/networks.rs",
     "crates/phone/src/shell/sheet.rs",
+    "crates/web/src/page.rs",
     "src/shell/layers/chrome.rs",
     "src/shell/layers/chrome/bell.rs",
     "src/shell/layers/chrome/menus.rs",

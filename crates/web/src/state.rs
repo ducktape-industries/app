@@ -1,4 +1,19 @@
 //! Where a page is and what it asks of its owner, whichever engine draws it.
+use ducktape_locale::{InEach, Words};
+use futures::future::LocalBoxFuture;
+use std::rc::Rc;
+
+/// What a site a page shows wishes to use of the person's, named as a sentence names it. The screen is all of it, and
+/// asked each time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wish {
+    pub site: String,
+    pub uses: InEach<Words>,
+    pub shows_the_screen: bool,
+}
+
+/// Puts a wish to the person while the future lives, and answers what they said; none where nobody could.
+pub type AsksThePerson = Rc<dyn Fn(Wish) -> LocalBoxFuture<'static, Option<bool>>>;
 
 /// Where a page is: what an address bar, a title and the back, forward and
 /// stop buttons show. A [`crate::Page`] emits it whenever any of it changes.

@@ -711,6 +711,10 @@
     "Let {screen} use your {named}?",
     "{screen} 화면에서 {named} 사용을 허용할까요?"
   ],
+  "let_site_use_your_named": [
+    "Let {site} use your {named}?",
+    "{site}에서 {named} 사용을 허용할까요?"
+  ],
   "let_this_device_approve_as_you": [
     "let this device approve as you",
     "이 기기에서 내 계정으로 승인 허용"
@@ -1094,6 +1098,14 @@
   "other_computers_run_than_ones": [
     "Other computers run {network} than the ones this {device} knows, so nothing was opened. Ask someone on {network}. If all of its computers were replaced, forget {network} on this {device}, then open a new invite link from them.",
     "{network} 네트워크를 운영하는 컴퓨터가 이 {device}에 저장된 정보와 달라 연결하지 않았습니다. {network} 구성원에게 확인하세요. 컴퓨터가 모두 교체됐다면 이 {device}의 목록에서 {network} 네트워크를 지운 뒤 그 구성원에게 새 초대 링크를 받아 여세요."
+  ],
+  "page_is_open_in_screen": [
+    "This page is open in {screen}, a screen {network} sends to this device. Allow it once and you aren't asked for it again there.",
+    "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 한 번 허용하면 이 화면에서는 다시 묻지 않습니다."
+  ],
+  "page_would_see_your_screen": [
+    "This page is open in {screen}, a screen {network} sends to this device. It would see everything on your screen, including other windows and notifications. You are asked each time.",
+    "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 다른 창과 알림을 포함해 화면에 보이는 모든 것을 볼 수 있습니다. 공유할 때마다 다시 묻습니다."
   ],
   "passkey_step_cancelled": [
     "Passkey step cancelled",

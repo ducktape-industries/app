@@ -396,8 +396,8 @@ impl ViewTree {
         let key = (self.authored_path.clone(), opens);
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
-            let profile = self.supplies.web_profile.clone()?;
-            let piece = open(address, on_state, follows, profile, path, window, cx);
+            let supplies = &self.supplies;
+            let piece = open(address, on_state, follows, supplies, path, window, cx)?;
             let hidden = self.webs.out_of_sight;
             piece
                 .page
@@ -483,15 +483,17 @@ fn open(
     address: &str,
     on_state: Option<u32>,
     follows: bool,
-    profile: std::path::PathBuf,
+    supplies: &supplies::Supplies,
     path: AuthoredPath,
     window: &mut Window,
     cx: &mut Context<ViewTree>,
-) -> Piece {
+) -> Option<Piece> {
+    let profile = supplies.web_profile.clone()?;
+    let asks = asks_the_person(supplies.asker.clone());
     serve_the_network();
     let held =
         std::cell::RefCell::new((address.to_owned(), crate::runtime::artifact::hold(address)));
-    let page = cx.new(|cx| ducktape_web::Page::new(address, profile, window, cx));
+    let page = cx.new(|cx| ducktape_web::Page::new(address, profile, asks, window, cx));
     let route = std::rc::Rc::new(std::cell::Cell::new(on_state));
     let height = std::rc::Rc::new(std::cell::Cell::new(None));
     let answered = std::cell::Cell::new(false);
@@ -544,7 +546,7 @@ fn open(
         true => reloading(address, &page, cx),
         false => None,
     };
-    Piece {
+    Some(Piece {
         page,
         on_state: route,
         on_socket,
@@ -554,7 +556,22 @@ fn open(
         _sockets: sockets,
         _leave: leave,
         _follow: follow,
-    }
+    })
+}
+
+#[cfg(feature = "web")]
+fn asks_the_person(asker: Option<crate::runtime::devices::Asker>) -> ducktape_web::AsksThePerson {
+    use futures::FutureExt as _;
+    std::rc::Rc::new(move |wish| {
+        let asker = asker.clone();
+        async move {
+            let (uses, shows_the_screen) = (&wish.uses, wish.shows_the_screen);
+            asker?
+                .ask_for_site(&wish.site, uses, shows_the_screen)
+                .await
+        }
+        .boxed_local()
+    })
 }
 
 #[cfg(feature = "web")]

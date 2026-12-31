@@ -649,8 +649,11 @@ wrap_load_handler! {
             self.shared.tell();
         }
 
-        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            takes_back_what_chromium_counted(browser, frame.as_deref());
             if let Some(frame) = frame.filter(|frame| frame.is_main() == 1) {
+                self.shared.asks.refuse_all();
+                self.shared.tell();
                 crate::zoom::tell(frame, self.shared.app_zoom.get());
                 self.shared.zoom(true);
             }
@@ -929,7 +932,7 @@ wrap_permission_handler! {
             let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
             let kinds = crate::asks::of_media(requested_permissions);
             let callback = crate::asks::Callback::Media(callback.clone(), requested_permissions);
-            self.shared.asks.borrow_mut().ask(site, kinds, callback);
+            self.shared.asks.ask(site, kinds, callback);
             self.shared.tell();
             1
         }
@@ -948,19 +951,45 @@ wrap_permission_handler! {
             let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
             let kinds = crate::asks::of_prompt(requested_permissions);
             let callback = crate::asks::Callback::Prompt(prompt_id, callback.clone());
-            self.shared.asks.borrow_mut().ask(site, kinds, callback);
+            self.shared.asks.ask(site, kinds, callback);
             self.shared.tell();
             1
         }
 
         fn on_dismiss_permission_prompt(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             prompt_id: u64,
             _result: PermissionRequestResult,
         ) {
-            self.shared.asks.borrow_mut().dismissed(prompt_id);
+            self.shared.asks.dismissed(prompt_id);
             self.shared.tell();
+            let page = browser.as_ref().and_then(|browser| browser.main_frame());
+            takes_back_what_chromium_counted(browser, page.as_ref());
+        }
+    }
+}
+
+fn takes_back_what_chromium_counted(browser: Option<&mut Browser>, frame: Option<&Frame>) {
+    let host = browser.and_then(|browser| browser.host());
+    let context = host.and_then(|host| host.request_context());
+    if let (Some(context), Some(frame)) = (context, frame) {
+        let site = CefString::from(&frame.url()).to_string();
+        post_task(ThreadId::UI, Some(&mut Uncounted::new(context, site)));
+    }
+}
+
+wrap_task! {
+    struct Uncounted {
+        context: RequestContext,
+        site: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let counted = ContentSettingTypes::PERMISSION_AUTOBLOCKER_DATA;
+            let site = self.site.as_str().into();
+            self.context.set_website_setting(Some(&site), None, counted, None);
         }
     }
 }

@@ -661,11 +661,11 @@ impl ViewTree {
         press: Option<Press>,
     ) -> Self {
         self.set_press(press);
-        #[cfg(feature = "av")]
+        #[cfg(any(feature = "av", feature = "web"))]
         {
             self.supplies.asker = Some(asker);
         }
-        #[cfg(not(feature = "av"))]
+        #[cfg(not(any(feature = "av", feature = "web")))]
         let _ = asker;
         self
     }

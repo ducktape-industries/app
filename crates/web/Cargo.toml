@@ -56,7 +56,7 @@ cef = [
     "dep:gpui_platform_apple",
     "dep:log",
 ]
-native = ["dep:gpui-kit", "dep:futures", "dep:url"]
+native = ["dep:gpui-kit", "dep:futures", "dep:url", "dep:ducktape-locale"]
 
 [[bin]]
 name = "ducktape-web-helper"

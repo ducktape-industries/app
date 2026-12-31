@@ -24,17 +24,13 @@
     "web_views_framework_is_not": "The web view's framework is not beside the app."
   },
   "no_network_may_word": {
-    "allow": "Allow",
-    "another_permission": "another permission",
-    "block": "Block",
     "camera": "camera",
     "clipboard": "clipboard",
     "listed_and_last": "{listed} and {last}",
     "location": "location",
     "microphone": "microphone",
     "notifications": "notifications",
-    "permission": "a permission",
-    "screen": "screen",
-    "site_asks_to_use_your": "{site} asks to use your {words}"
+    "other_device_features": "other device features",
+    "screen": "screen"
   }
 }
