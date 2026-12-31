@@ -1553,9 +1553,10 @@ halo pairs with it, so the way in never waits for a name. It is kept for the
 session alone. Otherwise the words name the network.
 
 They stand beside the bar's dot and in the phone's header. In the sidebar's head
-the words beside the network's name open them over the foot of the rows, and a
-cross puts them away; what a look-up found out stands there by itself. No row and
-no window moves for them. The sidebar and the bar's dot say too what becomes
+a turning mark beside the network's name opens them over the foot of the rows,
+and a cross puts them away; what a look-up found out stands there by itself.
+Words stand by the mark only where they are a word or two ("Reconnecting", "No
+reply"), so the name keeps its room. No row and no window moves for them. The sidebar and the bar's dot say too what becomes
 meanwhile of what a person writes (`Silence::meanwhile`): what this device has
 not sent yet, and no more, since a write on its way may have arrived. A view asks
 for them as `host.network_away`, none while the node answers: an empty pane says

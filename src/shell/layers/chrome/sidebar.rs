@@ -259,7 +259,10 @@ impl Chrome {
                 let circle = loading_circle(px(TURNING), ink.muted);
                 let said = match &link {
                     Link::Down(down) => Some(away_in_words(Some(down.state(t)), &ink, t)),
-                    Link::Away(silence) => Some(away_in_words(silence.in_short(t), &ink, t)),
+                    Link::Away(Silence::Unexplained) => Some(away_in_words(None, &ink, t)),
+                    Link::Away(silence) => {
+                        (silence.in_short(t)).map(|said| away_in_words(Some(said), &ink, t))
+                    }
                     _ => None,
                 };
                 let away = (div().flex().flex_shrink_0().items_center().gap(px(6.)))

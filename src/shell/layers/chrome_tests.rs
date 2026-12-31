@@ -434,7 +434,12 @@ fn a_node_away_is_said_in_words_and_only_where_the_desk_does_not_say_it(cx: &mut
     let (app, _, _, mut native) = console(cx);
     let in_words = |native: &mut VisualTestContext| {
         let shown = ids(&native.update(draw));
-        shown.iter().any(|id| id.ends_with("rail-away"))
+        let says = |id: &String| {
+            ["rail-away", "sidebar/silence"]
+                .iter()
+                .any(|at| id.ends_with(at))
+        };
+        shown.iter().any(says)
     };
     for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
         draw_as(&app, layout, &mut native);
@@ -452,6 +457,12 @@ fn a_node_away_is_said_in_words_and_only_where_the_desk_does_not_say_it(cx: &mut
         assert_eq!(times_away_is_said(&mut native), 1, "{layout:?}");
         assert!(!in_words(&mut native), "{layout:?} says it twice");
     }
+    draw_as(&app, DrawnLayout::Sidebar, &mut native);
+    listed(&app, Roster::listing(&["chrome-away"]), &mut native);
+    linked(&app, Link::Away(Silence::Barred), &mut native);
+    let shown = ids(&native.update(draw));
+    let beside_the_name = shown.iter().any(|id| id.ends_with("rail-away"));
+    assert!(!beside_the_name, "the name is squeezed out: {shown:?}");
 }
 
 /// The line between two panes moves the desk (`Desk::move_line`, one notify)
