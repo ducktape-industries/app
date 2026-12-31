@@ -5,7 +5,7 @@
 //! out and mounts it. A program without the section has no view, which is
 //! the network's fact, not a failure. The programs role also lists view-only
 //! entries: a name and a blob that is the view itself, with no program
-//! behind it (Explorer); they follow the programs.
+//! behind it; they follow the programs.
 //!
 //! A program's NOTIFIER, the headless half that decides its notices, rides
 //! in its view's module (the view's `ducktape.notify.manifest` section,

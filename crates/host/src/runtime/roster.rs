@@ -3068,7 +3068,7 @@ mod rail_tests {
         let view = abi::BlobId::Sha256([7; 32]);
         let roster = Roster::default();
         roster.lock().push(crate::backend::views::Program {
-            name: "explorer".into(),
+            name: "studio/events".into(),
             code: view,
             bare: true,
         });
@@ -3077,16 +3077,27 @@ mod rail_tests {
             network
                 .rail(&roster)
                 .iter()
-                .any(|row| row.program == "explorer")
+                .any(|row| row.program == "studio/events")
         );
         assert_eq!(
-            network.parse_link(&roster, "duck://explorer"),
+            network.parse_link(&roster, "duck://events"),
             Link::View {
-                program: "explorer",
+                program: "studio/events",
                 route: None
             }
         );
-        assert_eq!(roster.code("explorer"), Some((view, true)));
+        assert_eq!(roster.code("studio/events"), Some((view, true)));
+        let link = "duck://events/block/7";
+        assert_eq!(
+            network.parse_link(&roster, link),
+            Link::View {
+                program: "studio/events",
+                route: Some("block/7".into())
+            }
+        );
+        roster.lock().clear();
+        assert_eq!(network.parse_link(&roster, "duck://events"), Link::Unknown);
+        assert_eq!(network.parse_link(&roster, link), Link::Unknown);
     }
 }
 

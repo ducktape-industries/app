@@ -1274,14 +1274,14 @@ mod tests {
         stack.push("chat");
         stack.pick(Tab::Home, now);
         stack.push("forge");
-        stack.push("explorer");
+        stack.push("events");
         stack.trim();
         let open: Vec<_> = stack.open().iter().map(|it| it.program).collect();
-        assert_eq!(open, ["explorer", "forge"]);
+        assert_eq!(open, ["events", "forge"]);
         let forge = stack.instance("forge").expect("forge is open");
         stack.close(forge);
         assert_eq!(stack.instance("forge"), None);
-        assert_eq!(stack.top(), Some("explorer"));
+        assert_eq!(stack.top(), Some("events"));
         stack.clear();
         assert!(stack.open().is_empty());
         assert_eq!(stack.top(), None);
