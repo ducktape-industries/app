@@ -566,9 +566,17 @@ fn asks_the_person(asker: Option<crate::runtime::devices::Asker>) -> ducktape_we
         let asker = asker.clone();
         async move {
             let (uses, shows_the_screen) = (&wish.uses, wish.shows_the_screen);
-            asker?
-                .ask_for_site(&wish.site, uses, shows_the_screen)
-                .await
+            let asker = asker?;
+            match &wish.asking {
+                ducktape_web::Asking::Site(site) => {
+                    asker.ask_for_site(site, uses, shows_the_screen).await
+                }
+                ducktape_web::Asking::Document(address) => {
+                    asker
+                        .ask_for_document(address, uses, shows_the_screen)
+                        .await
+                }
+            }
         }
         .boxed_local()
     })

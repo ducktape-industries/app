@@ -3,11 +3,20 @@ use ducktape_locale::{InEach, Words};
 use futures::future::LocalBoxFuture;
 use std::rc::Rc;
 
-/// What a site a page shows wishes to use of the person's, named as a sentence names it. The screen is all of it, and
-/// asked each time.
+/// Who wishes to use something, as the page's owner names it to the person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asking {
+    /// A site of the web, by the host in its address. A yes holds for all of it.
+    Site(String),
+    /// One document of a network, by the address it was loaded from. A yes holds for it alone, while it is open.
+    Document(String),
+}
+
+/// What a page wishes to use of the person's, named as a sentence names it. The screen is all of it, and asked each
+/// time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wish {
-    pub site: String,
+    pub asking: Asking,
     pub uses: InEach<Words>,
     pub shows_the_screen: bool,
 }

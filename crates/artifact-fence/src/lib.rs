@@ -11,6 +11,12 @@ pub use webkit::webkit_content_rules;
 
 pub const CONTENT_SECURITY_POLICY: &str = "default-src duck: data: blob: 'unsafe-inline'; script-src duck: data: blob: 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com; worker-src duck: data: blob:; object-src 'none'";
 
+const FRAMED: &str = "sandbox allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock allow-top-navigation-by-user-activation";
+
+pub fn framed_policy() -> String {
+    format!("{CONTENT_SECURITY_POLICY}; {FRAMED}")
+}
+
 /// [`CONTENT_SECURITY_POLICY`] where an artifact is served from an origin of its own: `'self'` for `duck:`.
 pub fn origin_policy() -> String {
     CONTENT_SECURITY_POLICY.replace("duck:", "'self'")

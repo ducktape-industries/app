@@ -1,8 +1,8 @@
-//! What a page's site wishes to use (camera, microphone, screen, location, notifications and the
-//! rest CEF asks for), one at a time for the page's owner to put to the person, each yes kept for
-//! the site in the page's profile, and each no while the page is open.
+//! What a page wishes to use (camera, microphone, screen, location, notifications and the rest CEF
+//! asks for), one at a time for its owner to put to the person: a site's yes is kept in the page's
+//! profile, a network document's while that document is open, and each no while the page is.
 
-use crate::Wish;
+use crate::{Asking, Wish};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,9 +29,11 @@ pub(crate) enum Kind {
     Other(u32),
 }
 
+const UNNAMED: Kind = Kind::Other(0);
+
 impl Kind {
     fn kept(self) -> bool {
-        !matches!(self, Kind::Screen)
+        !matches!(self, Kind::Screen | UNNAMED)
     }
 
     fn key(self) -> String {
@@ -71,7 +73,10 @@ fn kinds_of(bits: u32, named: &[(u32, Kind)]) -> Vec<Kind> {
         .collect();
     kinds.sort();
     kinds.dedup();
-    kinds
+    match kinds.is_empty() {
+        true => vec![UNNAMED],
+        false => kinds,
+    }
 }
 
 pub(crate) fn of_media(bits: u32) -> Vec<Kind> {
@@ -176,19 +181,85 @@ impl Answers {
     }
 }
 
-/// The asks of one page that wait, oldest first, what the person refused it, and its profile's answers. CEF tells
-/// of a prompt it let go (`dismissed`) while it hears the answer to it, so none of it is borrowed as one hears.
+/// The document a page shows, by the address it was loaded from, whatever address it gives itself since, and what the
+/// person allowed it.
+#[derive(Default)]
+pub(crate) struct Document {
+    address: String,
+    allowed: BTreeSet<Kind>,
+}
+
+impl Document {
+    fn decided(&self, site: &str, kinds: &[Kind]) -> Option<bool> {
+        let all = kinds.iter().all(|kind| self.allowed.contains(kind));
+        match crate::scheme::ours(site) {
+            true => all.then_some(true),
+            false => Some(false),
+        }
+    }
+}
+
+/// Whom a yes is for, and how long it holds.
+pub(crate) enum Yeses {
+    /// A site of the web: every page of it in the profile, from then on.
+    OfASite(Rc<RefCell<Answers>>),
+    /// A document of a network. Chromium takes all of them for one site, whoever put each there, so a yes is for the
+    /// open one alone, until another is loaded.
+    OfTheDocument(RefCell<Document>),
+}
+
+impl Yeses {
+    pub(crate) fn of_the_document() -> Self {
+        Yeses::OfTheDocument(RefCell::default())
+    }
+
+    fn decided(&self, site: &str, kinds: &[Kind]) -> Option<bool> {
+        match self {
+            Yeses::OfASite(answers) => answers.borrow().decided(site, kinds),
+            Yeses::OfTheDocument(document) => document.borrow().decided(site, kinds),
+        }
+    }
+
+    fn allow(&self, site: &str, kinds: &[Kind]) {
+        match self {
+            Yeses::OfASite(answers) => answers.borrow_mut().allow(site, kinds),
+            Yeses::OfTheDocument(document) => {
+                let kept = kinds.iter().copied().filter(|kind| kind.kept());
+                document.borrow_mut().allowed.extend(kept);
+            }
+        }
+    }
+
+    fn loaded(&self, address: &str) {
+        if let Yeses::OfTheDocument(document) = self {
+            document.replace(Document {
+                address: address.to_owned(),
+                ..Document::default()
+            });
+        }
+    }
+
+    fn asking(&self, site: &str) -> Asking {
+        match self {
+            Yeses::OfASite(_) => Asking::Site(shown_site(site).to_owned()),
+            Yeses::OfTheDocument(document) => Asking::Document(document.borrow().address.clone()),
+        }
+    }
+}
+
+/// The asks of one page that wait, oldest first, what the person refused it, and what they allowed. CEF tells of a
+/// prompt it let go (`dismissed`) while it hears the answer to it, so none of it is borrowed as one hears.
 pub(crate) struct Asks<H = Callback> {
-    answers: Rc<RefCell<Answers>>,
+    yeses: Yeses,
     refused: RefCell<BTreeSet<(String, Kind)>>,
     waiting: RefCell<Vec<Ask<H>>>,
     asked: Cell<u64>,
 }
 
 impl<H: Hears> Asks<H> {
-    pub(crate) fn new(answers: Rc<RefCell<Answers>>) -> Self {
+    pub(crate) fn new(yeses: Yeses) -> Self {
         Asks {
-            answers,
+            yeses,
             refused: RefCell::default(),
             waiting: RefCell::default(),
             asked: Cell::new(0),
@@ -200,7 +271,7 @@ impl<H: Hears> Asks<H> {
         let is_refused = |kind: &Kind| refused.contains(&(site.to_owned(), *kind));
         match kinds.iter().any(is_refused) {
             true => Some(false),
-            false => self.answers.borrow().decided(site, kinds),
+            false => self.yeses.decided(site, kinds),
         }
     }
 
@@ -222,7 +293,7 @@ impl<H: Hears> Asks<H> {
         let waiting = self.waiting.borrow();
         let ask = waiting.first()?;
         let wish = Wish {
-            site: shown_site(&ask.site).to_owned(),
+            asking: self.yeses.asking(&ask.site),
             uses: InEach::made(|t| named(&ask.kinds, t)),
             shows_the_screen: ask.kinds.contains(&Kind::Screen),
         };
@@ -236,7 +307,7 @@ impl<H: Hears> Asks<H> {
         };
         let ask = self.waiting.borrow_mut().remove(at);
         match answer {
-            Some(true) => self.answers.borrow_mut().allow(&ask.site, &ask.kinds),
+            Some(true) => self.yeses.allow(&ask.site, &ask.kinds),
             Some(false) => {
                 let kept = ask.kinds.iter().filter(|kind| kind.kept());
                 let kept = kept.map(|kind| (ask.site.clone(), *kind));
@@ -264,6 +335,11 @@ impl<H: Hears> Asks<H> {
     pub(crate) fn dismissed(&self, prompt: u64) {
         let is_it = |ask: &Ask<H>| ask.hears.prompt() == Some(prompt);
         self.waiting.borrow_mut().retain(|ask| !is_it(ask));
+    }
+
+    pub(crate) fn loaded(&self, address: &str) {
+        self.refuse_all();
+        self.yeses.loaded(address);
     }
 
     pub(crate) fn refuse_all(&self) {
@@ -302,6 +378,7 @@ mod tests {
             of_prompt(256 | 32768 | 64),
             [Kind::Location, Kind::Notifications, Kind::Other(64)]
         );
+        assert_eq!(of_prompt(0), [UNNAMED], "no bit is no yes");
     }
 
     fn unkept() -> Answers {
@@ -309,6 +386,11 @@ mod tests {
             path: PathBuf::new(),
             by_site: BTreeMap::new(),
         }
+    }
+
+    fn of_sites() -> impl Fn() -> Yeses {
+        let kept = Rc::new(RefCell::new(unkept()));
+        move || Yeses::OfASite(kept.clone())
     }
 
     struct Heard(Rc<RefCell<Vec<bool>>>);
@@ -332,11 +414,11 @@ mod tests {
 
     #[test]
     fn a_yes_holds_for_every_page_of_the_profile_and_for_what_waits_behind_it() {
-        let kept = Rc::new(RefCell::new(unkept()));
+        let kept = of_sites();
         let heard = Rc::new(RefCell::new(Vec::new()));
         let hears = || Heard(heard.clone());
-        let tab = Asks::new(kept.clone());
-        let other_tab = Asks::new(kept);
+        let tab = Asks::new(kept());
+        let other_tab = Asks::new(kept());
         tab.ask(SITE.into(), vec![Kind::Camera], hears());
         tab.ask(SITE.into(), vec![Kind::Camera], hears());
         answers(&tab, Some(true));
@@ -348,7 +430,7 @@ mod tests {
         answers(&tab, Some(true));
         tab.ask(SITE.into(), vec![Kind::Screen], hears());
         let (_, wish) = tab.first().expect("a screen share is asked each time");
-        assert_eq!(wish.site, "meet.example");
+        assert_eq!(wish.asking, Asking::Site("meet.example".into()));
         assert!(wish.shows_the_screen);
         assert_eq!(wish.uses.said(Tongue::ENGLISH).as_str(), "screen");
         assert_eq!(wish.uses.said(Tongue::brought("ko")).as_str(), "화면");
@@ -356,11 +438,11 @@ mod tests {
 
     #[test]
     fn a_no_holds_while_the_page_is_open_and_no_answer_holds_for_nothing() {
-        let kept = Rc::new(RefCell::new(unkept()));
+        let kept = of_sites();
         let heard = Rc::new(RefCell::new(Vec::new()));
         let hears = || Heard(heard.clone());
         let both = || vec![Kind::Camera, Kind::Microphone];
-        let tab = Asks::new(kept.clone());
+        let tab = Asks::new(kept());
         tab.ask(SITE.into(), both(), hears());
         answers(&tab, None);
         assert_eq!(*heard.borrow(), [false]);
@@ -369,9 +451,55 @@ mod tests {
         tab.ask(SITE.into(), vec![Kind::Camera], hears());
         assert_eq!(*heard.borrow(), [false; 3], "asked again and again");
         assert_eq!(tab.first(), None);
-        let opened_again = Asks::new(kept);
+        let opened_again = Asks::new(kept());
         opened_again.ask(SITE.into(), vec![Kind::Camera], hears());
         assert!(opened_again.first().is_some(), "refused for good");
+    }
+
+    const NETWORK: &str = "duck://pond/";
+    const PLAN: &str = "duck://pond/files/shared/plan.html";
+    const OTHER: &str = "duck://pond/files/shared/other.html";
+
+    #[test]
+    fn a_yes_to_a_document_of_a_network_is_that_documents_alone_while_it_is_open() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let hears = || Heard(heard.clone());
+        let page = Asks::new(Yeses::of_the_document());
+        let asked_by = |page: &Asks<Heard>| page.first().map(|(_, wish)| wish.asking);
+        let of = |address: &str| Some(Asking::Document(address.into()));
+        page.loaded(PLAN);
+        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        assert_eq!(asked_by(&page), of(PLAN));
+        answers(&page, Some(true));
+        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        assert_eq!(*heard.borrow(), [true, true], "asked again and again");
+        page.ask(NETWORK.into(), vec![Kind::Screen], hears());
+        answers(&page, Some(true));
+        page.ask(NETWORK.into(), vec![Kind::Screen], hears());
+        assert_eq!(asked_by(&page), of(PLAN), "a screen is asked each time");
+        page.loaded(OTHER);
+        assert_eq!(*heard.borrow(), [true, true, true, false]);
+        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        assert_eq!(asked_by(&page), of(OTHER), "another file's yes");
+        page.loaded(PLAN);
+        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        assert_eq!(asked_by(&page), of(PLAN), "left and come back to");
+        let beside = Asks::new(Yeses::of_the_document());
+        beside.loaded(PLAN);
+        beside.ask(NETWORK.into(), vec![Kind::Location], hears());
+        assert_eq!(asked_by(&beside), of(PLAN), "open in another place");
+    }
+
+    #[test]
+    fn what_a_document_frames_from_elsewhere_is_refused_with_no_question() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let page = Asks::new(Yeses::of_the_document());
+        page.loaded(PLAN);
+        for site in ["", "null", SITE] {
+            page.ask(site.into(), vec![Kind::Camera], Heard(heard.clone()));
+        }
+        assert_eq!(page.first(), None);
+        assert_eq!(*heard.borrow(), [false; 3]);
     }
 
     struct Prompt {
@@ -396,7 +524,7 @@ mod tests {
     #[test]
     fn a_prompt_cef_lets_go_of_as_it_hears_the_answer_is_answered() {
         let heard = Rc::new(RefCell::new(Vec::new()));
-        let tab = Rc::new(Asks::new(Rc::new(RefCell::new(unkept()))));
+        let tab = Rc::new(Asks::new(of_sites()()));
         let prompt = |id: u64| Prompt {
             id,
             asks: Rc::downgrade(&tab),

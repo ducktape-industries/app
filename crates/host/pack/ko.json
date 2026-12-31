@@ -719,6 +719,10 @@
     "let this device approve as you",
     "이 기기에서 내 계정으로 승인 허용"
   ],
+  "let_this_page_use_your_named": [
+    "Let this page use your {named}?",
+    "이 페이지에서 {named} 사용을 허용할까요?"
+  ],
   "link_is_blocked": [
     "The link is blocked",
     "연결이 막혀 있습니다"
@@ -1098,6 +1102,10 @@
   "other_computers_run_than_ones": [
     "Other computers run {network} than the ones this {device} knows, so nothing was opened. Ask someone on {network}. If all of its computers were replaced, forget {network} on this {device}, then open a new invite link from them.",
     "{network} 네트워크를 운영하는 컴퓨터가 이 {device}에 저장된 정보와 달라 연결하지 않았습니다. {network} 구성원에게 확인하세요. 컴퓨터가 모두 교체됐다면 이 {device}의 목록에서 {network} 네트워크를 지운 뒤 그 구성원에게 새 초대 링크를 받아 여세요."
+  ],
+  "page": [
+    "Page",
+    "페이지"
   ],
   "page_is_open_in_screen": [
     "This page is open in {screen}, a screen {network} sends to this device. Allow it once and you aren't asked for it again there.",
@@ -2050,6 +2058,10 @@
   "write_these_words_down": [
     "Write these words down",
     "이 단어들을 적어 두세요"
+  ],
+  "yes_is_for_this_page_alone": [
+    "This page is open in {screen}, a screen {network} sends to this device. Your yes is for this page alone and ends when you leave or close it.",
+    "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 지금 열린 이 페이지에만 허용되고, 페이지를 떠나거나 닫으면 끝납니다."
   ],
   "you_can_close_this_tab": [
     "You can close this tab.",

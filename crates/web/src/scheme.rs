@@ -11,7 +11,7 @@ pub(crate) const HEIGHT: &str = "ducktape.height";
 
 const TELL: &str = "__ducktapeHeight";
 
-use ducktape_artifact_fence::CONTENT_SECURITY_POLICY as POLICY;
+use ducktape_artifact_fence::{CONTENT_SECURITY_POLICY as POLICY, framed_policy};
 
 const WATCH: &str = "(() => { const tell = globalThis.__ducktapeHeight; delete globalThis.__ducktapeHeight; const watch = () => new ResizeObserver(() => tell(Math.ceil(document.documentElement.getBoundingClientRect().height))).observe(document.documentElement); if (document.documentElement) { watch(); } else { document.addEventListener('readystatechange', watch, { once: true }); } })();";
 
@@ -77,15 +77,17 @@ wrap_scheme_handler_factory! {
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _scheme_name: Option<&CefString>,
-            _request: Option<&mut Request>,
+            request: Option<&mut Request>,
         ) -> Option<ResourceHandler> {
-            Some(DuckResource::new(Arc::default()))
+            let framed = request.is_some_and(|request| request.resource_type() == ResourceType::SUB_FRAME);
+            Some(DuckResource::new(framed, Arc::default()))
         }
     }
 }
 
 wrap_resource_handler! {
     struct DuckResource {
+        framed: bool,
         reading: Arc<Mutex<Reading>>,
     }
 
@@ -137,11 +139,13 @@ wrap_resource_handler! {
                     response.set_charset(Some(&charset.into()));
                 }
                 response.set_header_by_name(Some(&"Cache-Control".into()), Some(&"no-store".into()), 1);
-                response.set_header_by_name(
-                    Some(&"Content-Security-Policy".into()),
-                    Some(&POLICY.into()),
-                    1,
-                );
+                let policy = match self.framed {
+                    true => framed_policy(),
+                    false => POLICY.to_owned(),
+                };
+                let policy = policy.as_str().into();
+                response.set_header_by_name(Some(&"Content-Security-Policy".into()), Some(&policy), 1);
+                response.set_header_by_name(Some(&"Access-Control-Allow-Origin".into()), Some(&"*".into()), 1);
             }
             if let Some(length) = response_length {
                 *length = served.body.len() as i64;

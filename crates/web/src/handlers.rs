@@ -652,7 +652,7 @@ wrap_load_handler! {
         fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             takes_back_what_chromium_counted(browser, frame.as_deref());
             if let Some(frame) = frame.filter(|frame| frame.is_main() == 1) {
-                self.shared.asks.refuse_all();
+                self.shared.asks.loaded(&CefString::from(&frame.url()).to_string());
                 self.shared.tell();
                 crate::zoom::tell(frame, self.shared.app_zoom.get());
                 self.shared.zoom(true);

@@ -721,6 +721,44 @@ pub fn for_site(
     })
 }
 
+pub fn for_document(
+    view: &Grantee,
+    address: &str,
+    uses: &InEach<Words>,
+    shows_the_screen: bool,
+) -> InEach<Card> {
+    let (screen, network) = (view.screen(), view.network());
+    let page = on_a_line(&spelled(address), MAX_VALUE);
+    InEach::made(|t| Card {
+        head: say!(t, let_this_page_use_your_named, named = uses.said(t)),
+        body: match shows_the_screen {
+            true => say!(t, page_would_see_your_screen, screen, network),
+            false => say!(t, yes_is_for_this_page_alone, screen, network),
+        },
+        facts: vec![
+            identifier(say!(t, page), page.clone()),
+            identifier(say!(t, program), view.program.clone()),
+            identifier(say!(t, network), network.to_owned()),
+        ],
+        refuse: Some(say!(t, dont_allow)),
+        verb: say!(t, allow),
+        ..Card::default()
+    })
+}
+
+fn spelled(address: &str) -> String {
+    let address = address.split(['?', '#']).next().unwrap_or(address);
+    let Ok(link) = ducklink::Link::parse(address.trim_end_matches('/')) else {
+        return address.to_owned();
+    };
+    let program = match link.program.contains('/') {
+        true => format!("@{}", link.program),
+        false => link.program,
+    };
+    let (network, path) = (link.chain.authority(), link.tail.join("/"));
+    format!("duck://{network}/{program}/{path}")
+}
+
 pub fn sharing(view: &Grantee, sound: bool) -> InEach<Card> {
     InEach::made(|t| {
         let (head, body) = match sound {

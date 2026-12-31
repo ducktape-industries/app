@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ducktape_web::{AsksThePerson, Leave, Loaded, Network, Page, PageState, Served};
+use ducktape_web::{Asking, AsksThePerson, Leave, Loaded, Network, Page, PageState, Served};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
     ParentElement as _, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window,
@@ -41,6 +41,10 @@ const LEAVING: &str = "<!doctype html><meta charset=utf-8><title>leaving</title>
 const LEFT_FROM_POPUP: &str = "duck://duckpond-live/files/live/landing.html";
 const CLIPBOARD: &str = "<!doctype html><meta charset=utf-8><title>loading</title><input value=j988-copied style=\"position: fixed; inset: 0\"><script>const field = document.querySelector('input'); addEventListener('copy', () => { document.title = 'copied'; }); field.addEventListener('input', () => { document.title = 'pasted:' + field.value; }); new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });</script>";
 const ASKING: &str = "<!doctype html><meta charset=utf-8><title>loading</title><p>asking</p><script>navigator.permissions.query({ name: 'geolocation' }).then(async (status) => { const say = () => { document.title = 'geolocation:' + status.state; }; status.onchange = say; for (let asked = 0; asked < 3; asked += 1) { await new Promise((heard) => navigator.geolocation.getCurrentPosition(heard, heard)); } say(); });</script>";
+const DOCUMENT_ASKS: &str = "<!doctype html><meta charset=utf-8><title>loading</title><body><script>const ask = (from) => new Promise((said) => from.navigator.geolocation.getCurrentPosition(() => said('yes'), (error) => said(error.code === 1 ? 'no' : 'yes'))).catch(() => 'no'); const done = (what) => { document.title = 'done:' + what; };</script>";
+const ASKS: &str = "<script>addEventListener('message', async (event) => done('itself yes, ' + event.data + ', itself again ' + await ask(window))); ask(window).then((said) => { const frame = document.createElement('iframe'); frame.src = 'asks-framed.html'; document.body.append(frame); if (said === 'no') { done('itself no'); } });</script>";
+const ASKS_FRAMED: &str = "<script>Promise.all([ask(window), ask(parent), fetch('asks-moved.html').then((read) => read.status)]).then(([framed, around, read]) => parent.postMessage('framed ' + framed + ', through the page around it ' + around + ', read ' + read, '*'));</script>";
+const ASKS_MOVED: &str = "<script>history.pushState(null, '', 'asks.html'); ask(window).then((said) => done('moved ' + said));</script>";
 const COPIED: &str = "j988-copied";
 const PASTED: &str = "j988-pasted";
 
@@ -509,6 +513,9 @@ fn served(address: &str, ports: &[(String, String)]) -> Served {
             body: KEYS.as_bytes().to_vec(),
             location: None,
         },
+        "asks.html" => asking(ASKS),
+        "asks-framed.html" => asking(ASKS_FRAMED),
+        "asks-moved.html" => asking(ASKS_MOVED),
         "missing.html" => Served {
             status: 404,
             mime: "text/plain; charset=utf-8".to_owned(),
@@ -549,6 +556,15 @@ fn html(script: &str, link: Option<&str>, port: &str) -> Served {
         status: 200,
         mime: "text/html; charset=utf-8".to_owned(),
         body: body.replace("PORT", port).into_bytes(),
+        location: None,
+    }
+}
+
+fn asking(script: &str) -> Served {
+    Served {
+        status: 200,
+        mime: "text/html; charset=utf-8".to_owned(),
+        body: format!("{DOCUMENT_ASKS}{script}").into_bytes(),
         location: None,
     }
 }
@@ -615,6 +631,17 @@ fn site_answer(mut stream: TcpStream) {
     );
     let _ = stream.write_all(reply.as_bytes());
     let _ = stream.shutdown(Shutdown::Write);
+}
+
+fn answering(allowed: bool) -> (Rc<RefCell<Vec<String>>>, AsksThePerson) {
+    let wished = Rc::new(RefCell::new(Vec::new()));
+    let put = wished.clone();
+    let answers: AsksThePerson = Rc::new(move |wish| {
+        let (Asking::Site(asks) | Asking::Document(asks)) = wish.asking;
+        put.borrow_mut().push(asks);
+        Box::pin(std::future::ready(Some(allowed)))
+    });
+    (wished, answers)
 }
 
 fn refuses() -> AsksThePerson {
@@ -1150,13 +1177,48 @@ impl Run {
         verdict
     }
 
-    fn asks_three_times(&mut self, port: u16, allowed: bool) -> (String, Vec<String>) {
-        let wished = Rc::new(RefCell::new(Vec::new()));
-        let put = wished.clone();
-        let answers: AsksThePerson = Rc::new(move |wish| {
-            put.borrow_mut().push(wish.site);
-            Box::pin(std::future::ready(Some(allowed)))
+    fn asking_documents(&mut self) -> Verdict {
+        println!("live asking-documents: opens");
+        let (first, moved) = (format!("{SITE}asks.html"), format!("{SITE}asks-moved.html"));
+        let (wished, answers) = answering(true);
+        let (window, page) = self.open_asking(&first, answers);
+        self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
+        self.refusal = None;
+        let done = |run: &Self, page: &Entity<Page>| {
+            let title = run.state(page).title;
+            title.starts_with("done:") || run.refusal.is_some()
+        };
+        self.until(&page, |run| done(run, &page));
+        let itself = self.state(&page).title;
+        self.cx
+            .update(|cx| page.update(cx, |page, cx| page.load(&moved, cx)));
+        self.until(&page, |run| {
+            run.state(&page).title != itself && done(run, &page)
         });
+        let title = self.state(&page).title;
+        self.close(window.into());
+        let wished = wished.take();
+        let alone =
+            "done:itself yes, framed no, through the page around it no, read 200, itself again yes";
+        let is_its_own = (itself == alone) & (title == "done:moved yes");
+        let missing = (!(is_its_own & (wished == [first, moved]))).then(|| {
+            format!(
+                "a yes is one document's and none of what it frames: {itself}; \
+                 the next is asked for by the address it was loaded from: {wished:?}"
+            )
+        });
+        let verdict = Verdict {
+            case: "asking-documents",
+            title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        verdict
+    }
+
+    fn asks_three_times(&mut self, port: u16, allowed: bool) -> (String, Vec<String>) {
+        let (wished, answers) = answering(allowed);
         let (window, page) = self.open_asking(&format!("http://127.0.0.1:{port}/asking"), answers);
         self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
         self.refusal = None;
@@ -1467,10 +1529,18 @@ fn every_case(mut run: Run, root: &Path) -> i32 {
     if chosen("popup-leaves") {
         verdicts.push(run.popup_leaves(port));
     }
-    match (chosen("asking"), has_a_screen()) {
-        (true, true) => verdicts.push(run.asking(port)),
-        (true, false) => println!("live asking: left out: Chromium refuses all where no screen is"),
-        (false, _) => {}
+    let asking: [(&str, fn(&mut Run, u16) -> Verdict); 2] = [
+        ("asking", Run::asking),
+        ("asking-documents", |run, _| run.asking_documents()),
+    ];
+    for (case, asks) in asking {
+        match (chosen(case), has_a_screen()) {
+            (true, true) => verdicts.push(asks(&mut run, port)),
+            (true, false) => {
+                println!("live {case}: left out: Chromium refuses all where no screen is");
+            }
+            (false, _) => {}
+        }
     }
     if cfg!(target_os = "macos") && chosen("clipboard") {
         verdicts.push(run.clipboard(port));

@@ -76,13 +76,21 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
   pressed: a site's sign-in popup hands its answer back to the page. What the popup leaves for
   is told to the owner as the page's own. Any other new window opens in the page that asked for
   it, the popup's own in the popup.
-- What the site of a page wishes to use (camera, microphone, screen, location, notifications and
-  the rest) its owner puts to the person (`AsksThePerson`), one at a time: the page draws no
-  question itself, since whoever placed the page can draw over it. The ask is withdrawn as the
-  site takes it back, the page goes to another document or it closes. A yes is kept for the site
-  in the profile's `site-permissions.json` (`asks.rs`), one set for every page of the profile, but
-  for a screen share, which is asked each time, whatever was said to the last one. Any other no
-  holds in that page until it is closed, so a site can't go on asking. Chromium remembers none. It
+- What a page wishes to use (camera, microphone, screen, location, notifications and the rest)
+  its owner puts to the person (`AsksThePerson`), one at a time: the page draws no question
+  itself, since whoever placed the page can draw over it. The ask is withdrawn as the page takes
+  it back, goes to another document or closes. Whom a yes is for depends on what the page shows
+  (`Yeses` in `asks.rs`). A site's is kept in the profile's `site-permissions.json`, one set for
+  every page of the profile. A network's document has it for itself alone, from its load until the
+  next one, and it is written nowhere: Chromium takes all documents of a network for one site,
+  whoever put each there, so a yes kept for that site would be every file's. The document is known
+  and named to the person by the address it was loaded from, since a page can give itself another
+  (`history.pushState`). For the same reason a document that another one frames is served with a
+  sandbox (`framed_policy` in `crates/artifact-fence`): it has an origin of its own, reads and scripts
+  nothing of the page around it, and gets nothing that page was allowed unless that page hands it on
+  (`allow` on the frame). A screen share is asked each
+  time, whatever was said to the last one, and so is what CEF has no name for. Any other no holds
+  in that page until it is closed, so it can't go on asking. Chromium remembers none. It
   hears a no as a dismissal, since it would keep a denial for good. It also counts how often a
   site's prompts end without a yes, and past a few refuses that site for a week and tells nobody:
   that count is taken back as a prompt ends and as a page loads, in a task of its own, since

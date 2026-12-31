@@ -246,7 +246,26 @@ impl Asker {
         uses: &InEach<Words>,
         shows_the_screen: bool,
     ) -> Option<bool> {
-        let words = consent::for_site(&self.view, site, uses, shows_the_screen);
+        self.put(consent::for_site(&self.view, site, uses, shows_the_screen))
+            .await
+    }
+
+    pub async fn ask_for_document(
+        &self,
+        address: &str,
+        uses: &InEach<Words>,
+        shows_the_screen: bool,
+    ) -> Option<bool> {
+        self.put(consent::for_document(
+            &self.view,
+            address,
+            uses,
+            shows_the_screen,
+        ))
+        .await
+    }
+
+    async fn put(&self, words: InEach<consent::Card>) -> Option<bool> {
         let mut told = consent::queue_device_in(self.waiting, self.program, self.instance, words);
         consent::moved();
         told.answer().await
@@ -368,6 +387,37 @@ mod tests {
         assert!(words.body.as_str().contains("everything on your screen"));
         drop(asked);
         assert!(consent::front().is_none(), "its page is gone");
+    }
+
+    #[test]
+    fn a_document_is_named_by_where_it_was_loaded_from_and_its_yes_is_said_to_end_with_it() {
+        let asker = Asker::new("net#1", "huddle", 1);
+        let uses = InEach::made(|t| names_of(&[Device::Camera].into(), t));
+        let address = "duck://pond-1a2b3c4d/@ducktape-industries/files/shared/%ED%9A%8C%EC%9D%98.html?v=2#top";
+        let mut asked = Box::pin(asker.ask_for_document(address, &uses, false));
+        assert_eq!(asked.as_mut().now_or_never(), None);
+        let (id, words) = consent::front().expect("the person is asked");
+        let said = words.said(Tongue::ENGLISH);
+        assert_eq!(said.head.as_str(), "Let this page use your camera?");
+        assert!(said.body.as_str().contains("for this page alone"));
+        let page = said.facts.first().expect("the page is named");
+        assert_eq!(
+            page.value.as_str(),
+            "duck://pond-1a2b3c4d/@ducktape-industries/files/shared/회의.html"
+        );
+        let said = words.said(Tongue::brought("ko"));
+        assert_eq!(
+            said.head.as_str(),
+            "이 페이지에서 카메라 사용을 허용할까요?"
+        );
+        consent::answer(id, true);
+        assert_eq!(asked.now_or_never(), Some(Some(true)));
+        assert!(!asker.allows(Device::Camera), "the view's own is its own");
+        let mut asked = Box::pin(asker.ask_for_document(address, &uses, true));
+        assert_eq!(asked.as_mut().now_or_never(), None);
+        let (_, words) = consent::front().expect("the person is asked");
+        let said = words.said(Tongue::ENGLISH);
+        assert!(said.body.as_str().contains("everything on your screen"));
     }
 
     #[test]

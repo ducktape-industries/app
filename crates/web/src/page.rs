@@ -99,7 +99,11 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub(crate) fn new(profile: PathBuf, url: &str, hidden: bool, scale: f32) -> Self {
-        let asks = crate::asks::Asks::new(crate::answers(&profile));
+        let fenced = crate::scheme::ours(url);
+        let yeses = match fenced {
+            true => crate::asks::Yeses::of_the_document(),
+            false => crate::asks::Yeses::OfASite(crate::answers(&profile)),
+        };
         Self {
             browser: RefCell::default(),
             profile,
@@ -116,7 +120,7 @@ impl Shared {
             finding: RefCell::default(),
             icon_url: RefCell::default(),
             fullscreen: Cell::default(),
-            asks,
+            asks: crate::asks::Asks::new(yeses),
             frames: crate::frame::Frames::default(),
             popup: crate::frame::Frames::default(),
             popup_rect: Cell::default(),
@@ -132,7 +136,7 @@ impl Shared {
             opened_window: RefCell::default(),
             downloads: RefCell::default(),
             a11y: Default::default(),
-            fenced: crate::scheme::ours(url),
+            fenced,
             owned: crate::owned(url).then(|| url.to_owned()),
             serves: RefCell::default(),
             sockets: RefCell::default(),

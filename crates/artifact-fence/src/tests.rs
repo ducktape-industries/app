@@ -16,6 +16,16 @@ fn the_origin_policy_is_the_same_rule_with_the_origin_for_duck() {
 }
 
 #[test]
+fn a_framed_page_reaches_no_more_and_shares_no_origin_with_the_page_around_it() {
+    let framed = framed_policy();
+    let sandbox = framed.strip_prefix(CONTENT_SECURITY_POLICY);
+    let sandbox = sandbox.and_then(|rest| rest.strip_prefix("; sandbox "));
+    let allowed = sandbox.expect("the same rule, sandboxed");
+    assert!(allowed.contains("allow-scripts"));
+    assert!(!allowed.contains("allow-same-origin"), "{allowed}");
+}
+
+#[test]
 fn an_artifact_reaches_no_address_iana_marks_not_globally_reachable() {
     for address in [
         "http://127.0.0.1:8765/",
