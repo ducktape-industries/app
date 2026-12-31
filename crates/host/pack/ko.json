@@ -972,8 +972,8 @@
     "이 컴퓨터의 노드가 아직 켜지지 않았습니다"
   ],
   "node_turned_this_device_down": [
-    "The node turned this device down. An invite that was already used or withdrawn no longer opens it: make a new one on a device that is signed in there.",
-    "노드에서 이 기기의 연결을 거부했습니다. 이미 사용했거나 철회된 초대장으로는 연결할 수 없습니다. 해당 네트워크에 로그인한 기기에서 초대장을 새로 만드세요."
+    "The node turned this device down. An invite that was already used, was withdrawn or ran out no longer opens it: ask for a new one, or make one on a device that is signed in there.",
+    "노드에서 이 기기의 연결을 거부했습니다. 이미 사용했거나, 철회됐거나, 기간이 지난 초대장으로는 연결할 수 없습니다. 초대한 사람에게 새 초대장을 받거나, 해당 네트워크에 로그인한 기기에서 초대장을 새로 만드세요."
   ],
   "nodes_answer_left_this_programs": [
     "the node's answer left this program's code out",

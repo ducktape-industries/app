@@ -354,7 +354,7 @@
     "node_example_com": "node.example.com",
     "node_installed_for_this_founding": "The node installed for this founding holds a network already.",
     "node_on_this_computer_isnt": "The node on this computer isn’t running yet",
-    "node_turned_this_device_down": "The node turned this device down. An invite that was already used or withdrawn no longer opens it: make a new one on a device that is signed in there.",
+    "node_turned_this_device_down": "The node turned this device down. An invite that was already used, was withdrawn or ran out no longer opens it: ask for a new one, or make one on a device that is signed in there.",
     "nodes_key_was_not_copied": "The node's key was not copied: {why}",
     "not_brought_back_because": "Not brought back: {why}",
     "not_fetched_because": "Not fetched: {why}",
