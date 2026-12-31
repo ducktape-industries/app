@@ -1,9 +1,8 @@
 # app
 
 The app that people open a [Ducktape](https://github.com/ducktape-industries/ducktape) network with, on a
-computer, on a phone or in a browser. You can [download it](https://ducktape.industries/download) for macOS
-and Linux. Changes are made on Ducktape's own forge. The copy on GitHub follows its `main` and takes no pull
-requests or issues.
+computer, on a phone or in a browser. Changes are made on Ducktape's own forge. The copy on GitHub follows
+its `main` and takes no pull requests or issues.
 
 It is a blind host: it reaches a node, reads the
 roster of programs that node runs, fetches each program's view out of its
