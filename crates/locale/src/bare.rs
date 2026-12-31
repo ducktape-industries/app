@@ -19,9 +19,8 @@ const ASKS: [&str; 4] = [
 /// brings.
 const IN_ITS_OWN_WORDS: [&str; 2] = [".asking()", "consent::card("];
 /// The dialogs and sheets that ask for no yes: a menu, a list, a page, an address to type.
-const ASKS_FOR_NO_YES: [&str; 10] = [
+const ASKS_FOR_NO_YES: [&str; 9] = [
     "crates/host/src/render/accessibility.rs",
-    "crates/phone/src/shell/leads_in.rs",
     "crates/phone/src/shell/networks.rs",
     "crates/phone/src/shell/sheet.rs",
     "crates/web/src/page.rs",

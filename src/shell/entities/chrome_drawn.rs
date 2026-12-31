@@ -12,7 +12,7 @@ use crate::runtime::{RailRow, Seat, Shown};
 use crate::shell::WindowKind;
 use crate::shell::layouts::DrawnLayout;
 use ducktape_host::session::{
-    Derived, Down, KnownNetwork, KnownState, LeadsIn, Link, Reads, SessionState, Silence, Standing,
+    Derived, Down, KnownNetwork, KnownState, Link, Reads, SessionState, Silence, Standing,
     networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity};
@@ -104,7 +104,7 @@ pub(crate) enum MenuStates {
     },
     /// The view that lists them, none until it is seated.
     Notifications(Option<Box<SeatDrawn>>),
-    Networks(Vec<KnownNetwork>, LeadsIn),
+    Networks(Vec<KnownNetwork>),
 }
 
 /// A seat in the open menu, and all that is drawn of it: the menu is drawn anew as any of it moves.
@@ -134,8 +134,6 @@ pub(crate) struct NetworksDrawn {
     pub(crate) dark: bool,
     pub(crate) motion: bool,
     pub(crate) open: Option<usize>,
-    /// What stands beside the tile of the network in use while it is open, where a bar leaves the name out.
-    pub(crate) leads_in: Option<LeadsIn>,
     pub(crate) tiles: Vec<NetworkTile>,
 }
 
@@ -146,8 +144,6 @@ pub(crate) struct HeadDrawn {
     pub(crate) network: String,
     /// How its node is away, while the app reaches for it again.
     pub(crate) away: Option<Link>,
-    /// What stands under the network's name, while it is open.
-    pub(crate) open: Option<LeadsIn>,
 }
 
 /// What lays the parts out: the view in the sidebar's slot, with its seat once the network's programs could be read, and
@@ -294,32 +290,12 @@ impl ChromeSources {
                 let listed = listed.and_then(seat);
                 MenuStates::Notifications(listed.map(|seat| Box::new(SeatDrawn::of(seat, reads))))
             }
-            Overlay::Network => MenuStates::Networks(
-                networks_of(
-                    reads.read(&self.known).get(),
-                    reads.read(&self.session).get(),
-                ),
-                self.leads_in(reads),
-            ),
+            Overlay::Network => MenuStates::Networks(networks_of(
+                reads.read(&self.known).get(),
+                reads.read(&self.session).get(),
+            )),
             _ => return None,
         })
-    }
-
-    fn leads_in(&self, reads: &Reads) -> LeadsIn {
-        LeadsIn::of(
-            reads.read(&self.session).get(),
-            reads.read(&self.known).get(),
-            reads.read(&self.account).get(),
-            reads.read(&self.rail).placed(),
-        )
-    }
-
-    /// What leads in, while it is open where the chrome is drawn so.
-    fn leads_in_open(&self, under_a_bar: bool, reads: &Reads) -> Option<LeadsIn> {
-        let has_a_bar = *reads.read(&self.layout).get() == DrawnLayout::Bar;
-        let open = *reads.read(&self.overlays).get();
-        let is_open = open == Some(Overlay::Menu(Popover::LeadsIn));
-        (is_open & (has_a_bar == under_a_bar)).then(|| self.leads_in(reads))
     }
 
     fn networks_drawn(&self, reads: &Reads) -> NetworksDrawn {
@@ -331,7 +307,6 @@ impl ChromeSources {
                 Some(Overlay::Menu(Popover::NetworkTile(at))) => Some(at),
                 _ => None,
             },
-            leads_in: self.leads_in_open(true, reads),
             tiles: match self.kind == WindowKind::Console {
                 true => self.network_tiles(
                     reads.read(&self.known).get(),
@@ -379,7 +354,6 @@ impl ChromeSources {
             dark: reads.read(&self.prefs).get().dark(),
             network: reads.read(&self.session).get().network.clone(),
             away: self.reached_for(reads),
-            open: self.leads_in_open(false, reads),
         }
     }
 

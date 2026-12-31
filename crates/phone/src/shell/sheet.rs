@@ -49,8 +49,6 @@ pub enum Sheet {
     Node(&'static str),
     /// Whether to forget a network, by its `network::key`.
     ForgetNetwork(&'static str),
-    /// What leads others to the network in hand, from the row under its name.
-    LeadsIn,
 }
 
 /// Where a sheet is drawn: the window's bottom inset and the room over it,

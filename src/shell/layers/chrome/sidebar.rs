@@ -3,8 +3,8 @@
 //! why the node is silent, and a footer: each but the slot a cached part, so the program's view waking draws none.
 
 use super::{
-    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, Overlay, Popover,
-    SIDEBAR_FOOTER_HEIGHT, away_in_words, item, sidebar_fitted, sidebar_width,
+    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, SIDEBAR_FOOTER_HEIGHT,
+    away_in_words, item, sidebar_fitted, sidebar_width,
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
@@ -254,7 +254,7 @@ impl Chrome {
             .gap(px(8.))
             .pl(px(lights.unwrap_or(14.) - NAME_INSET))
             .when(lights.is_some(), |head| head.pr(px(HOLD)))
-            .child(self.name(&drawn, &ink, window, cx))
+            .child(self.name(&drawn, &ink, t))
             .children(drawn.away.map(|link| {
                 let circle = loading_circle(px(TURNING), ink.muted);
                 let said = match &link {
@@ -278,34 +278,21 @@ impl Chrome {
             .into_any_element()
     }
 
-    /// The network's name, and what leads there under it while it is pressed.
-    fn name(&self, drawn: &HeadDrawn, ink: &Ink, window: &Window, cx: &mut Context<Self>) -> Div {
-        let (t, open) = (Tongue::of(cx), drawn.open.is_some());
+    fn name(&self, drawn: &HeadDrawn, ink: &Ink, t: Tongue) -> Stateful<Div> {
         let network = Words::as_is(drawn.network.clone());
-        let button = item(
+        item(
             "sidebar/network",
             say!(t, network_network, network = drawn.network),
-            open,
-            Some(accesskit::HasPopup::Dialog),
-            self.toggle(Overlay::Menu(Popover::LeadsIn)),
+            false,
+            None,
+            Box::new(self.about_network()),
             ink,
         )
-        .aria_expanded(open)
         .h(px(NAME_TALL))
         .px(px(NAME_INSET))
-        .gap(px(6.))
         .flex_shrink(1.)
         .min_w_0()
         .child(sans(500, BODY).min_w_0().truncate().child(network))
-        .child(ink::icon("icons/chevron-down.svg", ink.muted).size(px(12.)));
-        let card = (drawn.open.as_ref()).map(|shown| self.leads_in_card(shown, ink, window, cx));
-        div()
-            .relative()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .child(button)
-            .children(card)
     }
 
     pub(super) fn sidebar_search(

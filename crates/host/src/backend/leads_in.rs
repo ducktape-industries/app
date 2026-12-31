@@ -31,11 +31,7 @@ pub fn lead_to(records: &[NetworkRecord], url: &str) -> WayThere {
     let link = link_of(record).map(|link| (LeadBy::Link, link));
     let address = || Some((LeadBy::Address, web_address(record, url)?));
     match (link.or_else(address), record.by_link.every_app_finds) {
-        (Some((by, to)), _) => WayThere::By(Lead {
-            by,
-            to,
-            anyone_joins: card_of(record).map(|card| card.anyone_joins),
-        }),
+        (Some((by, to)), _) => WayThere::By(Lead { by, to }),
         (None, Some(_)) => WayThere::Nothing,
         (None, None) => WayThere::Unheard,
     }

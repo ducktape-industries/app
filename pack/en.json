@@ -548,8 +548,7 @@
     "your_computer_asks_for_less": "Your computer asks for less motion, so everything keeps still.",
     "your_computer_asks_for_more": "Your computer asks for more contrast, so Standard draws as Crisp.",
     "your_computer_asks_for_this": "Your computer asks for this size.",
-    "your_name_for_account_menu": "{marks} your name, for the account menu; and the gear, for Ducktape's settings (appearance, notifications, networks).",
-    "your_other_devices": "Your other devices"
+    "your_name_for_account_menu": "{marks} your name, for the account menu; and the gear, for Ducktape's settings (appearance, notifications, networks)."
   },
   "no_network_may_word": {
     "a_passkey": "a passkey",

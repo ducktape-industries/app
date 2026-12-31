@@ -3201,7 +3201,6 @@ impl Root {
                 network::node_sheet(url, &self.drawn.account(cx).known, palette, cx)
             }
             Sheet::ForgetNetwork(network) => self.forget_sheet(network, palette, cx)?,
-            Sheet::LeadsIn => self.leads_in_sheet(palette, cx),
         };
         let close = Self::close_sheet;
         let hold = self.covers.sheet.clone();

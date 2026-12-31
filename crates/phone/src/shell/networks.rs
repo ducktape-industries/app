@@ -1,5 +1,4 @@
-//! Home's network button and drawer. A row sends its displayed address through Root::act;
-//! the session owns which connection is current and which it is reaching.
+//! Home's network button and drawer. The current network opens its page; another asks the session to switch to it.
 
 use super::drawn::Heading;
 use super::home;
@@ -7,12 +6,11 @@ use super::look::{self, Palette, Spoken as _};
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
-use ducktape_host::backend::{LeadBy, WayThere};
 use ducktape_host::haptics::{self, Pressed as _};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::render::{Bar, Risen, breathing, detent};
-use ducktape_host::session::{KnownNetwork, LeadsIn, NetworkAction, networks_of, switcher_tail};
+use ducktape_host::session::{KnownNetwork, NetworkAction, networks_of, switcher_tail};
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -511,23 +509,35 @@ impl Root {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         let width = drawer_width(width);
-        let networks = networks_of(
-            self.shared.known.read(cx).get(),
-            self.shared.session.read(cx).get(),
-        );
+        let session = self.shared.session.read(cx).get();
+        let networks = networks_of(self.shared.known.read(cx).get(), session);
+        let switching = session.connecting;
+        let here = match self.shared.rail.read(cx).placed().network_page() {
+            Some(its) => Pick::Page {
+                program: its.program,
+                route: its.row.route.clone(),
+                name: its.row.name.said(t),
+            },
+            None => Pick::Manage,
+        };
         let rows: Vec<_> = networks
             .iter()
             .enumerate()
             .map(|(at, network)| {
-                let row = network_row(at, network, &self.network_keys.scroll, palette, window, cx);
-                let under = network.current().then(|| self.leads_in(cx));
-                let under = under.map(|shown| leads_in_row(&shown, palette, cx));
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .child(row)
-                    .children(under)
+                let opens = network.current() && !switching;
+                let pick = match opens {
+                    true => here.clone(),
+                    false => Pick::Switch(network.node_in_use().url.clone()),
+                };
+                network_row(
+                    at,
+                    network,
+                    pick,
+                    &self.network_keys.scroll,
+                    palette,
+                    window,
+                    cx,
+                )
             })
             .collect();
         let close = div()
@@ -636,9 +646,21 @@ impl Root {
     }
 }
 
+#[derive(Clone)]
+enum Pick {
+    Page {
+        program: &'static str,
+        route: Option<String>,
+        name: Words,
+    },
+    Manage,
+    Switch(String),
+}
+
 fn network_row(
     at: usize,
     network: &KnownNetwork,
+    pick: Pick,
     scroll: &ScrollHandle,
     palette: Palette,
     window: &mut Window,
@@ -646,15 +668,28 @@ fn network_row(
 ) -> AnyElement {
     let node = network.node_in_use();
     let current = network.current();
-    let name = match network.name.is_empty() {
-        true => node.host().to_owned(),
-        false => network.name.clone(),
+    let t = Tongue::of(cx);
+    let (name, caption, icon) = match &pick {
+        Pick::Page { name, .. } => (network.label(), name.to_string(), "icons/chevron-right.svg"),
+        Pick::Manage => (
+            network.label(),
+            say!(t, manage_networks).to_string(),
+            "icons/chevron-right.svg",
+        ),
+        Pick::Switch(url) => {
+            let name = match network.name.is_empty() {
+                true => node.host(),
+                false => network.name.clone(),
+            };
+            let caption = network
+                .chain_told_apart()
+                .into_iter()
+                .chain(has_address(url).then(|| node.host()))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            (name, caption, "icons/check.svg")
+        }
     };
-    let host = has_address(&node.url).then(|| node.host().to_owned());
-    let caption = (network.chain_told_apart().into_iter())
-        .chain(host)
-        .collect::<Vec<_>>()
-        .join(" · ");
     let id = SharedString::from(format!("networks/{}", node.url));
     let row = window.use_keyed_state(id.clone(), cx, |_, cx| {
         (
@@ -670,7 +705,6 @@ fn network_row(
     }
     let selector = id.to_string();
     let (tile, label) = (format!("{selector}/mark"), format!("{selector}/label"));
-    let picked = NetworkAction::Switch(node.url.clone());
     let weight = match current {
         true => FontWeight::SEMIBOLD,
         false => FontWeight::MEDIUM,
@@ -746,76 +780,22 @@ fn network_row(
                     .justify_center()
                     .child(
                         svg()
-                            .path("icons/check.svg")
+                            .path(icon)
                             .size(px(look::ICON_ROW))
                             .text_color(palette.foreground()),
                     ),
             )
         })
-        .on_press(cx.listener(move |root, _, window, cx| {
-            root.pick_from_drawer(picked.clone(), window, cx)
+        .on_press(cx.listener(move |root, _, window, cx| match &pick {
+            Pick::Page { program, route, .. } => {
+                root.shut_networks(cx);
+                root.open_row(program, route.as_deref(), cx);
+            }
+            Pick::Manage => root.pick_from_drawer(NetworkAction::Manage, window, cx),
+            Pick::Switch(url) => {
+                root.pick_from_drawer(NetworkAction::Switch(url.clone()), window, cx)
+            }
         }));
-    a11y::keyboard(detent(button), palette.foreground()).into_any_element()
-}
-
-/// What leads others to the network in hand, under its name: a press shows it to scan, to copy and to send.
-fn leads_in_row(shown: &LeadsIn, palette: Palette, cx: &mut Context<Root>) -> AnyElement {
-    let t = Tongue::of(cx);
-    let title = shown.title(t);
-    let to = match &shown.way_there {
-        WayThere::By(lead) => Words::as_is(match lead.by {
-            LeadBy::Link => lead.to.clone(),
-            LeadBy::Address => noded_client::endpoint::host_of(&lead.to).to_owned(),
-        }),
-        WayThere::Nothing => say!(t, none_yet),
-        WayThere::Unheard => say!(t, not_heard_yet),
-    };
-    let spoken = Words::joined([title.clone(), to.clone()], ", ");
-    let button = div()
-        .id("networks/leads-in")
-        .debug_selector(|| "networks/leads-in".to_owned())
-        .control(Role::Button, spoken)
-        .min_h(px(look::ROW_TALL))
-        .ml(px(RAIL))
-        .flex()
-        .items_center()
-        .pr(px(look::gap::SM))
-        .border_b_1()
-        .border_color(palette.border())
-        .active(|style| style.opacity(look::PRESSED))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .py(px(look::gap::XS))
-                .pl(px(look::GUTTER))
-                .pr(px(look::gap::SM))
-                .child(
-                    palette
-                        .text(look::SECONDARY, FontWeight::NORMAL, palette.foreground())
-                        .child(title),
-                )
-                .child(
-                    palette
-                        .text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                        .child(to),
-                ),
-        )
-        .child(
-            div()
-                .size(px(look::HIT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path("icons/qr-code.svg")
-                        .size(px(look::ICON_HIT))
-                        .text_color(palette.foreground()),
-                ),
-        )
-        .on_press(cx.listener(|root, _, _, cx| root.show_leads_in(cx)));
     a11y::keyboard(detent(button), palette.foreground()).into_any_element()
 }
 

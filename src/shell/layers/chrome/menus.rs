@@ -258,7 +258,7 @@ impl Chrome {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         let states = self.drawn.read(cx).get().menu.clone();
-        let Some(MenuStates::Networks(networks, leads_in)) = states else {
+        let Some(MenuStates::Networks(networks)) = states else {
             return div().into_any_element();
         };
         let surface = ink.surface;
@@ -295,6 +295,7 @@ impl Chrome {
                 let picked = network.offers(Surface::Switcher, false).into_iter().next();
                 let run: Box<dyn Fn(&mut App)> = match picked {
                     Some(action) => Box::new(self.on_network(action)),
+                    None if current => Box::new(self.about_network()),
                     None => Box::new(|_: &mut App| {}),
                 };
                 item(
@@ -374,7 +375,7 @@ impl Chrome {
         });
         let tail: Vec<_> = tail.collect();
         let count = networks.len();
-        let networks = div()
+        let body = div()
             .id("network-menu/networks")
             .control(Role::Menu, say!(t, networks))
             .flex()
@@ -402,9 +403,6 @@ impl Chrome {
                         .children(tail),
                 )
             });
-        let body = self
-            .leads_in(Overlay::Network, &leads_in, ink, t)
-            .child(networks);
         if self.alone(cx) {
             let name = say!(t, networks);
             return self.alone_card("network-menu", name, body, ink, cx);

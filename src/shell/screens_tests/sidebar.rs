@@ -770,7 +770,6 @@ fn the_control_center_is_the_column_alone_and_every_menu_fits_it(cx: &mut TestAp
         (Popover::Notifications, "notifications"),
         (Popover::Node, "node-status"),
         (Popover::Account, "account-menu"),
-        (Popover::LeadsIn, "leads-in"),
         (Popover::NetworkTile(1), "network-tile-menu"),
     ] {
         crate::shell::layers::tests::show(&view, Some(Overlay::Menu(menu)), &mut native);

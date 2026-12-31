@@ -65,6 +65,16 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// A press on the network's name opens its page directly only where there is no choice to make.
+    pub fn network_page(&self) -> Option<&ProgramRow> {
+        if !self.all_read {
+            return None;
+        }
+        let mut pages = self.rows.iter().filter(|row| row.row.menu == Menu::Network);
+        let page = pages.next()?;
+        pages.next().is_none().then_some(page)
+    }
+
     pub fn menu(&self, menu: Menu) -> Vec<ProgramRow> {
         let in_it = |its: &&ProgramRow| its.row.menu == menu;
         self.rows.iter().filter(in_it).cloned().collect()
@@ -333,6 +343,24 @@ mod tests {
             r#"[{"menu":"network","route":"settings","icon":"icons/a.svg","name":"Settings"}]"#;
         let said = [("name", "Operations"), ("menus", says)];
         assert_eq!(of(&said), [row("Settings", Some("settings"))]);
+        let one = placed(&roles, &[(VOTES, &said)]);
+        let page = one.network_page().unwrap();
+        assert_eq!(
+            (page.program, page.row.route.as_deref()),
+            (VOTES, Some("settings"))
+        );
+        let network = Network::new();
+        let roster = Roster::listing(&[VOTES, LOGO]);
+        seat_saying_for_test(&network, VOTES, &said);
+        let reading = network.placed(&roster, &network.rail(&roster));
+        assert_eq!(reading.menu(Menu::Network).len(), 1);
+        assert!(
+            reading.network_page().is_none(),
+            "another page can still arrive"
+        );
+        let two = placed(&roles, &[(VOTES, &said), (LOGO, &said)]);
+        assert!(two.network_page().is_none());
+        assert!(Placed::default().network_page().is_none());
     }
 
     #[test]

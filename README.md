@@ -922,15 +922,20 @@ halo of this computer joins by it. Until then an invite and that halo go by the 
 
 What a person tells somebody who asks where the network is has one owner, `leads_in::lead_to`
 (`crates/host/src/backend/leads_in.rs`): the network's link where it is found by the introducer every app
-asks, else its web address, else nothing, which the app says too. Which introducers find it is the network's
+asks, else its web address, else nothing. Which introducers find it is the network's
 choice among those it lists, so the app asks the program at the halo role (`OpensByLink`) and does not read it
-off the card (`ByLink::every_app_finds`). Until the network's computers said so the app says that the link is
-not known yet, never that there is none (`WayThere`). The address is the one a computer that runs it
+off the card (`ByLink::every_app_finds`). Until the network's computers say so, the app sends no answer
+(`WayThere::Unheard`), not an answer that says there is no link (`WayThere::Nothing`). The address is the one a computer that runs it
 registered with its validators, so whoever asks is told the same, else one that this device knows a node of it
-by. It stands under the network's name, in the sidebar's head or the network's menu on a computer and in
-Networks on a phone, and beside the network's tile where a bar leaves the name out, with its QR code and who
-gets in by it. Every view is told the same (`Session::lead` of view-wire), since only the app knows which
-introducer it asks. Add a device shows another thing, what brings one more device of the same person here
+by. Every view is told the same (`Session::lead` of view-wire), since only the app knows which introducer it asks.
+
+The network's own page shows that link or address, its QR code and who gets in by it. A press on the network's
+name in the sidebar, its tile in the rail or its row in the switcher or phone drawer opens the page the network
+puts in Settings (`Placed::network_page`, `Menu::Network`). Until the list is complete, or where it holds no page or
+more than one, the press opens Settings › Networks instead. That is where the device lists the choices and where a person
+changes how it connects, including to networks they are not on. The app has no link card of its own.
+
+Add a device shows another thing, what brings one more device of the same person here
 (`Session::brings_a_device`): the link that has it show its code at once, else an address that opens
 there too. An address opens in a browser as well, whose page shows no code by itself, so the words under it say
 what to choose there (`Brings::by_address`). The node's access info is never shown for it: a network's computers

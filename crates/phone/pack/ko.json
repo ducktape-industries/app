@@ -19,10 +19,6 @@
     "account {number} · {network}",
     "계정 {number} · {network}"
   ],
-  "add_another_device_of_yours": [
-    "Add another device of yours",
-    "내 다른 기기 추가"
-  ],
   "add_device": [
     "Add a device",
     "기기 추가"
@@ -455,10 +451,6 @@
     "Invalid link",
     "잘못된 링크입니다"
   ],
-  "invite_someone": [
-    "Invite someone",
-    "사람 초대"
-  ],
   "ios_keychain_this_device_only": [
     "iOS Keychain, this device only, software-backed",
     "iOS 키체인, 이 기기에만, 소프트웨어로 보호"
@@ -731,10 +723,6 @@
     "The node's router opened a way in",
     "노드 쪽 공유기에서 외부 접속을 허용했습니다"
   ],
-  "none_yet": [
-    "None yet",
-    "아직 없음"
-  ],
   "not_answering_trying_again": [
     "Not answering, trying again",
     "응답이 없어 다시 연결하는 중"
@@ -742,10 +730,6 @@
   "not_connected": [
     "Not connected",
     "연결 안 됨"
-  ],
-  "not_heard_yet": [
-    "Not known yet",
-    "아직 모름"
   ],
   "not_now": [
     "Not now",

@@ -37,6 +37,20 @@ pub struct Line {
     alert: bool,
 }
 
+impl Root {
+    pub(super) fn open_row(
+        &mut self,
+        program: &'static str,
+        route: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        match route {
+            Some(route) => self.open_at(program, route, cx),
+            None => _ = self.open(program, cx),
+        }
+    }
+}
+
 /// A row a program of the network puts in the app's own places, which opens its page.
 pub fn of_a_program(its: &ProgramRow, palette: Palette, cx: &Context<Root>) -> Stateful<Div> {
     let t = Tongue::of(cx);
@@ -46,10 +60,7 @@ pub fn of_a_program(its: &ProgramRow, palette: Palette, cx: &Context<Root>) -> S
     Row::new(id, intern(&its.row.icon), its.row.name.said(t), palette)
         .under(about)
         .opens()
-        .on_press(cx.listener(move |root, _, _, cx| match &route {
-            Some(route) => root.open_at(program, route, cx),
-            None => _ = root.open(program, cx),
-        }))
+        .on_press(cx.listener(move |root, _, _, cx| root.open_row(program, route.as_deref(), cx)))
 }
 
 impl Line {

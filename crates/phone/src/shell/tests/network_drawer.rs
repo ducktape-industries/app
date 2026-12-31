@@ -41,14 +41,35 @@ fn tap(id: &'static str, cx: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
+fn the_current_row_still_tells_namesakes_apart_when_it_opens_settings(cx: &mut TestAppContext) {
+    let (root, _, cx) = phone(cx);
+    let shared = seeded(&root, cx);
+    tap("home/networks", cx);
+    cx.update(ducktape_host::render::draw_frame);
+    let rows: Vec<_> = told::told(cx).iter().map(told::said).collect();
+    for row in [
+        "Button lab#01010101, Manage networks…, current",
+        "Button lab, lab#02020202 · south.example",
+    ] {
+        assert!(
+            rows.iter().any(|heard| heard == row),
+            "{row} missing from {rows:?}"
+        );
+    }
+    tap("networks/https://north.example/label", cx);
+    assert!(!shared.session.read_with(cx, |it, _| it.get().connecting));
+    assert_eq!(
+        root.read_with(cx, |root, cx| root.page(cx)),
+        Page::Root(Tab::Account)
+    );
+}
+
+#[gpui_kit::test]
 fn the_row_shows_and_sends_the_address_in_hand_even_during_a_switch(cx: &mut TestAppContext) {
     let (root, _, cx) = phone(cx);
     let shared = seeded(&root, cx);
     let session =
         |cx: &mut VisualTestContext| shared.session.read_with(cx, |it, _| it.get().clone());
-    tap("home/networks", cx);
-    tap("networks/https://north.example/label", cx);
-    assert!(!session(cx).connecting);
     tap("home/networks", cx);
     tap("networks/https://south.example/mark", cx);
     assert_eq!(session(cx).reaching, SOUTH);
@@ -287,7 +308,6 @@ fn the_title_opens_by_key_and_escape_restores_it_without_choosing(cx: &mut TestA
     );
     press("enter", cx);
     run_out(cx);
-    press("tab", cx);
     press("tab", cx);
     press("tab", cx);
     press("enter", cx);

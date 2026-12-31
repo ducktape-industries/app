@@ -838,26 +838,30 @@ fn an_approved_device_is_waited_for_and_its_code_may_be_typed_again(cx: &mut Tes
 }
 
 /// The list of networks `seed` opens as a window of its own, where each program has one.
-fn networks_in_their_own_window(mut seed: Seed, cx: &mut TestAppContext) -> VisualTestContext {
+fn networks_in_their_own_window(
+    mut seed: Seed,
+    cx: &mut TestAppContext,
+) -> (Entities, VisualTestContext) {
     seed.prefs.layout = Some(crate::backend::Layout::Headless);
     let (view, mut native) = open((seed, Overlay::Network), cx);
     native.run_until_parked();
-    let menu = entities(&view, &mut native)
-        .windows
-        .read_with(&native, |windows, _| {
-            let network = crate::shell::WindowKind::Dialog(Overlay::Network);
-            let open = windows.by_window().iter();
-            let (key, _) = { open }
-                .find(|(_, own)| own.kind == network)
-                .expect("the menu's window");
-            windows.handles()[key]
-        });
-    VisualTestContext::from_window(menu, &native)
+    let app = entities(&view, &mut native);
+    let menu = app.windows.read_with(&native, |windows, _| {
+        let network = crate::shell::WindowKind::Dialog(Overlay::Network);
+        let open = windows.by_window().iter();
+        let (key, _) = { open }
+            .find(|(_, own)| own.kind == network)
+            .expect("the menu's window");
+        windows.handles()[key]
+    });
+    (app, VisualTestContext::from_window(menu, &native))
 }
 
 #[gpui_kit::test]
 fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext) {
-    let nodes = networks_in_their_own_window(two_testkits(), cx).update(draw);
+    let nodes = networks_in_their_own_window(two_testkits(), cx)
+        .1
+        .update(draw);
     find(&nodes, "Menu", "Networks");
     find(&nodes, "MenuItemRadio", "testkit#01010101 (current)");
     find(&nodes, "MenuItemRadio", "testkit#02020202");

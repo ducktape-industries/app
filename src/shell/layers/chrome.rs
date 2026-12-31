@@ -3,8 +3,7 @@
 //! signed in, and Settings along its foot), or, where that has no room or no program to
 //! show (`layouts::drawn`), a bar across the top (the programs as tabs, Search (⌘K), then
 //! the same buttons); and the menus
-//! hanging from its buttons (`menus.rs`, `bell.rs`), and what leads to the network,
-//! under its name (`leads_in.rs`). In the Headless layout a
+//! hanging from its buttons (`menus.rs`, `bell.rs`), and the network’s own page opened by its name. In the Headless layout a
 //! pop-out's header carries the bell, the node's status and the account
 //! (`header`), their menus hanging in that window. `Chrome` itself is thin
 //! and uncached: it lays out its parts (`part.rs`), each a cached view over
@@ -26,8 +25,8 @@
 
 use super::super::entities::{
     Account, Away, Bar, ChromeDrawn, ChromeFrame, Derived, Entities, HeadDrawn, MenuStates, Net,
-    NetworksDrawn, Observed, Overlay, Overlays, Popover, Prefs, SeatSlot, Session, Slice, Stands,
-    WindowEntities, Windows,
+    NetworksDrawn, Observed, Overlay, Overlays, Popover, Prefs, SeatSlot, Session, SettingsPage,
+    Slice, Stands, WindowEntities, Windows,
 };
 use super::super::ink::{self, BODY, Copies, Ink, SECONDARY, mono, sans, words};
 use super::super::layouts::DrawnLayout;
@@ -45,7 +44,6 @@ use gpui_kit::*;
 
 mod bell;
 mod fitted;
-mod leads_in;
 mod menus;
 mod network_rail;
 mod part;
@@ -71,8 +69,6 @@ enum Hang {
     From(Anchor),
     /// Beside a rail tile, whatever the layout.
     Beside,
-    /// Under the network's name, whatever the layout.
-    Under,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -310,6 +306,27 @@ impl Chrome {
         move |cx| windows.update(cx, |windows, cx| call(windows, cx))
     }
 
+    /// "Add a device" opened anew over the desk, in place of the menu that asks for it.
+    fn adds_a_device(&self) -> impl Fn(&mut App) + 'static {
+        let open = self.overlaying(|overlays, cx| overlays.open(Overlay::Approve, cx));
+        let forget = self.on_account(Account::approve_open);
+        move |cx: &mut App| {
+            open(cx);
+            forget(cx);
+        }
+    }
+
+    fn about_network(&self) -> impl Fn(&mut App) + 'static {
+        let net = self.net.clone();
+        self.on_windows(move |windows, cx| {
+            let page = net.rail.read(cx).placed().network_page().cloned();
+            match page {
+                Some(page) => windows.open_place(page.program, page.row.route.as_deref(), &net, cx),
+                None => windows.open_settings(Some(SettingsPage::Networks), cx),
+            }
+        })
+    }
+
     fn on_network(
         &self,
         action: ducktape_host::session::NetworkAction,
@@ -493,7 +510,7 @@ impl Chrome {
         });
         let (anchor, corner) = match (self.menus_rise(cx), hang) {
             (_, Hang::Beside) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
-            (_, Hang::Under) | (false, Hang::From(Anchor::TopLeft)) => {
+            (false, Hang::From(Anchor::TopLeft)) => {
                 (Anchor::TopLeft, corner.bottom(px(-5.)).left_0())
             }
             (false, Hang::From(anchor)) => (anchor, corner.bottom(px(-5.)).right_0()),
@@ -543,11 +560,7 @@ impl Chrome {
             id,
             Role::Dialog,
             name,
-            match (which, self.drawn.read(cx).get().bar.layout) {
-                (Popover::LeadsIn, DrawnLayout::Bar) => Hang::Beside,
-                (Popover::LeadsIn, _) => Hang::Under,
-                _ => Hang::From(Anchor::TopRight),
-            },
+            Hang::From(Anchor::TopRight),
             width,
             body,
             ink,

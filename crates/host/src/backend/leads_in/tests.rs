@@ -107,15 +107,3 @@ fn another_device_is_told_an_address_that_opens_on_it_whichever_way_this_one_cam
         assert_eq!(address(&known, url).as_deref(), Some(ON_THE_WEB), "{url}");
     }
 }
-
-#[test]
-fn who_gets_in_by_it_is_what_the_networks_card_says() {
-    let joins = |record: &NetworkRecord| {
-        let way_there = lead_to(std::slice::from_ref(record), ON_THE_WEB);
-        way_there.lead().map(|lead| lead.anyone_joins)
-    };
-    let mut known = garage(&[ON_THE_WEB]);
-    assert_eq!(joins(&known), Some(Some(false)));
-    known.by_link.card = None;
-    assert_eq!(joins(&known), Some(None), "nobody said");
-}

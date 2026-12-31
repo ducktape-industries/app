@@ -1,7 +1,7 @@
-//! Where the network in hand is, as the card under its name says it, and "Add a device", which brings another there.
+//! The network's page from each layout, and what brings another device to it.
 use super::sidebar::sidebar;
 use super::*;
-use crate::shell::layers::tests::{edges, open_console, open_now, press, show};
+use crate::shell::layers::tests::{open_console, open_now, press, show};
 use ducktape_host::session::{Approving, KnownState};
 
 const ON_THE_WEB: &str = "https://garage.example.org";
@@ -34,20 +34,83 @@ fn holds(nodes: &serde_json::Value, role: &str, name: &str) -> bool {
     (nodes.iter()).any(|node| node["role"] == role && node["name"] == name)
 }
 
-#[gpui_kit::test]
-fn the_networks_name_opens_what_leads_there_and_adds_a_device_from_there(cx: &mut TestAppContext) {
-    let (view, mut native) = open(on_the_web(sidebar(&[], &[])), cx);
+const PROGRAM: &str = "our-network";
+
+fn with_page(app: &Entities, native: &mut VisualTestContext) {
+    let menus = r#"[{"menu":"network","route":"ours","icon":"icons/bot.svg","name":"About us"}]"#;
+    let says = [
+        ("name", "Operations"),
+        ("group", "Monitor"),
+        ("menus", menus),
+    ];
+    crate::runtime::seat_saying_for_test(&app.net.network, PROGRAM, &says);
+    let roster = crate::runtime::Roster::listing(&[PROGRAM]);
+    app.rail
+        .update(native, |rail, cx| rail.read_off(roster, cx));
+    native.run_until_parked();
     native.update(draw);
+}
+
+fn opened_its_page(app: &Entities, cx: &TestAppContext) {
+    let instance = app.windows.read_with(cx, |windows, cx| {
+        windows.by_window().values().find_map(|own| {
+            let layout = own.desk.read(cx).get();
+            let pane = layout
+                .panes
+                .iter()
+                .find(|pane| pane.program() == Some(PROGRAM))?;
+            Some(pane.instance)
+        })
+    });
+    let instance = instance.expect("the network's page did not open");
+    assert_eq!(
+        crate::runtime::take_route(&app.net.network, PROGRAM, instance).as_deref(),
+        Some("ours")
+    );
+}
+
+#[gpui_kit::test]
+fn name_tile_and_switcher_open_the_networks_own_page(cx: &mut TestAppContext) {
+    let cases = [
+        (sidebar(&[], &[]), "Network: testkit"),
+        (
+            seeds::desk().drawn_as(DrawnLayout::Bar),
+            "testkit, current network",
+        ),
+    ];
+    for (seed, button) in cases {
+        let (app, _, _, mut native) = open_console(on_the_web(seed), cx);
+        activate(&mut native);
+        with_page(&app, &mut native);
+        press(button, &mut native);
+        native.run_until_parked();
+        opened_its_page(&app, &native);
+    }
+    let (app, mut menu) = networks_in_their_own_window(on_the_web(seeds::desk()), cx);
+    with_page(&app, &mut menu);
+    let nodes = menu.update(draw);
+    find(&nodes, "Menu", "Networks");
+    assert!(!holds(&nodes, "Image", CODE));
+    crate::shell::halo_log::tests::click(&mut menu, "testkit (current)");
+    opened_its_page(&app, &menu);
+}
+
+#[gpui_kit::test]
+fn without_a_network_page_the_name_opens_the_networks_list(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::{TestHost, host_for_test};
+    let (view, mut native) = open(at_home(sidebar(&[], &[])), cx);
+    host_for_test(TestHost::OverCurrent);
+    activate(&mut native);
     press("Network: testkit", &mut native);
     assert_eq!(
         open_now(&view, &mut native),
-        Some(Overlay::Menu(Popover::LeadsIn))
+        Some(Overlay::Settings(SettingsPage::Networks))
     );
-    let nodes = native.update(draw);
-    find(&nodes, "Label", "Web address");
-    find(&nodes, "Image", CODE);
-    press("Add a device…", &mut native);
-    assert_eq!(open_now(&view, &mut native), Some(Overlay::Approve));
+}
+
+#[gpui_kit::test]
+fn adding_a_device_shows_the_address_it_can_open(cx: &mut TestAppContext) {
+    let (_, mut native) = open((on_the_web(sidebar(&[], &[])), Overlay::Approve), cx);
     let nodes = native.update(draw);
     find(&nodes, "Image", CODE);
     find(&nodes, "TextInput", "Code");
@@ -60,16 +123,8 @@ fn the_networks_name_opens_what_leads_there_and_adds_a_device_from_there(cx: &mu
 }
 
 #[gpui_kit::test]
-fn a_network_nothing_leads_to_says_so_and_what_works_instead(cx: &mut TestAppContext) {
-    let name = Overlay::Menu(Popover::LeadsIn);
-    let mut seed = at_home(sidebar(&[], &[]));
-    seed.known.networks[0].by_link.every_app_finds = Some(false);
-    let (view, mut native) = open((seed, name), cx);
-    let nodes = native.update(draw);
-    find(&nodes, "Label", "testkit has no link yet");
-    find(&nodes, "Button", "Add a device…");
-    assert!(!holds(&nodes, "Image", CODE), "a code of nothing");
-    show(&view, Some(Overlay::Approve), &mut native);
+fn only_an_address_another_device_can_reach_stands_on_add_a_device(cx: &mut TestAppContext) {
+    let (_, mut native) = open((at_home(sidebar(&[], &[])), Overlay::Approve), cx);
     let nodes = native.update(draw);
     find(
         &nodes,
@@ -82,44 +137,6 @@ fn a_network_nothing_leads_to_says_so_and_what_works_instead(cx: &mut TestAppCon
         !holds(&nodes, "Image", CODE),
         "an address that opens on this computer alone was shown to another"
     );
-}
-
-#[gpui_kit::test]
-fn until_the_network_said_what_leads_there_nothing_says_that_none_does(cx: &mut TestAppContext) {
-    let name = Overlay::Menu(Popover::LeadsIn);
-    let (_view, mut native) = open((at_home(sidebar(&[], &[])), name), cx);
-    let nodes = native.update(draw);
-    find(&nodes, "Label", "The link to testkit isn't known here yet");
-    find(&nodes, "Button", "Add a device…");
-    assert!(!holds(&nodes, "Label", "testkit has no link yet"));
-}
-
-#[gpui_kit::test]
-fn under_a_bar_the_tile_of_the_network_in_use_opens_what_leads_there(cx: &mut TestAppContext) {
-    let seed = on_the_web(seeds::desk()).drawn_as(DrawnLayout::Bar);
-    let (view, mut native) = open(seed, cx);
-    native.update(draw);
-    press("testkit, current network", &mut native);
-    let card = Overlay::Menu(Popover::LeadsIn);
-    assert_eq!(open_now(&view, &mut native), Some(card));
-    let nodes = native.update(draw);
-    find(&nodes, "Image", CODE);
-    let [x0, y0, ..] = edges(&mut native, "leads-in").map(|at| at as f32);
-    let [_, top, right, bottom] = bounds(&nodes, &format!("shell:network-rail/{ON_THE_WEB}"));
-    assert!(
-        x0 >= right && (top - 1. ..bottom).contains(&y0),
-        "beside its tile: {x0},{y0} by {right},{top}..{bottom}"
-    );
-    press("testkit, current network", &mut native);
-    assert_eq!(open_now(&view, &mut native), None);
-}
-
-#[gpui_kit::test]
-fn the_menu_of_networks_says_where_the_one_in_hand_is(cx: &mut TestAppContext) {
-    let nodes = networks_in_their_own_window(on_the_web(seeds::desk()), cx).update(draw);
-    find(&nodes, "Dialog", "Networks");
-    find(&nodes, "Image", CODE);
-    find(&nodes, "Menu", "Networks");
 }
 
 #[gpui_kit::test]

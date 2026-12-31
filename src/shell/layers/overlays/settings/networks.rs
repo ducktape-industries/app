@@ -1,8 +1,8 @@
 //! Settings › Networks: a row for each network this device knows, which opens that network's own
-//! page in the same pane (the link that leads to it, its nodes, this computer's node and halo, checking,
+//! page in the same pane (its nodes, this computer's node and halo, checking,
 //! leaving it), and what holds for every network. While a network ends here, or is asked to be forgotten, a sheet takes the pane.
 use super::super::OverlayLayer;
-use super::{beside, halo, heading, node, setting};
+use super::{halo, heading, node, setting};
 use crate::a11y::Control as _;
 use crate::shell::entities::{
     DialogShown, Forgets, NetworksShown, Overlays, Phase, Session, Windows,
@@ -218,11 +218,6 @@ impl OverlayLayer {
                     ink.ink,
                 ))
             });
-        let link = states.lead.as_ref().map(|lead| {
-            let to = Words::as_is(lead.to.clone());
-            let copied = ink::copyable("settings/network/link", to, lead.to.clone(), ink);
-            beside(lead.title(t), lead.does(t), copied.whole(), ink)
-        });
         let nodes = network
             .nodes
             .iter()
@@ -263,7 +258,6 @@ impl OverlayLayer {
         let leave = self.leave(network, states, acts, ink, t);
         [div().child(back), head]
             .into_iter()
-            .chain(link)
             .chain(programs)
             .chain([nodes])
             .chain(here)

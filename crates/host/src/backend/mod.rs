@@ -118,6 +118,7 @@ pub enum WayThere {
     By(Lead),
 }
 
+#[cfg(test)]
 impl WayThere {
     pub fn lead(&self) -> Option<&Lead> {
         match self {
@@ -132,8 +133,6 @@ impl WayThere {
 pub struct Lead {
     pub by: LeadBy,
     pub to: String,
-    /// Whether whoever gets there may make an account. None where the network did not say.
-    pub anyone_joins: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

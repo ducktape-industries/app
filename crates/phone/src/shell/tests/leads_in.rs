@@ -1,5 +1,4 @@
-//! Where the network in hand is, as the drawer and its sheet say it, and "Add a device", whose sheet brings another
-//! device there.
+//! The network's page from the drawer, and how Add a device brings another here.
 use super::*;
 use crate::os::SHARED;
 use ducktape_host::backend::{KeySeat, RecentEndpoint};
@@ -42,42 +41,44 @@ fn drawn(id: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(id).is_some()
 }
 
-fn opened_from_the_drawer(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    click("home/networks", cx);
-    click("networks/leads-in", cx);
-    assert_eq!(sheet_up(root, cx), (Some(Sheet::LeadsIn), false));
-}
-
 fn copied(cx: &mut VisualTestContext) -> Option<String> {
     cx.read_from_clipboard().and_then(|held| held.text())
 }
 
 #[gpui_kit::test]
-fn the_row_under_the_networks_name_shows_what_leads_there_to_scan_copy_and_send(
-    cx: &mut TestAppContext,
-) {
-    let (root, _, cx) = on(ON_THE_WEB, cx);
-    opened_from_the_drawer(&root, cx);
-    assert!(drawn("leads-in/code", cx), "no code to scan");
-    click("leads-in/copy", cx);
-    assert_eq!(copied(cx).as_deref(), Some(ON_THE_WEB));
-    click("leads-in/share", cx);
-    assert_eq!(SHARED.with(|shared| shared.take()), [ON_THE_WEB]);
-    click("leads-in/add-device", cx);
-    assert_eq!(sheet_up(&root, cx), (Some(Sheet::AddDevice), false));
+fn the_current_network_opens_the_page_its_program_put_in_settings(cx: &mut TestAppContext) {
+    const VIEW: &str = "phone-drawer-page";
+    ducktape_host::contract::testing::touch_first_for_test(true);
+    let (root, shared, cx) = on(ON_THE_WEB, cx);
+    let menus = r#"[{"menu":"network","route":"ours","icon":"icons/bot.svg","name":"About us"}]"#;
+    let says = [
+        ("name", "Our network"),
+        ("group", "Monitor"),
+        ("menus", menus),
+    ];
+    runtime::seat_saying_for_test(&shared.net.network, VIEW, &says);
+    pages::lists(&shared, &[VIEW], cx);
+    click("home/networks", cx);
+    assert!(!drawn("networks/leads-in", cx));
+    click("networks/https://garage.example.org", cx);
+    let Page::Program(VIEW, seat) = root.read_with(cx, |root, cx| root.page(cx)) else {
+        panic!("the network's page did not open");
+    };
+    assert_eq!(
+        runtime::take_route(&shared.net.network, VIEW, seat).as_deref(),
+        Some("ours")
+    );
 }
 
 #[gpui_kit::test]
-fn where_nothing_leads_there_the_sheet_says_what_works_instead(cx: &mut TestAppContext) {
+fn a_network_without_a_page_opens_networks_in_settings(cx: &mut TestAppContext) {
     let (root, _, cx) = on(AT_HOME, cx);
-    opened_from_the_drawer(&root, cx);
-    for of_a_lead in ["leads-in/code", "leads-in/copy", "leads-in/share"] {
-        assert!(
-            !drawn(of_a_lead, cx),
-            "{of_a_lead} of an address of this phone alone"
-        );
-    }
-    assert!(drawn("leads-in/add-device", cx));
+    click("home/networks", cx);
+    click("networks/http://127.0.0.1:1", cx);
+    assert_eq!(
+        root.read_with(cx, |root, cx| root.page(cx)),
+        Page::Root(Tab::Account)
+    );
 }
 
 #[gpui_kit::test]
@@ -92,6 +93,8 @@ fn add_a_device_shows_what_brings_it_here_and_leaves_the_keyboard_down(cx: &mut 
     assert!(!focused(&root, cx), "the keyboard would cover the code");
     click("approve/copy-link", cx);
     assert_eq!(copied(cx).as_deref(), Some(ON_THE_WEB));
+    click("approve/share-link", cx);
+    assert_eq!(SHARED.with(|shared| shared.take()), [ON_THE_WEB]);
     root.update(cx, |root, cx| root.close_sheet(cx));
     run_out(cx);
 

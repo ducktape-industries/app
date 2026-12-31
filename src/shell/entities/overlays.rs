@@ -49,8 +49,6 @@ pub(crate) enum Popover {
     Node,
     Account,
     Notifications,
-    /// What leads to the network in hand, under its name.
-    LeadsIn,
     Group(&'static str),
     /// A network rail tile's menu, by the tile's place.
     NetworkTile(usize),
@@ -74,7 +72,6 @@ impl Popover {
             Self::Node => "node-status",
             Self::Account => "account-menu",
             Self::Notifications => "notifications",
-            Self::LeadsIn => "leads-in",
             Self::Group(_) => "group-menu",
             Self::NetworkTile(_) => "network-tile-menu",
             Self::Tabs(_) => "pane-tabs-menu",
@@ -87,7 +84,6 @@ impl Popover {
             Self::Node => say!(t, node_status),
             Self::Account => say!(t, account),
             Self::Notifications => say!(t, notifications),
-            Self::LeadsIn => say!(t, network),
             Self::Group(group) => ducktape_host::locale::Words::as_is(group),
             Self::NetworkTile(_) => say!(t, network),
             Self::Tabs(_) => say!(t, open_windows),

@@ -1,6 +1,6 @@
 //! The network rail beside the sidebar and under the bar: a tile for each network this device knows, in the person's
 //! order, then Add a network… and Manage networks…. A tile switches, its menu opens a new window on it, and one dropped
-//! on another takes its place. The tile in use opens what leads to its network; its mark breathes while that is reached
+//! on another takes its place. The tile in use opens its network’s page; its mark breathes while that is reached
 //! for, hops as it is back, and may stand elsewhere.
 
 use super::{Chrome, Hang, NetworksDrawn};
@@ -283,7 +283,6 @@ impl Chrome {
         let network = &tile.network;
         let current = network.current();
         let open = drawn.open == Some(at);
-        let leads_in = drawn.leads_in.as_ref().filter(|_| current);
         let menu = Overlay::Menu(Popover::NetworkTile(at));
         let label = network.label();
         let node = network.node().to_owned();
@@ -303,7 +302,7 @@ impl Chrome {
         let group = tile_group(at);
         let switch = (network.offers(Surface::Switcher, false).into_iter().next())
             .map(|action| self.on_network(action));
-        let says_where_it_is = self.toggle(Overlay::Menu(Popover::LeadsIn));
+        let about = self.about_network();
         let (toggle, toggle_by_key, toggle_as_asked) =
             (self.toggle(menu), self.toggle(menu), self.toggle(menu));
         let moves = self.moves(network, [at, count], t);
@@ -371,12 +370,11 @@ impl Chrome {
                     cx.stop_propagation();
                     match &switch {
                         Some(switch) => switch(cx),
-                        None if current => says_where_it_is(cx),
+                        None if current => about(cx),
                         None => {}
                     }
                 })
                 .cursor_pointer()
-                .when(current, |face| face.aria_expanded(leads_in.is_some()))
                 .when(!current, |face| {
                     face.group_hover(group.clone(), move |style| {
                         style.border_1().border_color(strong)
@@ -411,7 +409,6 @@ impl Chrome {
         let face = crate::a11y::Patch {
             custom_actions: offered,
             busy: tile.connecting,
-            has_popup: current.then_some(accesskit::HasPopup::Dialog),
             ..Default::default()
         }
         .on(face);
@@ -479,10 +476,7 @@ impl Chrome {
                 ),
         )
         .with_priority(crate::render::deferred::HOST_BAND + 1);
-        let hangs = match leads_in {
-            Some(shown) => Some(self.leads_in_card(shown, ink, window, cx)),
-            None => open.then(|| self.tile_menu(at, tile, ink, window, cx)),
-        };
+        let hangs = open.then(|| self.tile_menu(at, tile, ink, window, cx));
         div()
             .group(group)
             .relative()

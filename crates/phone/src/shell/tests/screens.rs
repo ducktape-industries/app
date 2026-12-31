@@ -20,7 +20,6 @@ pub(super) fn tabs_and_sheets(root: &Entity<Root>, cx: &mut VisualTestContext, v
         Sheet::Switch,
         Sheet::Notifications(PROGRAM),
         Sheet::Program(PROGRAM),
-        Sheet::LeadsIn,
     ] {
         root.update(cx, |root, cx| root.show(sheet, cx));
         run_out(cx);

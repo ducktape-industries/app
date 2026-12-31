@@ -245,8 +245,8 @@ opens the same way. Whichever way it came, the node it names is reached at once,
 Add a network where the phone is on a network already, which stays until the switch
 is done. The scan takes what leads to a network (`backend::leads_to_a_network`): an invite, a network's link, or the
 web address of a network that has no link, with nothing after it. Any other code is said to be none. That is what a
-device that is in shows on Add a device and under the network's name (README, "A network opened by its link"), so a
-new phone scans it there and shows the code that lets it in.
+device that is in shows on Add a device and the network's own page (README, "A network opened by its link").
+The link alone gets a new phone to the network, not into an account.
 A browser reads no access info (host feature `reach`), so it offers no scan.
 On a network that answers its own accounts alone an account is made by invite alone: joined there with no
 invite, the phone says so where it would ask for a name, and Open an invite leads back to where one is scanned
@@ -514,6 +514,11 @@ The header takes every press from the network's mark to where the row's own cont
 (`Risen::room_as_last_drawn`, which the host measures as it draws the row), and a view hears none of them. What the
 row keeps before its title, a way back, stays the view's. A screen reader has one button for all of it, the mark's,
 which says both names.
+
+The current network's row in that drawer opens its own page, with the same title and destination as its row
+in Settings (`Placed::network_page`). Until all the choices are in, or where there is no single such row,
+it opens Networks in Settings, where the phone lists every choice. A press on another network switches to it.
+While switching, every row chooses a network, even the one in hand: a person can still choose to stay there.
 
 A node that refused the app is not asked again until a person asks (`Heading::refused`). Every place that person may be
 standing says so with Try again: Home, the network's page, and a strip under the main view.

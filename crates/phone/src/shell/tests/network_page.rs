@@ -115,36 +115,6 @@ fn the_list_holds_networks_alone_and_a_row_opens_its_page_moving_nothing(cx: &mu
 }
 
 #[gpui_kit::test]
-fn a_press_copies_a_networks_link_where_other_devices_find_it_by_that(cx: &mut TestAppContext) {
-    use ducktape_host::backend::{NetworkRecord, NodeRecord};
-    use ducktape_host::session::KnownState;
-    const BY_LINK: &str = "network/leads-there";
-    let (_, shared, cx) = on_north(cx);
-    click(NORTHS, cx);
-    assert!(!drawn(BY_LINK, cx), "a link nothing leads by");
-
-    let mut north = NetworkRecord {
-        network: "north".into(),
-        genesis: Some([1; 32]),
-        nodes: vec![NodeRecord {
-            url: NORTH.into(),
-            ..NodeRecord::default()
-        }],
-        ..NetworkRecord::default()
-    };
-    north.by_link.every_app_finds = Some(true);
-    let known = KnownState {
-        networks: vec![north],
-        ..KnownState::default()
-    };
-    (shared.known).update(cx, |it, cx| it.seed(known, cx));
-    run_out(cx);
-    click(BY_LINK, cx);
-    let copied = cx.read_from_clipboard().and_then(|held| held.text());
-    assert_eq!(copied.as_deref(), Some("duck://north-01010101"));
-}
-
-#[gpui_kit::test]
 fn back_from_a_programs_row_pressed_on_the_page_returns_to_the_page(cx: &mut TestAppContext) {
     const VIEW: &str = "phone-network-rows";
     const ROW: &str = "program/phone-network-rows/settings";
@@ -159,6 +129,7 @@ fn back_from_a_programs_row_pressed_on_the_page_returns_to_the_page(cx: &mut Tes
     ducktape_host::runtime::seat_saying_for_test(&shared.net.network, VIEW, &says);
     pages::lists(&shared, &[VIEW], cx);
     click(NORTHS, cx);
+    assert!(!drawn("network/leads-there", cx));
     let norths = page(&root, cx);
     assert!(matches!(norths, Page::Network(_)));
     for by_finger in [false, true] {

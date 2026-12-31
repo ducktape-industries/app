@@ -13,7 +13,6 @@ use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use crate::shell::layouts::DrawnLayout;
 use crate::shell::shortcuts::Listed;
-use ducktape_host::backend::Lead;
 use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::devices::{Allowed, allowed_on};
 use ducktape_host::session::{
@@ -75,8 +74,6 @@ pub(crate) struct NetworksShown {
     pub(crate) halo_on: bool,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
     pub(crate) network: Option<super::NetworkShown>,
-    /// What leads any device to that network.
-    pub(crate) lead: Option<Lead>,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -242,12 +239,6 @@ impl OverlaySources {
                 let rail = reads.read(&self.rail);
                 let networks = networks_of(known, session);
                 let network = reads.read(&self.overlays).network().cloned();
-                let open = network.as_ref().and_then(|shown| {
-                    let mut networks = networks.iter();
-                    networks.find(|network| network.place().is(&shown.place))
-                });
-                let way_there = open.map(|network| known.lead_to(network.node()));
-                let lead = way_there.as_ref().and_then(|way| way.lead().cloned());
                 DialogShown::Networks(Box::new(NetworksShown {
                     networks,
                     name: session.network.clone(),
@@ -258,7 +249,6 @@ impl OverlaySources {
                     halo_on: known.halo_on(&session.chain),
                     nodes: reads.read(&self.nodes).shown(),
                     network,
-                    lead,
                 }))
             }
             #[cfg(not(target_arch = "wasm32"))]

@@ -71,7 +71,6 @@ fn on(halo: HaloState) -> NetworksShown {
         halo_on: true,
         nodes: Default::default(),
         network: None,
-        lead: None,
     }
 }
 

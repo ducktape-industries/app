@@ -731,10 +731,6 @@
     "This link no longer opens {network}",
     "이 링크로는 이제 {network}에 들어갈 수 없습니다"
   ],
-  "link_of_network_is_unheard": [
-    "The link to {network} isn't known here yet",
-    "이 기기에 저장된 {network} 네트워크 링크가 없습니다"
-  ],
   "link_opens_in_program_not_here": [
     "This link opens in {program}, a program this network doesn't have.",
     "이 네트워크에는 이 링크를 여는 프로그램({program})이 없습니다."
@@ -843,17 +839,9 @@
     "{network} didn't create the account. {why}",
     "{network, particle, 이/가} 계정을 생성하지 않았습니다. {why}"
   ],
-  "network_has_no_link_yet": [
-    "{network} has no link yet",
-    "{network} 네트워크에는 아직 링크가 없습니다"
-  ],
   "network_holds_no_blob_id": [
     "The network holds no blob {id}.",
     "네트워크에 블롭 {id, particle, 이/가} 없습니다."
-  ],
-  "network_link": [
-    "Network link",
-    "네트워크 링크"
   ],
   "network_link_or_address": [
     "Network name, link or address",
@@ -1066,18 +1054,6 @@
   "open_invite_on_new_device": [
     "On the new device, open an invite to {network}. Choose there to add it from another device instead of making an account, and type the code it shows here.",
     "새 기기에서 {network} 초대장을 여세요. 새 계정을 만들지 말고 다른 기기를 통해 추가하는 방법을 선택하세요. 새 기기에 표시된 코드를 여기에 입력하세요."
-  ],
-  "open_it_in_any_browser": [
-    "Open it in any browser, or type it into Ducktape.",
-    "브라우저에서 열거나 Ducktape에 주소를 입력하세요."
-  ],
-  "open_it_in_any_browser_by_invite": [
-    "Open it in any browser, or type it into Ducktape. It lets nobody in by itself: people new here need an invite.",
-    "브라우저에서 열거나 Ducktape에 주소를 입력하세요. 주소만으로는 참여할 수 없습니다. 처음 참여하려면 초대가 필요합니다."
-  ],
-  "open_it_in_any_browser_where_anyone_joins": [
-    "Open it in any browser, or type it into Ducktape. Anyone can make an account here.",
-    "브라우저에서 열거나 Ducktape에 주소를 입력하세요. 누구나 계정을 만들 수 있습니다."
   ],
   "open_title_source": [
     "Open {title}, {source}",
@@ -1527,10 +1503,6 @@
     "the type is too small",
     "글씨가 너무 작아요"
   ],
-  "these_two_show_how": [
-    "A device of yours and people you invite still get in. These two show how.",
-    "다른 기기를 추가하거나 사람을 초대할 수 있습니다. 아래 두 방법을 확인하세요."
-  ],
   "these_words_open_old_messages": [
     "These words open old messages, and this link alone doesn't show that it leads to the {network} they are from. Open an invite link from someone on {network}, then type the words again.",
     "이 복구 단어로 이전 메시지를 열 수 있지만 이 링크만으로는 메시지가 저장된 {network} 네트워크인지 확인할 수 없습니다. {network} 구성원에게 초대 링크를 받아 연 뒤 복구 단어를 다시 입력하세요."
@@ -1879,14 +1851,6 @@
     "Type all {words, number} words.",
     "단어 {words}개를 모두 입력해 주세요."
   ],
-  "type_it_on_any_phone": [
-    "Type it on any phone or computer to reach this network. It lets nobody in by itself: people new here need an invite.",
-    "휴대폰이나 컴퓨터에서 이 링크로 네트워크를 열 수 있습니다. 링크만으로는 참여할 수 없습니다. 처음 참여하려면 초대가 필요합니다."
-  ],
-  "type_it_on_any_phone_where_anyone_joins": [
-    "Type it on any phone or computer to reach this network. Anyone can make an account here.",
-    "휴대폰이나 컴퓨터에서 이 링크로 네트워크를 열 수 있습니다. 누구나 계정을 만들 수 있습니다."
-  ],
   "type_name_others_will_see": [
     "Type the name others will see first.",
     "먼저 다른 사람에게 보일 이름을 입력하세요."
@@ -1974,10 +1938,6 @@
   "voice_cant_be_played_why": [
     "The voice can't be played: {why}",
     "음성을 재생하지 못합니다: {why}"
-  ],
-  "web_address": [
-    "Web address",
-    "웹 주소"
   ],
   "what_arrived_is_not_what": [
     "What arrived is not what this network lists",
