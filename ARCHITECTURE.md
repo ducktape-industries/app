@@ -1527,15 +1527,33 @@ and the node has yet to serve, the sidebar's head or the bar says that it starts
 In use, a node that is away is quiet words: the app reaches for it again by
 itself. They say as much as this device found out and no more, and what a person
 may try where that would help (`Silence`, `crates/host/src/session/silence.rs`,
-the one place that words it): that the node's computer is not found where nodes
-are looked up, so it is asleep, off or offline, and when it last answered; that
-it was found and a network on the way lets nothing through; that nothing says
-where it is; or that this device is offline. The session reads them off how the
-way to the node goes (`Session::explained`, over `reach::Direct`) and the last
-answer off the network's record. A look-up nothing answered while the device was
-offline says that and no more of the node (`Reaching::Offline`), and once an ask
-finds the device back online, the way is looked for anew. They stand beside the network's name and the
-bar's dot, over the sidebar's search and in the phone's header, and a view asks
+the one place that words it): that it was asked again and did not answer, and
+when it last did; that the node's computer is not found where nodes are looked
+up, so it is asleep, off or offline, and when it last answered; that it was
+found and a network on the way lets nothing through; that nothing says where it
+is; or that this device is offline. The session reads them off how the way to
+the node goes (`Session::explained`, over `reach::Direct`) and the last answer
+off this run, else off the network's record (`Session::last_reply`). The first
+ask follows a closed link at once, so a node that restarts is asked while it is
+still down, and from here it looks like a computer that is off: what a second miss
+found takes the place of "Reconnecting" and brings nothing up by itself. A
+look-up nothing answered while the device was offline says that and no more of
+the node (`Reaching::Offline`), and once an ask finds the device back online, the
+way is looked for anew.
+
+Which computer fell silent is said only where one alone keeps the network: the
+network's members and its validators are the same one key, and that key gave the
+last answer. The session asks for that computer's name beside the ways there
+(`Session::ask_computer_name`), of the account that holds the key or the one
+halo pairs with it, so the way in never waits for a name. It is kept for the
+session alone. Otherwise the words name the network.
+
+They stand beside the bar's dot and in the phone's header. In the sidebar's head
+the words beside the network's name open them over the foot of the rows, and a
+cross puts them away; what a look-up found out stands there by itself. No row and
+no window moves for them. The sidebar and the bar's dot say too what becomes
+meanwhile of what a person writes (`Silence::meanwhile`): what this device has
+not sent yet, and no more, since a write on its way may have arrived. A view asks
 for them as `host.network_away`, none while the node answers: an empty pane says
 them in place of its program, and a room beside the messages that wait
 (`methods::Held`), so no program words a reason. One rule tells that from a node only a

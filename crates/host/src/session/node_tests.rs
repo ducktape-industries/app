@@ -7,6 +7,7 @@
 //! machine's, not a unit test's. The sessions here are seeded on a node
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
+use super::silence::{LastReply, Responder};
 use super::tests::{
     Heads, a_query_answered, a_query_answered_by, heads, notifies, session, session_of, source,
     status, still,
@@ -718,6 +719,13 @@ fn following(
     (session, asked, heads)
 }
 
+fn last_reply(session: &Entity<Session>, cx: &mut TestAppContext) -> Option<LastReply> {
+    match state(session, cx).link {
+        Link::Away(Silence::Unanswered(last)) => Some(last),
+        _ => None,
+    }
+}
+
 fn height(session: &Entity<Session>, cx: &mut TestAppContext) -> i64 {
     chain(session, cx).read_with(cx, |chain, _| chain.height)
 }
@@ -865,6 +873,12 @@ fn a_lost_node_reads_answering_at_its_next_head_which_asks_its_status(cx: &mut T
     );
     assert!(lost.connected, "a lost node is still the node in hand");
     assert_eq!(asked.get(), 0, "the loss asked a status");
+    heads.lose();
+    cx.run_until_parked();
+    let heard = chain(&session, cx).read_with(cx, |chain, _| chain.heard);
+    let last = last_reply(&session, cx).expect("asked again, it did not answer");
+    let by = Responder::Network;
+    assert_eq!(last, LastReply { at: heard, by });
     heads.send(8);
     cx.run_until_parked();
     assert!(
@@ -873,6 +887,34 @@ fn a_lost_node_reads_answering_at_its_next_head_which_asks_its_status(cx: &mut T
     );
     assert_eq!(asked.get(), 1, "the head after a loss asked no status");
     assert_eq!(heads.opens(), 1, "a loss its source heals opened it again");
+}
+
+#[gpui_kit::test]
+fn a_silent_computer_is_named_where_it_alone_keeps_the_network_and_answered_last(
+    cx: &mut TestAppContext,
+) {
+    let answers = NodeStatus {
+        identity: vec![1; 32],
+        ..testnet(7)
+    };
+    let (session, _, heads) = following(move |_| Ok(answers.clone()), cx);
+    let mut by = |key: u8, name: Option<&str>| {
+        session.update(cx, |session, cx| session.ask_status(cx));
+        cx.run_until_parked();
+        session.update(cx, |session, _| session.only_member_is(vec![key; 32], name));
+        for _ in 0..2 {
+            heads.lose();
+            cx.run_until_parked();
+        }
+        let last = last_reply(&session, cx).expect("nothing says who fell silent");
+        heads.send(8);
+        cx.run_until_parked();
+        last.by
+    };
+    let press = || Some("press".to_owned());
+    assert_eq!(by(1, Some("press")), Responder::Computer(press()));
+    assert_eq!(by(1, None), Responder::Computer(None));
+    assert_eq!(by(2, Some("press")), Responder::Network, "another answered");
 }
 
 #[gpui_kit::test]
@@ -2733,14 +2775,13 @@ fn a_status_that_fails_while_heads_arrive_leaves_the_node_answering(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn a_restart_a_refused_connection_and_another_page_in_its_place_read_reconnecting(
+fn a_restart_reads_reconnecting_until_an_ask_is_refused_and_then_since_when(
     cx: &mut TestAppContext,
 ) {
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     heads.send(7);
     cx.run_until_parked();
-    let away = [
-        noded_client::Error::Transport(noded_client::words::own("the heads socket closed")),
+    let refusals = [
         noded_client::Error::Unreachable(noded_client::words::own("connection refused")),
         noded_client::Error::NotANode { status: 502 },
         noded_client::Error::NotANode { status: 403 },
@@ -2749,15 +2790,19 @@ fn a_restart_a_refused_connection_and_another_page_in_its_place_read_reconnectin
             sentence: "forbidden".into(),
         },
     ];
-    for error in away {
-        let said = error.to_string();
-        heads.fail(error);
+    for refusal in refusals {
+        let said = refusal.to_string();
+        heads.fail(noded_client::Error::Transport(noded_client::words::own(
+            "the heads socket closed",
+        )));
         cx.run_until_parked();
-        assert_eq!(
-            state(&session, cx).link,
-            Link::Away(Silence::Unexplained),
-            "{said}"
-        );
+        let link = state(&session, cx).link;
+        assert_eq!(link, Link::Away(Silence::Unexplained), "before {said}");
+        heads.fail(refusal);
+        cx.run_until_parked();
+        let link = state(&session, cx).link;
+        let is_unanswered = matches!(link, Link::Away(Silence::Unanswered(_)));
+        assert!(is_unanswered, "{said}: {link:?}");
         heads.send(8);
         cx.run_until_parked();
         assert_eq!(
@@ -2848,7 +2893,7 @@ fn why_a_node_is_silent_is_read_off_the_way_to_it_and_stands_while_it_is_tried_a
     assert_eq!(absent, Link::Away(Silence::Offline), "it is this device");
     let absent = missed(silent(), cx);
     let since = |link: &Link| match link.silence() {
-        Some(Silence::Absent { answered }) => *answered,
+        Some(Silence::Absent { answered }) => answered.clone(),
         other => panic!("{other:?}"),
     };
     assert!(since(&absent).is_some(), "it answered in this run");
@@ -2942,12 +2987,18 @@ fn when_a_node_last_answered_is_known_to_the_next_run_and_unsaid_after_a_crash(
         (session, heads)
     };
     let since = |session: &Entity<Session>, cx: &mut TestAppContext| {
+        let unanswered = last_reply(session, cx).map(|last| last.at);
         let gone = stopped_at(Unmet::Unlinked);
         session.update(cx, |session, cx| session.direct_moved(&gone, cx));
-        match state(session, cx).link {
-            Link::Away(Silence::Absent { answered }) => answered,
+        let absent = match state(session, cx).link {
+            Link::Away(Silence::Absent { answered }) => answered.map(|last| last.at),
             other => panic!("{other:?}"),
-        }
+        };
+        assert_eq!(
+            unanswered, absent,
+            "said only once the look-up found nothing"
+        );
+        absent
     };
     let (never, _heads) = run(false, cx);
     assert_eq!(since(&never, cx), None, "it never answered this device");

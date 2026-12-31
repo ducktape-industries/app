@@ -88,6 +88,7 @@ fn its_link_leads(by_link: bool) -> WaysThere {
         by_link,
         through: Some(through.into_iter().collect()),
         on_the_web: None,
+        alone: None,
     }
 }
 
@@ -336,6 +337,7 @@ fn a_network_found_through_another_introducer_alone_is_not_told_by_its_link() {
         by_link: true,
         through,
         on_the_web: None,
+        alone: None,
     };
     let every_apps = default_introducer().key;
     assert!(note_ways_there(

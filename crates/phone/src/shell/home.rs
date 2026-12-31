@@ -157,7 +157,7 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
         match &session.link {
             Link::Connected => on,
             Link::Unheard => connecting(network, t),
-            Link::Away(silence) => (silence.caption(network, t))
+            Link::Away(silence) => (silence.caption_in_full(network, t))
                 .unwrap_or_else(|| say!(t, network_reconnecting, network)),
             Link::Disconnected(_) | Link::Unled(_) | Link::Down(_) => {
                 say!(t, network_disconnected, network)

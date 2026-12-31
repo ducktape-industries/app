@@ -9,11 +9,10 @@ pub enum Silence {
     /// No more than that it does not answer.
     #[default]
     Unexplained,
+    /// It was asked again and did not answer that either.
+    Unanswered(LastReply),
     /// What says where nodes are does not find its computer: it is asleep, off or offline.
-    Absent {
-        /// The wall second it last answered this device, where that is known.
-        answered: Option<i64>,
-    },
+    Absent { answered: Option<LastReply> },
     /// Its computer was found, and a network between it and this device let nothing through.
     Barred,
     /// Nothing that says where it is answers.
@@ -22,11 +21,42 @@ pub enum Silence {
     Offline,
 }
 
+/// When the node in hand last answered this device, by wall second, and who that was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastReply {
+    pub(super) at: i64,
+    pub(super) by: Responder,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Responder {
+    /// The one computer that keeps the network, by its name where it has one.
+    Computer(Option<String>),
+    /// One of several, or nobody knows how many there are.
+    Network,
+}
+
+impl LastReply {
+    fn said(&self, network: &str, t: Tongue) -> Words {
+        let when = moment(self.at, t);
+        match &self.by {
+            Responder::Computer(Some(computer)) => {
+                say!(t, no_reply_since_from_computer, when, computer)
+            }
+            Responder::Computer(None) => {
+                say!(t, no_reply_since_from_networks_computer, when, network)
+            }
+            Responder::Network => say!(t, no_reply_since_from_network, when, network),
+        }
+    }
+}
+
 impl Silence {
     /// It beside the network's name; none where nothing is known.
     pub fn caption(&self, network: &str, t: Tongue) -> Option<Words> {
         match self {
             Self::Unexplained => None,
+            Self::Unanswered(last) => Some(say!(t, no_reply_since, when = moment(last.at, t))),
             Self::Absent { .. } => Some(say!(t, its_computer_doesnt_answer)),
             Self::Barred => Some(say!(t, link_is_blocked)),
             Self::Unlisted => Some(say!(t, cant_look_network_up, network)),
@@ -36,11 +66,21 @@ impl Silence {
 
     /// [`Silence::caption`] where there is room to say since when.
     pub fn caption_in_full(&self, network: &str, t: Tongue) -> Option<Words> {
-        let Self::Absent { answered: Some(at) } = self else {
-            return self.caption(network, t);
-        };
-        let when = Moment::of(*at, t).said;
-        Some(say!(t, its_computer_hasnt_answered_since, when))
+        match self {
+            Self::Unanswered(last)
+            | Self::Absent {
+                answered: Some(last),
+            } => Some(last.said(network, t)),
+            _ => self.caption(network, t),
+        }
+    }
+
+    pub fn in_short(&self, t: Tongue) -> Option<Words> {
+        matches!(self, Self::Unanswered(_)).then(|| say!(t, no_reply))
+    }
+
+    pub fn meanwhile(t: Tongue) -> Words {
+        say!(t, unsent_changes_stay_here)
     }
 
     /// Why and what comes next, under [`Silence::caption`].
@@ -56,15 +96,18 @@ impl Silence {
                 say!(t, cant_connect_to_network_right, network),
                 say!(t, it_opens_by_itself_once_it),
             ),
+            Self::Unanswered(last) => (
+                last.said(network, t),
+                say!(t, once_it_is_back_network, network),
+            ),
             Self::Absent { answered } => {
-                let last = answered.map(|at| Moment::of(at, t).last_answered(t));
                 let why = say!(t, it_is_asleep_off_or);
                 let next = say!(t, once_it_is_back_network, network);
-                let note = [Some(why), last, Some(next)].into_iter().flatten();
-                (
-                    say!(t, networks_computer_doesnt_answer, network),
-                    Words::joined(note, " "),
-                )
+                let title = (answered.as_ref()).map_or_else(
+                    || say!(t, networks_computer_doesnt_answer, network),
+                    |last| last.said(network, t),
+                );
+                (title, Words::joined([why, next], " "))
             }
             Self::Barred => (
                 say!(t, no_way_through_to_network, network),
@@ -87,34 +130,18 @@ fn device(t: Tongue) -> Words {
 }
 
 /// A second as a person says it: its time of day alone while that day lasts.
-struct Moment {
-    is_today: bool,
-    said: Words,
+fn moment(at: i64, t: Tongue) -> Words {
+    moment_seen(at, notify::wall(), t)
 }
 
-impl Moment {
-    fn of(at: i64, t: Tongue) -> Self {
-        Self::seen(at, notify::wall(), t)
-    }
-
-    fn seen(at: i64, now: i64, t: Tongue) -> Self {
-        let here = |second: i64| {
-            u64::try_from(second.saturating_add(local_offset(second))).unwrap_or_default()
-        };
-        let (at, now) = (here(at), here(now));
-        let is_today = civil(at) == civil(now);
-        let said = match is_today {
-            true => time_of_day(at, t),
-            false => minute(at, t),
-        };
-        Self { is_today, said }
-    }
-
-    fn last_answered(self, t: Tongue) -> Words {
-        match self.is_today {
-            true => say!(t, it_last_answered_at, when = self.said),
-            false => say!(t, it_last_answered_on, when = self.said),
-        }
+fn moment_seen(at: i64, now: i64, t: Tongue) -> Words {
+    let here = |second: i64| {
+        u64::try_from(second.saturating_add(local_offset(second))).unwrap_or_default()
+    };
+    let (at, now) = (here(at), here(now));
+    match civil(at) == civil(now) {
+        true => time_of_day(at, t),
+        false => minute(at, t),
     }
 }
 
@@ -133,6 +160,10 @@ mod tests {
     fn each_silence_reads_apart_and_says_no_more_than_was_found_out() {
         let silences = [
             Silence::Unexplained,
+            Silence::Unanswered(LastReply {
+                at: noon_here(),
+                by: Responder::Network,
+            }),
             Silence::Absent { answered: None },
             Silence::Barred,
             Silence::Unlisted,
@@ -168,16 +199,39 @@ mod tests {
     #[test]
     fn the_day_is_said_only_once_it_is_over() {
         let at = noon_here();
-        let said = |now: i64, t: Tongue| {
-            let moment = Moment::seen(at, now, t);
-            (moment.said.to_string(), moment.last_answered(t).to_string())
+        let said = |now: i64, t: Tongue| moment_seen(at, now, t).to_string();
+        assert_eq!(said(at + 3_600, Tongue::ENGLISH), "12:00 PM");
+        assert_eq!(said(at, Tongue::brought("ko")), "오후 12:00");
+        assert_eq!(said(at + DAY, Tongue::ENGLISH), "4 Oct, 12:00 PM");
+    }
+
+    #[test]
+    fn a_computer_is_named_only_where_it_alone_keeps_the_network() {
+        let at = noon_here();
+        let when = moment(at, Tongue::ENGLISH);
+        let said = |by: Responder| {
+            let last = LastReply { at, by };
+            let absent = Silence::Absent {
+                answered: Some(last.clone()),
+            };
+            let unanswered = Silence::Unanswered(last);
+            let in_full = unanswered.caption_in_full("shop", Tongue::ENGLISH);
+            assert_eq!(in_full, absent.caption_in_full("shop", Tongue::ENGLISH));
+            assert_eq!(in_full, Some(unanswered.says("shop", Tongue::ENGLISH).0));
+            in_full.unwrap().to_string()
         };
-        let (when, last) = said(at + 3_600, Tongue::ENGLISH);
-        assert_eq!(when, "12:00 PM");
-        assert_eq!(last, "It last answered at 12:00 PM.");
-        assert_eq!(said(at, Tongue::brought("ko")).0, "오후 12:00");
-        let (when, last) = said(at + DAY, Tongue::ENGLISH);
-        assert_eq!(when, "4 Oct, 12:00 PM");
-        assert_eq!(last, "It last answered on 4 Oct, 12:00 PM.");
+        let named = Responder::Computer(Some("press".into()));
+        assert_eq!(
+            said(named),
+            format!("No reply since {when} from the computer “press”")
+        );
+        assert_eq!(
+            said(Responder::Computer(None)),
+            format!("No reply since {when} from shop's computer")
+        );
+        assert_eq!(
+            said(Responder::Network),
+            format!("No reply since {when} from shop")
+        );
     }
 }

@@ -63,7 +63,7 @@ pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
 /// it, since a view that was read stays on screen and says nothing of it.
 pub(super) fn under_the_name(heading: &Heading, t: Tongue) -> Words {
     let silence = heading.link.silence().filter(|_| heading.connected);
-    let why = silence.and_then(|silence| silence.caption(&heading.network, t));
+    let why = silence.and_then(|silence| silence.caption_in_full(&heading.network, t));
     let me = heading.me.as_ref().map(|(_, name)| name.clone());
     why.unwrap_or_else(|| Words::as_is(me.unwrap_or_default()))
 }

@@ -450,6 +450,7 @@ pub async fn validates(client: &Client, network: &str, key: &dyn Signer) -> Resu
 /// How any device gets to a network, as the computers that run it say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WaysThere {
+    pub alone: Option<Vec<u8>>,
     /// By the network's link: a computer says so for as long as an introducer the network chose takes its card.
     pub by_link: bool,
     /// The keys of the introducers it chose to be found through. None where nobody says which those are.
@@ -480,11 +481,42 @@ pub async fn ways_there(
         true => found_through(client, network, signer).await?,
         false => Some(Vec::new()),
     };
+    let alone = match (members.as_slice(), validators.as_slice()) {
+        ([member], [validator]) if member.key == *validator => Some(member.key.clone()),
+        _ => None,
+    };
     Ok(WaysThere {
+        alone,
         by_link,
         through,
         on_the_web: run_it.find_map(|member| on_the_web(member.address.as_deref()?)),
     })
+}
+
+pub async fn computer_name(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+    key: Vec<u8>,
+) -> Result<Option<String>, Phrase> {
+    let asked = halo_role::Query::Beside { key: key.clone() };
+    let other = match ask_if_known(client, (network, abi::role::HALO), asked, signer).await? {
+        Some(halo_role::Reply::Beside(other)) => other,
+        _ => None,
+    };
+    let keys = other.into_iter().chain([key]);
+    let are = keys.map(own::Reference::Key).collect();
+    let asked = own::Query::Who { are };
+    let reply = ask_if_known(client, (network, abi::role::IDENTITY), asked, signer).await?;
+    let Some(own::Reply::Known(known)) = reply else {
+        return Ok(None);
+    };
+    Ok(known.into_iter().find_map(|account| {
+        let account = account?.read()?;
+        let computer = own::Sort::of(&account.kind()?) == own::Sort::Computer;
+        let named = computer && !account.revoked() && !account.name.trim().is_empty();
+        named.then_some(account.name)
+    }))
 }
 
 /// The introducers that the network chose to be found through, of those it lists. None where its halo does not say.
@@ -1058,6 +1090,87 @@ mod tests {
         let (client, _) = node_answering(own::PROGRAM, answers).await;
         client.heard_roles(&abi::Roles::from_iter([(abi::role::HALO, HALO)]));
         ways_there(&client, "testkit", &FixedSigner).await
+    }
+
+    #[tokio::test]
+    async fn one_validator_is_not_necessarily_the_only_member() {
+        let alone = async |keys: Vec<u8>| {
+            let members = keys.into_iter().map(|key| (vec![key; 32], None)).collect();
+            told_by(Vec::new(), members).await.unwrap().alone
+        };
+        assert_eq!(alone(vec![1]).await, Some(vec![1; 32]));
+        assert_eq!(alone(vec![1, 2]).await, None);
+        assert_eq!(alone(vec![2]).await, None);
+        assert_eq!(alone(Vec::new()).await, None);
+    }
+
+    #[tokio::test]
+    async fn the_computer_beside_the_member_can_name_it_but_a_person_cannot() {
+        const HALO: &str = "paired";
+        let named = async |other: Result<Option<Vec<u8>>, abi::Refusal>| {
+            let answers = move |target: &str, query: &[u8]| match target {
+                HALO => {
+                    let asked = halo_role::Query::Beside { key: vec![1; 32] };
+                    assert_eq!(abi::decode(query), Ok(asked));
+                    let other = other.clone()?;
+                    Ok(abi::encode(&halo_role::Reply::Beside(other)))
+                }
+                own::PROGRAM => {
+                    let own::Query::Who { are } = abi::decode(query).unwrap() else {
+                        panic!("not asked who holds the keys");
+                    };
+                    let accounts = are.into_iter().map(|reference| {
+                        let own::Reference::Key(key) = reference else {
+                            panic!("not a key")
+                        };
+                        let computer = key == [2; 32];
+                        let keys = vec![own::Key {
+                            scheme: abi::Scheme::Ed25519,
+                            key,
+                            label: None,
+                            added_at: 0,
+                        }];
+                        let control = match computer {
+                            true => own::Control::Program {
+                                manager: 1,
+                                category: own::Category::Computer,
+                                life: own::Life::Active { keys },
+                                script: None,
+                            },
+                            false => own::Control::User { keys },
+                        };
+                        let account = own::Account {
+                            number: if computer { 2 } else { 1 },
+                            card: own::Card {
+                                name: if computer { "press" } else { "mina" }.into(),
+                                avatar: None,
+                                bio: None,
+                                updated_at: 0,
+                            },
+                            control,
+                        };
+                        Some(abi::open::Open::of(&own::Known::of(&account)))
+                    });
+                    Ok(abi::encode(&own::Reply::Known(accounts.collect())))
+                }
+                other => Err(runs_nowhere(other)),
+            };
+            let (client, _) = node_answering(own::PROGRAM, answers).await;
+            client.heard_roles(&abi::Roles::from_iter([
+                (abi::role::HALO, HALO),
+                (abi::role::IDENTITY, own::PROGRAM),
+            ]));
+            computer_name(&client, "testkit", &FixedSigner, vec![1; 32]).await
+        };
+        assert_eq!(named(Ok(Some(vec![2; 32]))).await, Ok(Some("press".into())));
+        assert_eq!(named(Ok(None)).await, Ok(None));
+        let failed = abi::Refusal::new(abi::reason::UNSUPPORTED, "no such query");
+        assert_eq!(named(Err(failed)).await, Ok(None));
+        let failed = abi::Refusal::new("internal", "it failed");
+        assert!(
+            named(Err(failed)).await.is_err(),
+            "a failure read as no name"
+        );
     }
 
     #[tokio::test]

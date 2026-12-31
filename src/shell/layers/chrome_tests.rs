@@ -365,6 +365,71 @@ fn what_the_app_leaves_by_itself_moves_no_window_and_is_said_beside_the_dot(
 }
 
 #[gpui_kit::test]
+fn a_network_asked_again_in_vain_brings_nothing_up_and_opens_over_the_rows_when_pressed(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    listed(&app, Roster::listing(&["chrome-silent"]), &mut native);
+    app.session.update(&mut native, |session, cx| {
+        let on_it = SessionState {
+            connected: true,
+            network: "shop".into(),
+            ..session.get().clone()
+        };
+        session.seed(on_it, cx);
+    });
+    let answers = |height: u64, native: &mut VisualTestContext| {
+        polled(&app, status(height), native);
+        draw_as(&app, DrawnLayout::Sidebar, native);
+    };
+    answers(7, &mut native);
+    let place = |what: &'static str, native: &mut VisualTestContext| {
+        native.update(draw);
+        native.debug_bounds(what)
+    };
+    let lost = |native: &mut VisualTestContext| {
+        app.session.update(native, |session, cx| {
+            let lost = noded_client::Error::Unreachable(noded_client::words::own("lost"));
+            session.status_answered(Err(lost), cx);
+        });
+        native.run_until_parked();
+    };
+    let press_the_words = |native: &mut VisualTestContext| {
+        let words = place("sidebar/silence/words", native).expect("nothing to press");
+        native.simulate_click(words.center(), gpui_kit::Modifiers::none());
+        native.run_until_parked();
+    };
+    let rows = place("sidebar-slot", &mut native).unwrap();
+    lost(&mut native);
+    lost(&mut native);
+    let note = place("sidebar/silence", &mut native);
+    assert_eq!(note, None, "a restart brings it up");
+    press_the_words(&mut native);
+    let note = place("sidebar/silence", &mut native).unwrap();
+    assert_eq!(
+        place("sidebar-slot", &mut native),
+        Some(rows),
+        "it moves the rows"
+    );
+    assert_eq!(note.bottom(), rows.bottom());
+    assert_eq!(
+        times_said("Unsent changes stay on this device", &mut native),
+        1
+    );
+    press("Dismiss", &mut native);
+    lost(&mut native);
+    assert_eq!(place("sidebar/silence", &mut native), None, "it came back");
+    press_the_words(&mut native);
+    assert!(place("sidebar/silence", &mut native).is_some());
+    answers(8, &mut native);
+    assert_eq!(place("sidebar/silence", &mut native), None);
+    lost(&mut native);
+    lost(&mut native);
+    let note = place("sidebar/silence", &mut native);
+    assert_eq!(note, None, "a press outlives its silence");
+}
+
+#[gpui_kit::test]
 fn a_node_away_is_said_in_words_and_only_where_the_desk_does_not_say_it(cx: &mut TestAppContext) {
     let (app, _, _, mut native) = console(cx);
     let in_words = |native: &mut VisualTestContext| {

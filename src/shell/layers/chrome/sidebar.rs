@@ -1,6 +1,6 @@
 //! The sidebar's column: down the left of the Sidebar layout's console, and the whole of the control center. The
-//! network's name, why its node is away or refused the app (`refused.rs`), Search, the `sidebar` program's view in its
-//! slot, and a footer: each but the slot a cached part, so the program's view waking draws none of them.
+//! network's name, why its node refused the app (`refused.rs`), Search, the `sidebar` program's view in its slot under
+//! why the node is silent, and a footer: each but the slot a cached part, so the program's view waking draws none.
 
 use super::{
     Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, Observed, Overlay, Popover,
@@ -22,17 +22,134 @@ const NAME_INSET: f32 = 8.;
 const NAME_TALL: f32 = 26.;
 /// What the longest name leaves of a head that is the window's title bar, to move the window by.
 const HOLD: f32 = 40.;
-
-/// Why `network`'s node does not answer, over the rows and across them, once that is known.
-fn why_it_is_away(network: &str, silence: &Silence, ink: &Ink, t: Tongue) -> Option<Stateful<Div>> {
-    let said = silence.caption_in_full(network, t)?;
-    let why = silence.why(network, t)?;
-    let row = away_in_words(Some(said), ink, t).id("sidebar/away");
-    let row = row.px(px(14.)).py(px(8.)).flex_shrink_0();
-    Some(row.aria_description(why.clone()).tooltip(ink::tip(why)))
-}
+const CLOSE: f32 = 20.;
 
 impl Chrome {
+    fn why_it_is_silent_over_the_foot_of_the_rows(
+        &self,
+        frame: &ChromeFrame,
+        ink: &Ink,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let t = Tongue::of(cx);
+        let shown = |(_, silence): &&(String, Silence)| self.shows_the_silence(silence);
+        let (network, silence) = frame.silence.as_ref().filter(shown)?;
+        let (said, why) = (
+            silence.caption_in_full(network, t)?,
+            silence.why(network, t)?,
+        );
+        let kept = Silence::meanwhile(t);
+        let chrome = cx.weak_entity();
+        let put_away = move |cx: &mut App| {
+            let _ = chrome.update(cx, |this, cx| {
+                this.silence_note = Some(false);
+                cx.notify();
+            });
+        };
+        let close = item(
+            "sidebar/silence/close",
+            say!(t, dismiss),
+            false,
+            None,
+            Box::new(put_away),
+            ink,
+        );
+        let close = close
+            .h(px(CLOSE))
+            .w(px(CLOSE))
+            .px(px(0.))
+            .justify_center()
+            .child(ink::icon("icons/x.svg", ink.muted).size(px(12.)));
+        let first = div()
+            .flex()
+            .gap(px(4.))
+            .child(
+                ink::note_text(ink.ink)
+                    .flex_1()
+                    .min_w_0()
+                    .child(said.clone()),
+            )
+            .child(close);
+        let note = crate::a11y::live(
+            div().id("sidebar/silence"),
+            Role::Status,
+            accesskit::Live::Polite,
+            Words::joined([said, kept.clone()], ". "),
+        );
+        let note = note
+            .debug_selector(|| "sidebar/silence".to_owned())
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .pl(px(14.))
+            .pr(px(6.))
+            .py(px(8.))
+            .bg(ink.bg)
+            .border_t_1()
+            .border_color(ink.line)
+            .block_mouse_except_scroll()
+            .child(first)
+            .child(ink::note_text(ink.muted).pr(px(8.)).child(kept));
+        Some(note.aria_description(why.clone()).tooltip(ink::tip(why)))
+    }
+
+    pub(super) fn silence_follows(&mut self, cx: &App) {
+        let is_silent = self.frame.read(cx).get().silence.is_some();
+        self.silence_note = self.silence_note.filter(|_| is_silent);
+    }
+
+    fn shows_the_silence(&self, silence: &Silence) -> bool {
+        let comes_by_itself = !matches!(silence, Silence::Unanswered(_));
+        self.silence_note.unwrap_or(comes_by_itself)
+    }
+
+    fn opening_the_silence(
+        &self,
+        away: Div,
+        network: &str,
+        silence: &Silence,
+        ink: &Ink,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = Tongue::of(cx);
+        let Some(said) = silence.caption_in_full(network, t) else {
+            return away.into_any_element();
+        };
+        let Some(why) = silence.why(network, t) else {
+            return away.into_any_element();
+        };
+        let chrome = cx.weak_entity();
+        let open_or_shut = move |cx: &mut App| {
+            let _ = chrome.update(cx, |this, cx| {
+                let silent = this.frame.read(cx).get().silence.clone();
+                let is_shown = silent.is_some_and(|(_, silence)| this.shows_the_silence(&silence));
+                this.silence_note = Some(!is_shown);
+                cx.notify();
+            });
+        };
+        let button = item(
+            "sidebar/silence/words",
+            said.clone(),
+            false,
+            None,
+            Box::new(open_or_shut),
+            ink,
+        );
+        let kept = Words::joined([why.clone(), Silence::meanwhile(t)], " ");
+        button
+            .debug_selector(|| "sidebar/silence/words".to_owned())
+            .h(px(NAME_TALL))
+            .px(px(4.))
+            .child(away)
+            .aria_description(kept)
+            .tooltip(ink::tip(Words::joined([said, why], ". ")))
+            .into_any_element()
+    }
+
     pub(super) fn sidebar(
         &mut self,
         frame: ChromeFrame,
@@ -41,8 +158,7 @@ impl Chrome {
     ) -> AnyElement {
         let ink = &Ink::of(ducktape_host::theme::chosen(cx), frame.dark);
         let beside_a_desk = frame.layout == crate::shell::layouts::DrawnLayout::Sidebar;
-        let silent = (frame.silence.as_ref())
-            .and_then(|(network, silence)| why_it_is_away(network, silence, ink, Tongue::of(cx)));
+        let silent = self.why_it_is_silent_over_the_foot_of_the_rows(&frame, ink, cx);
         let room = self.refused_room(ink, window, cx);
         let (down, taken) = room
             .as_ref()
@@ -86,24 +202,29 @@ impl Chrome {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .children(silent)
                             .child(
-                                div().flex_1().min_h_0().relative().overflow_hidden().child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .right_0()
-                                        .top(px(down))
-                                        .bottom(px(taken - down))
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            AnyView::from(self.find.clone())
-                                                .cached(row(super::BAR)),
-                                        )
-                                        .child(div().h(px(1.)).flex_shrink_0().bg(ink.line))
-                                        .child(self.slot(frame.hosted, cx)),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .relative()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .top(px(down))
+                                            .bottom(px(taken - down))
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                AnyView::from(self.find.clone())
+                                                    .cached(row(super::BAR)),
+                                            )
+                                            .child(div().h(px(1.)).flex_shrink_0().bg(ink.line))
+                                            .child(self.slot(frame.hosted, cx)),
+                                    )
+                                    .children(silent),
                             )
                             .child(
                                 AnyView::from(self.tools.clone())
@@ -138,12 +259,18 @@ impl Chrome {
                 let circle = loading_circle(px(TURNING), ink.muted);
                 let said = match &link {
                     Link::Down(down) => Some(away_in_words(Some(down.state(t)), &ink, t)),
-                    Link::Away(Silence::Unexplained) => Some(away_in_words(None, &ink, t)),
+                    Link::Away(silence) => Some(away_in_words(silence.in_short(t), &ink, t)),
                     _ => None,
                 };
-                (div().flex().flex_shrink_0().items_center().gap(px(6.)))
+                let away = (div().flex().flex_shrink_0().items_center().gap(px(6.)))
                     .child(circle)
-                    .children(said)
+                    .children(said);
+                match link.silence() {
+                    Some(silence) => {
+                        self.opening_the_silence(away, &drawn.network, silence, &ink, cx)
+                    }
+                    None => away.into_any_element(),
+                }
             }))
             .into_any_element()
     }

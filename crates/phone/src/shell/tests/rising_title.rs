@@ -339,6 +339,34 @@ fn a_networks_name_stands_beside_its_mark_where_nobody_reads(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_header_over_a_view_says_the_last_reply_and_moves_nothing(cx: &mut TestAppContext) {
+    let mut shown = shown("phone-last-reply", false, cx);
+    shown.on_a_network_called("lab");
+    let before = shown.networks();
+    (shown.shared.chain).update(shown.cx, |chain, _| chain.heard = 1_750_000_000);
+    shown.shared.session.update(shown.cx, |session, cx| {
+        let on_it = SessionState {
+            connected: true,
+            link: Link::Connected,
+            ..session.get().clone()
+        };
+        session.seed(on_it, cx);
+        for _ in 0..2 {
+            let lost = noded_client::Error::Unreachable(noded_client::words::own("lost"));
+            session.status_answered(Err(lost), cx);
+        }
+    });
+    run_out(shown.cx);
+    let nodes = told(shown.cx);
+    let header = nodes.iter().map(said).find(|it| it.contains(", lab"));
+    let header = header.expect("nothing opens the networks");
+    assert!(header.contains("No reply since "), "{header}");
+    assert!(header.ends_with(" from lab"), "{header}");
+    assert_eq!(shown.networks(), before);
+    touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn the_header_over_a_view_says_why_the_network_does_not_answer(cx: &mut TestAppContext) {
     let mut shown = shown("phone-silent-header", false, cx);
     shown.on_a_network_called("lab");

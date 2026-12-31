@@ -2,6 +2,7 @@
 //! holds what the shell draws of it and owns the work that moves it, each a task dropped with
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
+use super::silence::{LastReply, Responder};
 use super::{
     Account, AccountEvent, AccountState, Brings, Chain, ComingIn, Down, Known, KnownState,
     LocalNodes, Screen, Silence, Slice, Wearer, on_runtime, spawn_on_runtime,
@@ -557,6 +558,13 @@ impl Reader {
     }
 }
 
+/// The last membership answer named one member. Its name belongs to that key alone.
+struct OnlyMember {
+    key: Vec<u8>,
+    name: Option<String>,
+    asking: Option<Task<()>>,
+}
+
 pub struct Session {
     state: SessionState,
     known: Entity<Known>,
@@ -577,6 +585,7 @@ pub struct Session {
     letting_in: Option<by_link::LettingIn>,
     /// How any device gets to the network in hand, as it is asked.
     asks_ways: Option<Task<()>>,
+    only_member: Option<OnlyMember>,
     /// Where the node in hand is was asked over the link that stands.
     #[cfg(feature = "reach")]
     asks_where: Option<Task<()>>,
@@ -674,6 +683,7 @@ impl Session {
             #[cfg(feature = "reach")]
             letting_in: None,
             asks_ways: None,
+            only_member: None,
             #[cfg(feature = "reach")]
             asks_where: None,
             #[cfg(feature = "reach")]
@@ -859,6 +869,7 @@ impl Session {
         if self.armed.as_ref() == Some(roles) {
             return;
         }
+        self.only_member = None;
         self.armed = Some(roles.clone());
         self.hear_writes(&client, roles, cx);
     }
@@ -883,6 +894,7 @@ impl Session {
         });
         let identity = identity.map(|heard| {
             let asks_whose_the_key_is = |this: &mut Self, cx: &mut Context<Self>| {
+                this.ask_computer_name(cx);
                 this.account.update(cx, |account, cx| account.resolve(cx))
             };
             let refused = |this: &mut Self, cx: &mut Context<Self>| {
@@ -923,6 +935,46 @@ impl Session {
             };
             (this.known).update(cx, |known, cx| known.note_ways_there(&chain, &ways, cx));
             this.vouch(cx);
+            this.membership(ways.alone, cx);
+        }));
+    }
+
+    fn membership(&mut self, alone: Option<Vec<u8>>, cx: &mut Context<Self>) {
+        let was = self.only_member.as_ref().map(|member| &member.key);
+        if was != alone.as_ref() {
+            self.only_member = alone.map(|key| OnlyMember {
+                key,
+                name: None,
+                asking: None,
+            });
+        }
+        self.ask_computer_name(cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn only_member_is(&mut self, key: Vec<u8>, name: Option<&str>) {
+        let name = name.map(str::to_owned);
+        self.only_member = Some(OnlyMember {
+            key,
+            name,
+            asking: None,
+        });
+    }
+
+    fn ask_computer_name(&mut self, cx: &mut Context<Self>) {
+        let (Some(member), Some(client)) = (&mut self.only_member, self.client.clone()) else {
+            return;
+        };
+        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        let key = member.key.clone();
+        let ask = async move {
+            let (network, signer) = (seat.network(), seat.query_signer());
+            noded_client::identity::computer_name(&client, network, &*signer, key).await
+        };
+        member.asking = Some(spawn_on_runtime(cx, ask, |this, answer, _| {
+            if let (Some(member), Ok(name)) = (&mut this.only_member, answer) {
+                member.name = name;
+            }
         }));
     }
 
@@ -2330,13 +2382,31 @@ impl Session {
             let link = self.own_node(cx).map_or(link, Link::Down);
             let was_offline = self.state.link == Link::Away(Silence::Offline);
             let is_back_online = was_offline && link == Link::Away(Silence::Unexplained);
-            let link = self.explained(link, cx);
+            let link = match self.explained(link, cx) {
+                Link::Away(Silence::Unexplained) if self.was_asked_since_it_fell_silent() => {
+                    Link::Away(self.asked_again_in_vain(cx))
+                }
+                link => link,
+            };
             self.edit(|state| state.link = link, cx);
             if is_back_online {
                 (self.reach.links_may_have_ended)();
             }
             self.look_at_its_node(cx);
         }
+    }
+
+    fn was_asked_since_it_fell_silent(&self) -> bool {
+        match &self.state.link {
+            Link::Unheard => true,
+            Link::Away(silence) => *silence != Silence::Offline,
+            Link::Connected | Link::Disconnected(_) | Link::Unled(_) | Link::Down(_) => false,
+        }
+    }
+
+    fn asked_again_in_vain(&self, cx: &gpui_kit::App) -> Silence {
+        let last = self.last_reply(Responder::Network, cx);
+        last.map_or(Silence::Unexplained, Silence::Unanswered)
     }
 
     /// `link` with why the node is silent, as this device's own way to it tells that.
@@ -2359,13 +2429,27 @@ impl Session {
             .filter(|known| **known != Silence::Offline);
         match direct {
             Some(Direct::Absent) => Silence::Absent {
-                answered: self.last_answered(cx),
+                answered: self.last_reply(Responder::Computer(None), cx),
             },
             Some(Direct::Barred) => Silence::Barred,
             Some(Direct::Unlisted) => Silence::Unlisted,
             Some(Direct::Opening) => known.cloned().unwrap_or_default(),
-            Some(Direct::Open | Direct::Offline | Direct::Failed(_)) | None => Silence::Unexplained,
+            Some(Direct::Open | Direct::Offline | Direct::Failed(_)) | None => known
+                .filter(|known| matches!(known, Silence::Unanswered(_)))
+                .cloned()
+                .unwrap_or_default(),
         }
+    }
+
+    fn last_reply(&self, by_another: Responder, cx: &gpui_kit::App) -> Option<LastReply> {
+        let at = self.last_answered(cx)?;
+        let status = self.chain.read(cx).node.as_ref();
+        let answered = |member: &&OnlyMember| status.is_some_and(|it| it.identity == member.key);
+        let only = self.only_member.as_ref().filter(answered);
+        let by = only.map_or(by_another, |member| {
+            Responder::Computer(member.name.clone())
+        });
+        Some(LastReply { at, by })
     }
 
     /// The wall second the node in hand last answered this device: in this run of the app, else as the one before left it.
@@ -2654,6 +2738,7 @@ impl Session {
         self.access = None;
         self.card = None;
         self.asks_ways = None;
+        self.only_member = None;
         #[cfg(feature = "reach")]
         {
             self.vouching = None;

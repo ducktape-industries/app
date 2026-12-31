@@ -591,14 +591,6 @@
     "it isn't running",
     "꺼져 있습니다"
   ],
-  "it_last_answered_at": [
-    "It last answered at {when}.",
-    "{when}까지는 연결돼 있었습니다."
-  ],
-  "it_last_answered_on": [
-    "It last answered on {when}.",
-    "{when}까지는 연결돼 있었습니다."
-  ],
   "it_leaves_your_account_once": [
     "It leaves your account once {needed, number} of your devices agree.",
     "등록된 기기 {needed}대에서 동의하면 계정에서 키가 제거됩니다."
@@ -642,10 +634,6 @@
   "its_computer_doesnt_answer": [
     "Its computer doesn't answer",
     "컴퓨터가 응답하지 않습니다"
-  ],
-  "its_computer_hasnt_answered_since": [
-    "Its computer hasn't answered since {when}",
-    "컴퓨터가 {when}부터 응답하지 않습니다"
   ],
   "its_computer_is_on_but": [
     "Its computer is on, but the network here or the one it is on blocks the link. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
@@ -922,6 +910,26 @@
   "no_picture_shown_why": [
     "no picture shown: {why}",
     "영상을 보여 주지 못했습니다: {why}"
+  ],
+  "no_reply": [
+    "No reply",
+    "응답 없음"
+  ],
+  "no_reply_since": [
+    "No reply since {when}",
+    "{when}부터 응답이 없습니다"
+  ],
+  "no_reply_since_from_computer": [
+    "No reply since {when} from the computer “{computer}”",
+    "{when}부터 컴퓨터 ‘{computer}’의 응답이 없습니다"
+  ],
+  "no_reply_since_from_network": [
+    "No reply since {when} from {network}",
+    "{when}부터 {network}의 응답이 없습니다"
+  ],
+  "no_reply_since_from_networks_computer": [
+    "No reply since {when} from {network}'s computer",
+    "{when}부터 {network} 컴퓨터의 응답이 없습니다"
   ],
   "no_sends_sent_why": [
     "no {sends} sent: {why}",
@@ -1902,6 +1910,10 @@
   "until_its_window_closes": [
     "Until its window closes. {meaning}",
     "창을 닫을 때까지만 허용됩니다. {meaning}"
+  ],
+  "unsent_changes_stay_here": [
+    "Unsent changes stay on this device. Others won't see them until the app reconnects and sends them.",
+    "보내지 못한 내용은 이 기기에만 보입니다. 다시 연결되면 앱이 자동으로 보냅니다."
   ],
   "until_this_is_fixed_what": [
     "Until this is fixed, what you change may be gone the next time you open Ducktape: {why}",

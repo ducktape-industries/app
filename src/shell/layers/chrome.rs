@@ -39,7 +39,7 @@ use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use ducktape_host::render::Landing;
 use ducktape_host::runtime::Seat;
-use ducktape_host::session::{Link, Standing};
+use ducktape_host::session::{Link, Silence, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -173,6 +173,7 @@ pub(in crate::shell) struct Chrome {
     /// On the way to whatever under the bell has the keys.
     bell_keys: FocusHandle,
     stepped_out: Option<SteppedOut>,
+    silence_note: Option<bool>,
     was_away: bool,
     reached_again: Option<rt::time::Instant>,
     _subscriptions: [Subscription; 7],
@@ -208,6 +209,7 @@ impl Chrome {
             cx.observe(&own.chrome, |this, _, cx| this.bell_keys_follow(cx)),
             cx.observe(&own.frame, |this, _, cx| {
                 this.mark_follows(cx);
+                this.silence_follows(cx);
                 this.slot_follows(cx);
             }),
         ];
@@ -251,6 +253,7 @@ impl Chrome {
             bell_seat: None,
             bell_keys: cx.focus_handle(),
             stepped_out: None,
+            silence_note: None,
             was_away: false,
             reached_again: None,
             _subscriptions: subscriptions,
@@ -681,7 +684,12 @@ fn reached_for(bar: &Bar) -> Option<&Link> {
 fn why_it_is_reached_for(bar: &Bar, t: Tongue) -> Option<Words> {
     match reached_for(bar)? {
         Link::Down(down) => Some(down.says(&bar.network, t).1),
-        link => link.silence()?.why(&bar.network, t),
+        link => {
+            let silence = link.silence()?;
+            let said = silence.caption_in_full(&bar.network, t)?;
+            let said = Words::joined([said, silence.why(&bar.network, t)?], ". ");
+            Some(Words::joined([said, Silence::meanwhile(t)], " "))
+        }
     }
 }
 
