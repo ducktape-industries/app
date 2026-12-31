@@ -1537,6 +1537,89 @@ fn a_windows_first_frame_tells_the_updater_it_came_up(cx: &mut TestAppContext) {
     assert_eq!(crate::update::came_up_here(), before + 1);
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui_kit::test]
+fn a_second_launch_brings_an_invite_to_the_network_already_asking_for_one(cx: &mut TestAppContext) {
+    use super::tests::{source, status};
+    use commonware_cryptography::{Signer as _, ed25519::PrivateKey};
+    use node_seal::reach::{Access, Coordinator, Pass};
+
+    const HERE: &str = "http://127.0.0.1:1";
+    cx.executor().allow_parking();
+    let (app, _) = console(cx);
+    let (tell, asked) = std::sync::mpsc::channel();
+    app.session.update(cx, |session, cx| {
+        session.client_through(move |seat, origin| {
+            let tell = tell.clone();
+            let client = seat
+                .client(origin)
+                .unanswered(move |url| _ = tell.send(url.to_owned()));
+            client.heard(noded_client::wire::Tip {
+                height: 1,
+                id: [0; 32],
+            });
+            client
+        });
+        session.connect_through(HERE.into(), source(|_| Ok(status(1))).0, cx);
+    });
+    cx.run_until_parked();
+    let node = PrivateKey::from_seed(41);
+    let access = Access {
+        node: node.public_key().as_ref().try_into().unwrap(),
+        chain: status(1).network,
+        coordinators: vec![Coordinator {
+            key: [7; 32],
+            at: "127.0.0.1:9".into(),
+        }],
+        sequence: 1,
+    };
+    let mut pass = Pass {
+        signed: access.sign(&node),
+        invite: None,
+    };
+    assert!(ducktape_host::backend::note_access(HERE, pass.clone()));
+    app.account.update(cx, |account, cx| {
+        account
+            .seat()
+            .answer_open(Ok(Some(super::account_tests::key(0xcd))));
+        account.seat_moved(cx);
+        account.invite_wanted(Ok(true), cx);
+        let key = account.get().signer_key().to_owned();
+        account.resolved(HERE, &key, None, cx);
+    });
+    cx.run_until_parked();
+    let name = super::Screen::Account {
+        step: super::AccountStep::Name,
+    };
+    assert_eq!(app.screen.read_with(cx, |screen, _| *screen.get()), name);
+    let bring = |pass: &Pass, cx: &mut TestAppContext| {
+        let launch = crate::shell::Launch {
+            args: vec![pass.linked()],
+            ..Default::default()
+        };
+        app.windows
+            .update(cx, |windows, cx| windows.launched(launch, cx));
+        cx.run_until_parked();
+        assert!(
+            app.windows
+                .read_with(cx, |windows, _| windows.home().session == app.session)
+        );
+    };
+    asked.try_iter().for_each(drop);
+    bring(&pass, cx);
+    assert!(asked.try_recv().is_err());
+    pass.invite = Some([5; 32]);
+    bring(&pass, cx);
+    let query = asked
+        .try_recv()
+        .expect("the account never checked the invite");
+    assert!(query.starts_with(HERE), "{query}");
+    assert!(
+        app.account
+            .read_with(cx, |account, _| account.get().uninvited)
+    );
+}
+
 #[gpui_kit::test]
 fn a_start_at_login_tells_the_updater_it_came_up(cx: &mut TestAppContext) {
     let before = crate::update::came_up_here();

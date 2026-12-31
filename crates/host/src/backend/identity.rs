@@ -162,6 +162,11 @@ pub(super) async fn standing_invite(
     None
 }
 
+#[cfg(all(feature = "reach", feature = "ui"))]
+pub(crate) fn has_invite(url: &str) -> bool {
+    super::access::invite_at(url).is_some()
+}
+
 pub async fn is_uninvited(client: &RpcClient, seat: &NetworkSeat) -> Result<bool, Phrase> {
     let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let (network, signer) = (seat.network(), seat.query_signer());

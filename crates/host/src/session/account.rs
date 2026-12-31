@@ -727,16 +727,34 @@ impl Account {
         self.open_key(false, cx);
     }
 
-    /// The network in hand is gone to: where the address step is up, its own step takes that one's place.
-    pub fn come_to(&mut self, cx: &mut Context<Self>) {
-        let asks_for_an_address = self.screen(cx) == Screen::Connect;
-        if !asks_for_an_address || self.keyring.is_empty() {
-            return;
-        }
-        self.show(self.entry_screen(), cx);
-        match self.state.key {
-            backend::KeySeat::Open(_) => self.opened(cx),
-            _ => self.open_device_key(cx),
+    pub fn come_to(&mut self, already_here: bool, cx: &mut Context<Self>) {
+        match (self.screen(cx), already_here) {
+            (Screen::Connect, _) if !self.keyring.is_empty() => {
+                self.show(self.entry_screen(), cx);
+                match self.state.key {
+                    backend::KeySeat::Open(_) => self.opened(cx),
+                    _ => self.open_device_key(cx),
+                }
+            }
+            #[cfg(feature = "reach")]
+            (
+                Screen::Account {
+                    step: AccountStep::Name,
+                },
+                true,
+            ) if self.state.uninvited => {
+                if !backend::identity::has_invite(self.node()) {
+                    return;
+                }
+                match self.state.coming_in {
+                    ComingIn::Done => self.ask_invite(cx),
+                    ComingIn::Waits | ComingIn::Asks => {
+                        self.asks_its_computers(cx);
+                        self.resolve(cx);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2919,7 +2937,7 @@ mod tests {
                 let mut fresh = super::super::node_tests::access_to(8);
                 fresh.invite = Some([6; 32]);
                 assert!(backend::note_access(&origin, fresh));
-                account.update(cx, |account, cx| account.ask_invite(cx));
+                account.update(cx, |account, cx| account.come_to(true, cx));
                 on_runtime(async {
                     a_query_answered_by(&node, on_no_account_where_people_come_by_invite).await;
                     a_query_answered(&node, &identity::Reply::Number(Some(2))).await;

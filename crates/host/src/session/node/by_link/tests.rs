@@ -171,6 +171,27 @@ fn a_network_of_the_invited_alone_hears_nothing_until_the_person_says_how_they_c
 }
 
 #[gpui_kit::test]
+fn an_invite_brought_after_the_name_lets_the_account_ask_the_network(cx: &mut TestAppContext) {
+    let url = open_link(&typed()).unwrap();
+    found(card(false));
+    let device = Device::opens(&url, cx);
+    let (_, account, _) = device.session.read_with(cx, |session, _| session.parts());
+    let come_to = |link: NetworkLink, cx: &mut TestAppContext| {
+        let brought = backend::brought(&link.to_string()).unwrap().unwrap();
+        assert_eq!(brought.opened().unwrap(), url);
+        let here = device.state(cx).answers_at(&url);
+        account.update(cx, |account, cx| account.come_to(here, cx));
+        cx.run_until_parked();
+    };
+    come_to(typed(), cx);
+    assert_eq!(device.account(cx).0.coming_in, ComingIn::Waits);
+    assert!(!device.was_asked());
+    come_to(link(Lets::Invited([5; 32])), cx);
+    assert_eq!(device.account(cx).0.coming_in, ComingIn::Asks);
+    assert!(device.was_asked());
+}
+
+#[gpui_kit::test]
 fn a_network_link_turned_down_is_said_by_what_it_brought(cx: &mut TestAppContext) {
     let invited = (link(Lets::Invited([5; 32])), "That invite didn't let this");
     let alone = (typed(), "This computer isn't signed in to this network.");

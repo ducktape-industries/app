@@ -878,7 +878,8 @@ invite names. A bare link takes the introducer's word for them. An invite never 
 knows. Where all of a network's computers were replaced at once, none signs for the next, so the screen says that
 others run it now, and the person forgets the network there before they open a new invite. Where the network takes
 new people by invite and the link brings none, the person reads that before any of its computers hears of this
-device.
+device. Opening an invite at that step lets the app ask the network. On a computer, even where the same node
+already answers, the account step checks the invite (`Account::come_to`).
 
 Until an account there lets the device in, the introducer carries its link to that computer, and the node
 answers what a private network answers an outsider: enough to make an account, to be added to one, or to show

@@ -4931,7 +4931,7 @@ impl Windows {
         if !here {
             Nets::connect_at(&net, node, source, answered, cx);
         }
-        (net.account).update(cx, |account, cx| account.come_to(cx));
+        (net.account).update(cx, |account, cx| account.come_to(here, cx));
         net
     }
 
