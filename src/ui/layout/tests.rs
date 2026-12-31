@@ -1520,13 +1520,30 @@ fn a_pane_holds_what_it_was_opened_for_until_its_view_goes_elsewhere() {
 }
 
 #[test]
-fn an_item_takes_a_root_or_empty_tab_then_opens_in_the_programs_place() {
+fn a_new_item_leaves_a_root_in_another_place_alone_even_with_a_single_strip() {
+    let mut layout = pair();
+    let root = layout.panes[0].instance;
+    dropped(&mut layout, "pages", "files", Side::Bottom);
+    let pages = layout.front_pane().unwrap().instance;
+    layout.toggle_alone(index(&layout, "pages"));
+    assert!(layout.alone());
+    layout.open("chat", Seat::Item("general"));
+    let opened = layout.front_pane().unwrap();
+    assert!(opened.holds("chat", "general"));
+    assert!(layout.split.place(pages).unwrap().holds(opened.instance));
+    layout.open("chat", Seat::Root);
+    assert_eq!(layout.front_pane().unwrap().instance, root);
+    assert_eq!(layout.front_pane().unwrap().item(), None);
+}
+
+#[test]
+fn an_item_opens_where_the_keys_are_taking_a_local_root_or_empty_tab() {
     let mut layout = desk(&["list"]);
     let list = layout.front_pane().unwrap().instance;
     let first = aside(&mut layout, "documents", "first");
     layout.open("documents", Seat::Item("second"));
-    assert_eq!(programs(&layout), ["list", "documents"]);
-    assert_eq!(tabs(&layout), ["documents", "documents"]);
+    assert_eq!(programs(&layout), ["documents", "documents"]);
+    assert_eq!(tabs(&layout), ["list", "documents"]);
     assert_eq!(layout.front_pane().unwrap().item(), Some("second"));
     assert_eq!(
         layout.panes[layout.index_of(first).unwrap()].item(),

@@ -441,16 +441,17 @@ impl Render for PaneLayer {
         let seeded = console.then_some(self.key);
         let (tall, page) = (px(self.stands.tall()), self.page.clone());
         let canvas = canvas(
-            move |_, window, cx| {
+            move |bounds, window, cx| {
                 if let Some(over) = layer.read(cx).stands_over(cx) {
                     window
                         .on_next_frame(move |_, cx| Self::shown(&desk, &windows, seeded, over, cx));
                 }
+                window.insert_hitbox(bounds, HitboxBehavior::Normal).id
             },
-            move |bounds, _, window, _| {
+            move |bounds, hitbox, window, _| {
                 let begins = bounds.origin + point(px(0.), tall);
                 page.set(begins);
-                pane_drag::raise(this.clone(), begins, window);
+                pane_drag::raise(this.clone(), begins, hitbox, window);
             },
         )
         .absolute()
@@ -522,7 +523,10 @@ impl Render for PaneLayer {
         div()
             .relative()
             .size_full()
-            .child(canvas)
+            .child(crate::render::deferred::clipped(
+                canvas.into_any_element(),
+                over_the_panes,
+            ))
             .child(line_grip)
             .child(
                 page()

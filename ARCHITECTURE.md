@@ -316,9 +316,13 @@ programs and then moves the pin here.
   item itself finds it directly. Otherwise `Windows::ask_item_of` asks the program's view for
   the item of the route (`host.items`), preferring a free view. The route still goes to the
   chosen pane: two links to one item can lead to different places in it.
-  A new item coming from elsewhere takes a focused empty pane, a free root of its program, or
-  a new tab where the program is shown. `Beside` opens a new tab next to the asker. The pane
-  holds the item until its view reports what it shows. While no view has started, the route
+  A new item from search, a sidebar row, a link or a notice opens in the panel with the keys.
+  Pressing in a panel gives it the keys; pressing in search, the sidebar or a view over the desk
+  leaves that choice alone. `pane_drag::raise` listens above the panes but below what covers
+  them, so a press inside a field counts and one on a floating window does not. `Layout::open`
+  fills a focused empty tab, takes a free root of the program in that panel or opens a tab there.
+  A root in another panel or a pop-out stays put. `Beside` opens a new tab next to the asker.
+  The pane holds the item until its view reports what it shows. While no view has started, the route
   stands for the item. A running view that names no item can still take an ordinary link in
   its existing pane. A live call stays in its own view. A press with the secondary key held
   keeps the reader in front and opens to the right instead. A page the app itself leads to, such

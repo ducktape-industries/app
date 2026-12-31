@@ -614,6 +614,43 @@ fn what_a_founder_is_owed_opens_from_its_notice(cx: &mut TestAppContext) {
     assert_eq!(shown, Screen::Phrase);
 }
 
+#[gpui_kit::test]
+fn a_new_item_opens_on_the_desk_even_with_its_program_at_root_in_a_pop_out(
+    cx: &mut TestAppContext,
+) {
+    const PROGRAM: &str = "root-apart";
+    let (app, console) = console(cx);
+    crate::runtime::seat_reading_for_test(&app.net.network, PROGRAM, false);
+    listed(&app, &[PROGRAM], cx);
+    let desk = desk_of(&app, console, cx);
+    let (index, root) = desk.update(cx, |desk, cx| {
+        desk.another(PROGRAM, cx);
+        (
+            desk.get().focused(),
+            desk.get().front_pane().unwrap().instance,
+        )
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, index, None, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(programs(&app, console, cx), ["chat"]);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/new"),
+            None,
+            cx,
+        )
+    });
+    assert_eq!(programs(&app, console, cx), ["chat", PROGRAM]);
+    assert_eq!(routed(&app, console, PROGRAM, cx).as_deref(), Some("new"));
+    assert_eq!(
+        crate::runtime::take_route(&app.net.network, PROGRAM, root),
+        None
+    );
+}
+
 /// Two windows of one program: a link from outside them (a notice,
 /// Spotlight, the OS) goes to the one `open_program` brings forward and
 /// to no other; with the program only in a pop-out, to the pop-out it

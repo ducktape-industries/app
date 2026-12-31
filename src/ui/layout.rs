@@ -113,12 +113,12 @@ pub(crate) enum Seat<'a> {
     Any,
     /// Only a pane showing the program's root, with no item and no link in it or on its way there.
     Root,
-    /// A new item takes a root, never another item, and claims its tab before its view starts.
+    /// A new item can take a root in the place with the keys. It claims its tab before its view starts.
     Item(&'a str),
 }
 
 impl Seat<'_> {
-    pub(crate) fn takes(self, pane: &Pane, content: Content) -> bool {
+    fn takes(self, pane: &Pane, content: Content) -> bool {
         let shows_root = pane.item().is_none() & pane.showing.is_none();
         (pane.content == content)
             & match self {
@@ -829,22 +829,26 @@ impl Layout {
         true
     }
 
+    pub(crate) fn pane_taking(&self, content: Content, seat: Seat<'_>) -> Option<(usize, &Pane)> {
+        let place = match seat {
+            Seat::Any | Seat::Root => None,
+            Seat::Item(_) => Some(self.split.place(self.keys()?)?),
+        };
+        self.panes.iter().enumerate().find(|(_, pane)| {
+            seat.takes(pane, content) && place.is_none_or(|place| place.holds(pane.instance))
+        })
+    }
+
     pub(crate) fn open(&mut self, content: impl Into<Content>, seat: Seat<'_>) -> bool {
         let content = content.into();
         if self.front_pane().is_some_and(Pane::is_empty) {
             self.load(content);
-        } else if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, content)) {
+        } else if let Some((index, _)) = self.pane_taking(content, seat) {
             let changed = self.focus(index);
             if !matches!(seat, Seat::Item(_)) {
                 return changed;
             }
         } else {
-            if let Seat::Item(_) = seat {
-                let mut places = self.tops().into_iter().chain(0..self.panes.len());
-                if let Some(index) = places.find(|&i| self.panes[i].content == content) {
-                    self.focus(index);
-                }
-            }
             self.another(content);
         }
         if let Seat::Item(item) = seat {

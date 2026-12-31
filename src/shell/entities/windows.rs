@@ -379,12 +379,6 @@ fn starting(net: &Net, cx: &App) -> Option<Opening> {
     net.rail.read(cx).starting(here, cx)
 }
 
-fn taking(layout: &Layout, program: &'static str, seat: layout::Seat<'_>) -> Option<u64> {
-    let mut panes = layout.panes.iter();
-    let pane = panes.find(|pane| seat.takes(pane, program.into()));
-    pane.map(|pane| pane.instance)
-}
-
 fn told_above(handle: AnyWindowHandle, on: bool, cx: &mut App) -> bool {
     match handle.update(cx, |_, window, _| windows::keep_above(window, on)) {
         Ok(Ok(())) => true,
@@ -803,9 +797,9 @@ impl Windows {
         desk.update(cx, |desk, cx| {
             if let Some((program, route)) = start {
                 desk.open(program, layout::Seat::Any, cx);
-                let instance = taking(desk.get(), program, layout::Seat::Any);
-                if let Some((instance, route)) = instance.zip(route) {
-                    crate::runtime::route_to(&net.network, program, instance, route);
+                let opened = desk.get().pane_taking(program.into(), layout::Seat::Any);
+                if let Some(((_, pane), route)) = opened.zip(route) {
+                    crate::runtime::route_to(&net.network, program, pane.instance, route);
                 }
             }
             desk.open(Content::Help, layout::Seat::Any, cx);
@@ -3458,11 +3452,18 @@ impl Windows {
         seat: layout::Seat<'_>,
         cx: &App,
     ) -> Option<(WindowKey, u64)> {
+        let on_desk = matches!(seat, layout::Seat::Item(_))
+            && self.console_showing(net).is_some()
+            && self.form_of(net, cx) == Form::Desk;
+        if on_desk {
+            return None;
+        }
         (self.by_window.iter())
             .filter(|(key, own)| !self.is_console(**key) && own.net == *net)
             .find_map(|(key, own)| {
-                let pane = taking(own.desk.read(cx).get(), program, seat)?;
-                Some((*key, pane))
+                let layout = own.desk.read(cx).get();
+                let (_, pane) = layout.pane_taking(program.into(), seat)?;
+                Some((*key, pane.instance))
             })
     }
 
@@ -3481,12 +3482,6 @@ impl Windows {
         self.raise(key, cx);
     }
 
-    /// `program` asked for on window `key`'s desk (a tab, a pick in an empty
-    /// window, Spotlight, a link): where `Layout::open` puts it, but a
-    /// program that desk does not show and a pop-out does brings the
-    /// pop-out forward rather than opening it again (the desk's focused
-    /// empty window still takes it). The instance of the one pane brought
-    /// forward: a link's route is for its seat alone.
     pub(crate) fn open_program(
         &mut self,
         key: WindowKey,
@@ -3502,7 +3497,7 @@ impl Windows {
             .map(|own| (own.desk.clone(), own.net.clone()))?;
         let layout = desk.read(cx).get();
         let here = layout.front_pane().is_some_and(|pane| pane.is_empty())
-            || taking(layout, program, seat).is_some();
+            || layout.pane_taking(program.into(), seat).is_some();
         let away = self.popped_taking(&net, program, seat, cx);
         match away.filter(|(away, _)| !here && *away != key) {
             Some((away, instance)) => {

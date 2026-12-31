@@ -160,11 +160,15 @@ impl PaneLayer {
 pub(super) fn raise(
     this: gpui_kit::Entity<PaneLayer>,
     page: gpui_kit::Point<gpui_kit::Pixels>,
+    hitbox: gpui_kit::HitboxId,
     window: &mut Window,
 ) {
     use gpui_kit::*;
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
         if phase != DispatchPhase::Capture {
+            return;
+        }
+        if !hitbox.is_hovered(window) {
             return;
         }
         let at = event.position - page;

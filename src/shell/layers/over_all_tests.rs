@@ -25,6 +25,7 @@ fn one_button(name: &'static str, at: impl FnOnce(Div) -> Div) -> wire::Node {
     let styled = |mut drawn: Div| crate::render::test_style(drawn.style().clone());
     let mut button = wire::Interactivity {
         role: Some(gpui_kit::Role::Button),
+        occlude: true,
         focusable: true,
         tab_stop: Some(true),
         on_click: Some(1),
@@ -232,6 +233,84 @@ fn a_press_on_it_gives_it_the_keys_and_one_beside_it_is_of_the_pane_beneath(
     assert_ne!(desk.focused(), written);
     desk.lets_go();
     assert_eq!(desk.focused(), written, "what had the keys has them again");
+}
+
+#[gpui_kit::test]
+fn a_press_over_another_panel_leaves_the_last_pressed_panel_in_front(cx: &mut TestAppContext) {
+    let mut desk = Desk::open("over-all-panels", cx);
+    crate::shell::panes_tests::side_by_side(&desk.view, &mut desk.native);
+    let front = |desk: &Desk| {
+        desk.view
+            .read_with(&desk.native, |view, cx| view.layout(cx).focused())
+    };
+    desk.press("write");
+    assert_eq!(front(&desk), 0);
+    desk.press("circle");
+    assert!(desk.keys_are_free());
+    assert_eq!(front(&desk), 0, "the press reached the panel underneath");
+}
+
+#[gpui_kit::test]
+fn a_new_page_picked_in_search_opens_on_the_right_after_a_press_there(cx: &mut TestAppContext) {
+    use super::super::tests::{DESK_AT, run_spot};
+    use crate::shell::entities::Spot;
+    use crate::ui::layout::{Content, Side};
+    use ducktape_host::session::SeatsEvent;
+
+    let mut desk = Desk::open("over-all-search", cx);
+    let left = desk.panes_of(PAGE)[0];
+    let network = desk.app.net.network.clone();
+    crate::runtime::follow_items_for_test(&network, PAGE, left);
+    pane(
+        &desk.view,
+        PaneMessage::Another(Content::Help),
+        &mut desk.native,
+    );
+    pane(
+        &desk.view,
+        PaneMessage::Carry(Side::Right),
+        &mut desk.native,
+    );
+    desk.settles();
+    desk.press("write");
+    let layout = |desk: &Desk| {
+        desk.view
+            .read_with(&desk.native, |view, cx| view.layout(cx))
+    };
+    let both = layout(&desk);
+    assert_eq!(both.front_pane().unwrap().instance, left);
+    let right = both.frame(1).expect("Help on the right");
+    let title = gpui_kit::point(px(DESK_AT.0 + right.x + 100.), px(DESK_AT.1 + 14.));
+    desk.native.simulate_click(title, Modifiers::none());
+    desk.settles();
+    assert_eq!(layout(&desk).focused(), 1);
+
+    let chain = desk
+        .app
+        .session
+        .read_with(&desk.native, |it, _| it.get().chain.clone());
+    let link = ducklink::mint(&chain, PAGE, &["second"]).unwrap();
+    key(&mut desk.native, "secondary-k");
+    desk.settles();
+    assert_eq!(
+        open_now(&desk.view, &mut desk.native),
+        Some(Overlay::Spotlight)
+    );
+    run_spot(&desk.view, Spot::Link(link), &mut desk.native);
+    let asks = crate::runtime::item_asks_for_test(&network, PAGE, left);
+    let [(ask, route)] = asks.as_slice() else {
+        panic!("expected one question about the picked page, got {asks:?}");
+    };
+    assert_eq!(route, "second");
+    desk.app.seats.update(&mut desk.native, |_, cx| {
+        cx.emit(SeatsEvent::Item(left, *ask, "second".into()))
+    });
+    desk.settles();
+    let opened = layout(&desk);
+    assert_eq!(opened.shown(), [0, 2]);
+    assert_eq!(opened.panes[0].instance, left);
+    assert_eq!(opened.front_tabs(), [1, 2]);
+    assert!(opened.front_pane().unwrap().holds(PAGE, "second"));
 }
 
 #[gpui_kit::test]
