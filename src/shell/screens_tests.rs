@@ -136,6 +136,20 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_console_that_moved_on_before_its_window_stood_draws_the_network_it_moved_to(
+    cx: &mut TestAppContext,
+) {
+    let left = "duck://homenet-7577a484";
+    let mut seed = Seed::boot();
+    seed.session.endpoint = left.to_string();
+    let (_, _, _view, mut native) = super::layers::tests::open_moved_on(seed, cx);
+
+    let nodes = native.update(draw);
+    let field = find(&nodes, "TextInput", "Network link or address");
+    assert_ne!(field["value"], left);
+}
+
+#[gpui_kit::test]
 fn an_old_password_key_reaches_unlock_with_its_button(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };

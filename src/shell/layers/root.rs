@@ -84,7 +84,8 @@ pub(in crate::shell) struct WindowRoot {
 impl WindowRoot {
     /// A window of `kind`, focused on its own root (so the first Tab
     /// reaches the first control). Its own entities are `Windows`' (made
-    /// as the window was asked for).
+    /// as the window was asked for), and so is the network it draws: the
+    /// console may move to another before its window stands.
     pub(in crate::shell) fn new(
         app: Entities,
         key: WindowKey,
@@ -102,6 +103,7 @@ impl WindowRoot {
             .own(key)
             .expect("a window's entities are made as it is asked for")
             .clone();
+        let app = app.on(&own.net);
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let drawn = Observed::new(&own.root, cx);
         let measures = {
@@ -288,15 +290,13 @@ impl WindowRoot {
 
     fn follow_its_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.app.windows.read(cx).own(self.key);
-        let Some(net) = own
-            .filter(|own| own.desk != self.desk)
-            .map(|own| own.net.clone())
-        else {
+        let moved_on = own.is_some_and(|own| own.desk != self.desk);
+        if !moved_on {
             return;
-        };
+        }
         let launcher = self.launcher.as_ref();
         let figure = launcher.and_then(|launcher| launcher.read(cx).figure_in_sight(cx));
-        *self = Self::new(self.app.on(&net), self.key, self.kind, figure, window, cx);
+        *self = Self::new(self.app.clone(), self.key, self.kind, figure, window, cx);
         cx.notify();
     }
 

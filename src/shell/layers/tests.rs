@@ -109,6 +109,18 @@ pub(in crate::shell) fn open_console(
     })
 }
 
+/// A console that shows another network by the time its window stands.
+pub(in crate::shell) fn open_moved_on(
+    seed: impl Into<Seed>,
+    cx: &mut TestAppContext,
+) -> (Entities, WindowKey, Entity<WindowRoot>, VisualTestContext) {
+    open_with(seed, cx, |windows, cx| {
+        let key = windows.open(WindowKind::Console, None, None, cx);
+        windows.leave(cx);
+        key
+    })
+}
+
 pub(in crate::shell) fn open_app(
     seed: impl Into<Seed>,
     cx: &mut TestAppContext,
