@@ -304,7 +304,10 @@ type TipChange = Option<(Option<OpenTip>, Option<OpenTip>)>;
 #[derive(Default)]
 pub struct Router {
     regions: Vec<Weak<RefCell<Region>>>,
-    participants: Vec<Weak<RefCell<Participant>>>,
+    /// Each by its id, which is higher than all before it.
+    participants: Vec<(u64, Weak<RefCell<Participant>>)>,
+    #[cfg(test)]
+    went_through_all: usize,
     next_id: u64,
     gesture: Gesture,
     selection: Option<Selection>,
@@ -368,8 +371,28 @@ impl Router {
     }
 
     fn live(&mut self) -> Rows {
-        self.participants.retain(|row| row.strong_count() > 0);
-        self.participants.iter().filter_map(Weak::upgrade).collect()
+        #[cfg(test)]
+        {
+            self.went_through_all += 1;
+        }
+        let rows = self.participants.iter();
+        rows.filter_map(|(_, row)| row.upgrade()).collect()
+    }
+
+    fn row(&self, id: u64) -> Option<Rc<RefCell<Participant>>> {
+        let at = self.participants.binary_search_by_key(&id, |(id, _)| *id);
+        self.participants[at.ok()?].1.upgrade()
+    }
+
+    /// Those that are gone make room, and are looked for once there is no more of it: every text that
+    /// comes would go through all there are otherwise.
+    fn takes_in(&mut self, id: u64, row: &Rc<RefCell<Participant>>) {
+        let rows = &mut self.participants;
+        if rows.len() == rows.capacity() {
+            rows.retain(|(_, row)| row.strong_count() > 0);
+            rows.reserve(rows.len());
+        }
+        rows.push((id, Rc::downgrade(row)));
     }
 
     fn rows(&mut self, scope: &ScopeKey) -> Rows {
@@ -709,11 +732,9 @@ impl Router {
         let Some(selection) = self.selection.clone() else {
             return String::new();
         };
-        let rows = self.rows(&selection.scope);
-        let Some((start, end)) = ends(&selection, &rows) else {
-            return String::new();
-        };
-        rows.iter()
+        let (start, end) = self.ends(&selection);
+        self.rows(&selection.scope)
+            .iter()
             .filter_map(|row| {
                 let row = row.borrow();
                 covered(&start, &end, &(row.order.now(), row.id), &row.text)
@@ -724,24 +745,51 @@ impl Router {
             .join("\n")
     }
 
-    fn range_of(&mut self, participant: u64) -> Option<Range<usize>> {
-        let selection = self.selection.clone()?;
-        let rows = self.rows(&selection.scope);
-        let (start, end) = ends(&selection, &rows)?;
-        let row = rows.iter().find(|row| row.borrow().id == participant)?;
-        let row = row.borrow();
+    fn range_of(&self, row: &Participant) -> Option<Range<usize>> {
+        let selection = self.selection.as_ref()?;
+        if row.scope.as_ref() != Some(&selection.scope) {
+            return None;
+        }
+        let (start, end) = self.ends(selection);
         covered(&start, &end, &(row.order.now(), row.id), &row.text)
     }
 
-    fn painted(&mut self, participant: u64) -> Option<Range<usize>> {
-        let range = self.range_of(participant);
-        for row in self.live() {
-            let mut row = row.borrow_mut();
-            if row.id == participant {
-                row.painted = range.clone();
-            }
-        }
+    /// Asked of every text as it is painted, so it goes through none of the others.
+    fn painted(&self, participant: u64) -> Option<Range<usize>> {
+        let row = self.row(participant)?;
+        let range = self.range_of(&row.borrow());
+        row.borrow_mut().painted = range.clone();
         range
+    }
+
+    fn ends(&self, selection: &Selection) -> (At, At) {
+        let Selection {
+            scope,
+            anchor,
+            cursor,
+        } = selection;
+        let from = self.resolve(anchor, &cursor.order, scope);
+        let to = self.resolve(cursor, &anchor.order, scope);
+        match from <= to {
+            true => (from, to),
+            false => (to, from),
+        }
+    }
+
+    /// Where `spot` is now. With its text gone from the scope, it is before or after all the scope has.
+    fn resolve(&self, spot: &Spot, other: &Reading, scope: &ScopeKey) -> At {
+        let row = self.row(spot.id);
+        if let Some(row) = row.filter(|row| row.borrow().scope.as_ref() == Some(scope)) {
+            let row = row.borrow();
+            return (
+                (row.order.now(), row.id),
+                row.text.floor_char_boundary(spot.index),
+            );
+        }
+        match spot.order <= *other {
+            true => ((Vec::new(), 0), 0),
+            false => ((vec![u64::MAX], u64::MAX), usize::MAX),
+        }
     }
 
     fn views_painted_otherwise_than(&mut self, before: &Option<Selection>) -> Effects {
@@ -749,10 +797,7 @@ impl Router {
             return Effects::default();
         }
         let selection = self.selection.clone();
-        let ends = selection.as_ref().and_then(|selection| {
-            let rows = self.rows(&selection.scope);
-            ends(selection, &rows)
-        });
+        let ends = (selection.as_ref()).map(|selection| self.ends(selection));
         let mut notify = Vec::new();
         for row in self.live() {
             let row = row.borrow();
@@ -894,36 +939,6 @@ fn line_at(text: &str, index: usize) -> Range<usize> {
 }
 
 type At = ((Reading, u64), usize);
-
-fn ends(selection: &Selection, rows: &Rows) -> Option<(At, At)> {
-    let anchor = resolve(&selection.anchor, &selection.cursor.order, rows)?;
-    let cursor = resolve(&selection.cursor, &selection.anchor.order, rows)?;
-    Some(if anchor <= cursor {
-        (anchor, cursor)
-    } else {
-        (cursor, anchor)
-    })
-}
-
-fn resolve(spot: &Spot, other: &Reading, rows: &Rows) -> Option<At> {
-    if let Some(row) = rows.iter().find(|row| row.borrow().id == spot.id) {
-        let row = row.borrow();
-        return Some((
-            (row.order.now(), row.id),
-            row.text.floor_char_boundary(spot.index),
-        ));
-    }
-    match spot.order <= *other {
-        true => rows.first().map(|row| {
-            let row = row.borrow();
-            ((row.order.now(), row.id), 0)
-        }),
-        false => rows.last().map(|row| {
-            let row = row.borrow();
-            ((row.order.now(), row.id), row.text.len())
-        }),
-    }
-}
 
 fn covered(start: &At, end: &At, row: &(Reading, u64), text: &str) -> Option<Range<usize>> {
     if *row < start.0 || *row > end.0 {
@@ -1079,7 +1094,7 @@ pub(super) fn register(
     if new {
         held.id = router.next_id;
         router.next_id += 1;
-        router.participants.push(Rc::downgrade(&row));
+        router.takes_in(held.id, &row);
     }
     held.scope = scope;
     held.order = order.clone();
@@ -1161,7 +1176,14 @@ pub(super) fn keeps_its_track(
 }
 
 pub(super) fn painted(participant: u64, window: &Window, cx: &App) -> Option<Range<usize>> {
-    router(window, cx)?.borrow_mut().painted(participant)
+    router(window, cx)?.borrow().painted(participant)
+}
+
+/// How often all there are were gone through since this was last asked.
+#[cfg(test)]
+pub(super) fn went_through_all(window: &Window, cx: &App) -> usize {
+    let router = router(window, cx).expect("a layer that selects");
+    std::mem::take(&mut router.borrow_mut().went_through_all)
 }
 
 pub(super) fn took(window: &Window, cx: &App) -> Option<bool> {

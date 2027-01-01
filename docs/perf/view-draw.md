@@ -156,6 +156,10 @@ line costs its row, and one that takes another line costs the list around it
   rows there are: a `window.refresh()`, as a drag or a theme asks for, and a
   change of the width of the rows.
   `crates/host/src/render/tests/out_of_sight.rs` holds it by count.
+- A text finds what is selected of it by its own place and those of the selection's two
+  ends (`Router::painted`), and goes through no other text: a zoom draws every text in
+  sight in each frame, so what one costs must not grow by how many there are
+  (`a_text_is_painted_without_going_through_the_others`).
 - An element of the host's own says whether it goes along with a scroll
   (`Element::moves_along`, `Canvas::moving_along`). It does where all it keeps of
   its place is in what it painted, in its hitboxes and in `DrawnBounds`. It does

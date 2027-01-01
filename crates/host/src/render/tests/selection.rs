@@ -247,6 +247,40 @@ fn a_drag_across_a_plain_text_copies_it_too(cx: &mut gpui_kit::TestAppContext) {
     );
 }
 
+/// A page draws all its texts anew as it is zoomed. Each is asked what of it is selected, so one
+/// that went through all the others for that would make a page twice as long four times as slow.
+#[gpui_kit::test]
+fn a_text_is_painted_without_going_through_the_others(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let lines: Vec<String> = (0..40).map(|line| format!("line {line}")).collect();
+    let lines = lines.iter().map(|line| paragraph(line, line));
+    let style = div().w(px(150.)).flex().flex_col().style().clone();
+    let root = container_with_style("pane", style, lines);
+    let window = cx.open_window(size(px(300.), px(900.)), |_, cx| Window2 {
+        tree: cx.new(|_| ViewTree::new(root)),
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let drawn_anew = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| {
+            crate::render::pointer::went_through_all(window, cx);
+            window.refresh();
+            crate::render::draw_frame(window, cx);
+            let selected = crate::render::pointer::went_through_all(window, cx);
+            (selected, crate::render::pointer::selected_text(window, cx))
+        })
+    };
+    native.update(crate::render::draw_frame);
+    assert_eq!(drawn_anew(&mut native), (0, String::new()));
+    let (from, to) = (point(px(1.), px(10.)), point(px(140.), px(50.)));
+    native.simulate_mouse_move(from, None, Default::default());
+    native.simulate_mouse_down(from, MouseButton::Left, Default::default());
+    native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+    native.update(crate::render::draw_frame);
+    native.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    let (went, copied) = drawn_anew(&mut native);
+    assert_eq!((went, copied.as_str()), (0, "line 0\nline 1\nline 2"));
+}
+
 /// A text drawn in capitals copies the words as written: the case is
 /// drawing only, as CSS `text-transform` is.
 #[gpui_kit::test]
