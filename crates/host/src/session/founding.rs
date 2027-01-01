@@ -36,7 +36,7 @@ const DOWNLOAD_STEP: usize = 0;
 const RUN_STEP: usize = 1;
 
 pub use ducktape_founding::flow::{Attached, Choosing, Course, Founded, Stage};
-pub use ducktape_founding::{Unnamed, named};
+pub use ducktape_founding::{SETUP_CODE, Unnamed, named};
 pub use noded_client::wire::Setup as Heard;
 pub use noded_client::wire::setup::{Part, Progress, Step};
 
@@ -44,12 +44,24 @@ pub use noded_client::wire::setup::{Part, Progress, Step};
 /// is offered too: that sheet names the folder and asks.
 pub fn courses(state: &FoundingState) -> Vec<Course> {
     let here = matches!(state.node, Found::Here(_));
-    let mut courses = state.stage.courses(here, !state.error.is_empty());
+    let mut courses = state.stage.courses(here, state.error.is_some());
     let may_be_here = matches!(state.node, Found::Unsaid(_));
     if may_be_here & (state.stage != Stage::Names) {
         courses.push(Course::Remove);
     }
     courses
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupField {
+    Address,
+    Code,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FoundingError {
+    Field(SetupField),
+    Other(Phrase),
 }
 
 /// What the founding and models screens draw.
@@ -60,7 +72,7 @@ pub struct FoundingState {
     pub profile: bool,
     pub here: bool,
     pub busy: bool,
-    pub error: Phrase,
+    pub error: Option<FoundingError>,
     pub network: String,
     pub asking: bool,
     pub node: Found,
@@ -83,7 +95,7 @@ impl FoundingState {
         self.asks_names() && self.stage != Stage::Closed && !self.busy
     }
 
-    fn elsewhere(&self) -> bool {
+    pub fn elsewhere(&self) -> bool {
         self.stage == Stage::Names && self.place == NodeAt::Elsewhere
     }
 }
@@ -172,6 +184,8 @@ impl EventEmitter<Identified> for Founding {}
 
 impl EventEmitter<Arrived> for Founding {}
 
+impl EventEmitter<SetupField> for Founding {}
+
 impl Founding {
     pub fn new(
         screen: Entity<Slice<Screen>>,
@@ -237,7 +251,7 @@ impl Founding {
         self.edit(
             |state| {
                 state.busy = false;
-                state.error = error;
+                state.error = Some(FoundingError::Other(error));
                 if let Stage::Installing(steps) = &mut state.stage {
                     steps.change(|tongue, steps| {
                         for (step, not_yet) in steps.iter_mut().zip(NOT_YET) {
@@ -257,7 +271,7 @@ impl Founding {
         self.edit(
             |state| {
                 state.busy = true;
-                state.error.clear();
+                state.error = None;
             },
             cx,
         );
@@ -269,14 +283,14 @@ impl Founding {
                 state.stage = stage;
                 state.profile = false;
                 state.busy = false;
-                state.error.clear();
+                state.error = None;
             },
             cx,
         );
     }
 
     pub fn clear_error(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.error.clear(), cx);
+        self.edit(|state| state.error = None, cx);
     }
 
     pub fn entry(&self) -> Entry<'_> {
@@ -490,18 +504,30 @@ impl Founding {
         self.edit(
             |state| {
                 state.place = place;
-                state.error.clear();
+                state.error = None;
             },
             cx,
         );
+    }
+
+    fn refuse_field(&mut self, field: SetupField, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                state.profile = false;
+                state.busy = false;
+                state.error = Some(FoundingError::Field(field));
+            },
+            cx,
+        );
+        cx.emit(field);
     }
 
     fn check_place(&mut self, endpoint: &str, code: &str, cx: &mut Context<Self>) -> bool {
         if !self.state.elsewhere() {
             return true;
         }
-        if let Err(error) = node_at(endpoint, code) {
-            self.fail(error, cx);
+        if let Err(field) = node_at(endpoint, code) {
+            self.refuse_field(field, cx);
             return false;
         }
         true
@@ -518,7 +544,7 @@ impl Founding {
         if self.check_place(&endpoint, &code, cx) {
             self.edit(
                 |state| {
-                    state.error.clear();
+                    state.error = None;
                     state.profile = true;
                 },
                 cx,
@@ -544,7 +570,7 @@ impl Founding {
             Err(error) => return self.fail(error.said(), cx),
         };
         if !self.check_place(&endpoint, &code, cx) {
-            return self.back_to_workspace(cx);
+            return;
         }
         let attached = matches!(self.state.stage, Stage::Attached(_));
         let elsewhere = self.state.elsewhere();
@@ -721,9 +747,9 @@ impl Founding {
         self.show(Screen::Founding, cx);
         let origin = match node_at(&endpoint, &code) {
             Ok(origin) => origin,
-            Err(error) => {
+            Err(field) => {
                 self.ask_names(NodeAt::Elsewhere, cx);
-                return self.fail(error, cx);
+                return self.refuse_field(field, cx);
             }
         };
         let same_founding = self.record.as_ref().is_some_and(|record| {
@@ -891,7 +917,7 @@ impl Founding {
         }
         self.edit(
             |state| {
-                state.error.clear();
+                state.error = None;
                 state.busy = false;
                 if let Stage::Attached(attached) = &mut state.stage {
                     attached.stopped = None;
@@ -920,7 +946,7 @@ impl Founding {
         if pressed {
             self.open_page(cx);
         }
-        self.state.error.clear();
+        self.state.error = None;
         cx.notify();
         self.act(cx);
     }
@@ -1451,7 +1477,7 @@ impl Founding {
         let (Stage::Opening(_), Some(opening)) = (&self.state.stage, &self.opening) else {
             return;
         };
-        let reaching = self.state.busy || self.keeping.is_some() || !self.state.error.is_empty();
+        let reaching = self.state.busy || self.keeping.is_some() || self.state.error.is_some();
         if reaching {
             return;
         }
@@ -1613,10 +1639,9 @@ fn first_place() -> NodeAt {
     }
 }
 
-fn node_at(endpoint: &str, code: &str) -> Result<String, Phrase> {
-    let origin = noded_client::endpoint::endpoint_origin(endpoint)
-        .ok_or(noded_client::endpoint::ENDPOINT_REFUSAL)?;
-    founding::asking(code)?;
+fn node_at(endpoint: &str, code: &str) -> Result<String, SetupField> {
+    let origin = noded_client::endpoint::endpoint_origin(endpoint).ok_or(SetupField::Address)?;
+    founding::asking(code).map_err(|_| SetupField::Code)?;
     Ok(origin)
 }
 

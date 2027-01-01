@@ -204,10 +204,7 @@ pub(super) fn field(
         .children(below)
 }
 
-/// Whether a button takes a press: `Off` reads at 0.3, and `Busy` takes
-/// none because the work it started is in flight, which the in-progress
-/// mark beside its words shows and assistive technology hears. A `bool` is
-/// whether it is off.
+/// Whether a button takes a press or shows work in progress.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Press {
     Ready,
@@ -258,9 +255,6 @@ pub(super) fn tip(name: Words) -> impl Fn(&mut Window, &mut App) -> AnyView + 's
     }
 }
 
-/// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink`, filled
-/// for [`Kind::Primary`]. Off, it reads at 0.3; busy, the loading circle turns
-/// beside its words ([`Press`]). Pressed, it runs `run`.
 pub(super) fn button(
     id: impl Into<ElementId>,
     text: Words,
@@ -320,6 +314,7 @@ pub(super) fn radio_button(
     text: Words,
     says: Words,
     picked: bool,
+    stop: Option<&FocusHandle>,
     pick: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
@@ -353,7 +348,7 @@ pub(super) fn radio_button(
         })
         .child(sans(500, BODY).child(on_the_line(icon(radio_mark(picked), lit))))
         .child(told);
-    crate::a11y::keyboard(button, ink.ink).into_any_element()
+    crate::a11y::roving_item(button, stop, ink.ink).into_any_element()
 }
 
 /// A button that copies a text made as it is pressed.
@@ -561,6 +556,7 @@ pub(super) fn drawn(
 ) -> Stateful<Div> {
     let disabled = press != Press::Ready;
     let (bg, fg, edge) = match kind {
+        _ if press == Press::Off => (ink.surface, ink.muted, ink.strong),
         Kind::Primary => (ink.ink, ink.bg, ink.ink),
         Kind::Danger => (ink.danger, ink.bg, ink.danger),
         Kind::Secondary | Kind::Small => (gpui_kit::transparent_black(), ink.ink, ink.ink),
@@ -581,7 +577,6 @@ pub(super) fn drawn(
         .border_color(edge)
         .bg(bg)
         .text_color(fg)
-        .when(press == Press::Off, |button| button.opacity(0.3))
         .when(!disabled, |button| {
             button.cursor_pointer().on_click(move |click, window, cx| {
                 cx.stop_propagation();
@@ -847,6 +842,26 @@ pub(super) fn track(on: bool, ink: &Ink) -> Div {
 mod tests {
     use super::{Ink, Words};
     use gpui_kit::{Hsla, IntoElement as _, Rgba, Styled as _};
+
+    #[test]
+    fn a_disabled_button_keeps_its_words_at_reading_contrast() {
+        for dark in [false, true] {
+            let ink = Ink::of(design::Look::default(), dark);
+            let mut button = super::drawn(
+                "disabled".into(),
+                Words::as_is("Next"),
+                Words::as_is("Next"),
+                super::Kind::Primary,
+                |_, _, _| panic!("disabled"),
+                super::Press::Off,
+                &ink,
+            );
+            assert_eq!(button.text_style().color, Some(ink.muted));
+            assert_eq!(button.style().background, Some(ink.surface.into()));
+            assert_eq!(button.style().border_color, Some(ink.strong));
+            assert_eq!(button.style().opacity, None);
+        }
+    }
 
     /// A focused field's box wears the field mark, its border in the ring's
     /// ink over an error's danger; unfocused, the box keeps its border colour.

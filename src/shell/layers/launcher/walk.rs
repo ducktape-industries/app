@@ -73,7 +73,7 @@ pub(super) fn unmade(state: &FoundingState, t: Tongue) -> Option<Said> {
         let said = failed.find(|step| !step.caption.is_empty());
         said.map_or_else(nothing, |step| Words::as_is(step.caption.clone()))
     };
-    let lost = !state.error.is_empty();
+    let lost = state.error.is_some();
     match &state.stage {
         Stage::Closed | Stage::Names => None,
         Stage::Installing(steps) => lost.then(|| says(yet(steps.said(t)), None)),
@@ -175,7 +175,7 @@ pub(super) fn in_the_last_stage(state: &FoundingState) -> bool {
         .and_then(|heard| heard.progress.last());
     let made =
         last.is_some_and(|step| !step.parts.is_empty() & (step.progress == Progress::Running));
-    working & made & attached.stopped.is_none() & state.error.is_empty()
+    working & made & attached.stopped.is_none() & state.error.is_none()
 }
 
 /// What a thing a founding makes is: this computer, or a part by the word its pack says for it.
@@ -419,7 +419,9 @@ mod tests {
         )];
         let mut install = on(installing(install));
         assert_eq!(unmade(&install, T), None);
-        install.error = Phrase::as_is("no network");
+        install.error = Some(ducktape_host::session::FoundingError::Other(Phrase::as_is(
+            "no network",
+        )));
         assert_eq!(
             unmade(&install, T),
             Some(said("ducktape isn’t downloaded yet", None))
@@ -445,7 +447,9 @@ mod tests {
 
         let mut opening = on(Stage::Opening(founded(Vec::new())));
         assert_eq!(unmade(&opening, T), None);
-        opening.error = Phrase::as_is("refused");
+        opening.error = Some(ducktape_host::session::FoundingError::Other(Phrase::as_is(
+            "refused",
+        )));
         assert_eq!(
             unmade(&opening, T),
             Some(said("Your workspace hasn’t opened yet", None))
@@ -460,7 +464,9 @@ mod tests {
             kind: InputKind::Secret,
         });
         let mut asked = on(attached(Vec::new(), question));
-        asked.error = Phrase::as_is("Write an answer first.");
+        asked.error = Some(ducktape_host::session::FoundingError::Other(Phrase::as_is(
+            "Write an answer first.",
+        )));
         assert_eq!(unmade(&asked, T), None);
     }
 

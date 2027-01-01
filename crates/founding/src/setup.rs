@@ -13,6 +13,7 @@ use noded_client::{Client, Error, SetUp, words};
 
 pub use noded_client::wire::Said;
 
+pub const SETUP_CODE: Phrase = crate::sentences::setup_code_is_32_letters;
 const ANOTHER_VERSION: Phrase = crate::sentences::this_node_and_app_are;
 const OLDER_NODE: Phrase = crate::sentences::this_node_is_older_than;
 const STARTED_AGAIN: Phrase = crate::sentences::node_started_again_while_it;
@@ -30,7 +31,7 @@ pub enum Heard {
 pub fn asking(code: &str) -> Result<Asking, Phrase> {
     SetupCode::parse(code)
         .map(Asking::new)
-        .map_err(|_| phrase!(setup_code_is_32_letters))
+        .map_err(|_| SETUP_CODE)
 }
 
 /// Waits for the state after `watching`, in the first of `languages` the node is written in; none

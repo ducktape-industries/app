@@ -10,8 +10,8 @@ use super::{Footer, LauncherLayer, LauncherScreen, narrow, walk};
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{
-    Attached, Choice, Choosing, Course, FoundingState, Input, InputKind, Progress, Stage, Unnamed,
-    Waiting, courses,
+    Attached, Choice, Choosing, Course, FoundingError, FoundingState, Input, InputKind, Progress,
+    SETUP_CODE, SetupField, Stage, Unnamed, Waiting, courses,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -134,12 +134,44 @@ impl Choices {
     }
 }
 
+struct Caption {
+    words: Words,
+    refused: Option<&'static str>,
+    mark: bool,
+}
+
+impl Caption {
+    fn draw(self, key: &'static str, ink: &Ink) -> AnyElement {
+        let (message, mark, color) = match self.refused {
+            Some(id) => (alert(id, self.words, ink), "icons/circle-x.svg", ink.danger),
+            None => {
+                let id = SharedString::from(format!("{key}-caption"));
+                (
+                    note(id, self.words, ink.muted).into_any_element(),
+                    "icons/info.svg",
+                    ink.muted,
+                )
+            }
+        };
+        if !self.mark {
+            return message;
+        }
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(sans(400, SECONDARY).child(on_the_line(icon(mark, color))))
+            .child(div().min_w_0().flex_1().child(message))
+            .into_any_element()
+    }
+}
+
 struct Typed {
     key: &'static str,
     label: Words,
     titled: bool,
     mono: bool,
-    caption: Option<Words>,
+    caption: Option<Caption>,
 }
 
 struct Shown {
@@ -175,7 +207,6 @@ impl LauncherLayer {
         &self,
         native: &NativeInput,
         typed: Typed,
-        refused: Option<(&'static str, Words)>,
         window: &mut Window,
         cx: &App,
         ink: &Ink,
@@ -187,32 +218,22 @@ impl LauncherLayer {
             mono,
             caption,
         } = typed;
+        let refused = caption.as_ref().is_some_and(|text| text.refused.is_some());
+        let instruction = caption.as_ref().map(|text| text.words.clone());
         let input = native.input(
             key,
             TextField {
                 label: label.clone(),
-                hint: None,
+                hint: instruction.clone(),
                 private: false,
-                error: refused.as_ref().map(|(_, why)| why.clone()),
+                error: instruction.filter(|_| refused),
                 step: BODY,
             },
             cx,
         );
         let focused = native.focused(window, cx);
-        let boxed = field_box(input, focused, refused.is_some(), 44., ink)
+        let boxed = field_box(input, focused, refused, 44., ink)
             .when(mono, |boxed| boxed.font_family(theme::FAMILY_MONO));
-        let standing = caption.map(|caption| {
-            note(
-                SharedString::from(format!("{key}-caption")),
-                caption,
-                ink.muted,
-            )
-            .into_any_element()
-        });
-        let below = match refused {
-            Some((id, why)) => Some(alert(id, why, ink)),
-            None => standing,
-        };
         if !titled {
             return boxed.into_any_element();
         }
@@ -220,7 +241,7 @@ impl LauncherLayer {
             SharedString::from(format!("{key}-label")),
             label,
             boxed.into_any_element(),
-            below,
+            caption.map(|text| text.draw(key, ink)),
             ink,
         )
         .into_any_element()
@@ -280,9 +301,14 @@ impl LauncherLayer {
             mut body,
             actions,
         } = shown;
-        let error = Some(&state.error).filter(|error| !error.is_empty());
-        body.extend(error.map(|error| alert("founding-error", error.said(t), &ink)));
         let at = walk::shown(&state).at;
+        if let Some(FoundingError::Other(error)) = &state.error {
+            let reason = alert("founding-error", error.said(t), &ink);
+            match at {
+                walk::Phase::Workspace => body.insert(0, reason),
+                _ => body.push(reason),
+            }
+        }
         self.frame(
             LauncherScreen {
                 id: at.id(),
@@ -411,29 +437,27 @@ impl LauncherLayer {
         let state = self.founding.read(cx).get();
         let fields = &self.fields;
         let unnamed = self.unnamed(cx);
-        let refused = matches!(unnamed, Some(Unnamed::Label)).then(|| {
-            (
-                "network-name-refused",
-                say!(t, only_lowercase_letters_digits_and),
-            )
-        });
+        let refused = matches!(unnamed, Some(Unnamed::Label));
+        let rules = match refused {
+            true => say!(t, only_lowercase_letters_digits_and),
+            false => say!(t, lowercase_letters_digits_and),
+        };
         let network = Typed {
             key: "network-name",
             label: say!(t, network_name),
             titled: true,
             mono: false,
-            caption: Some(say!(t, lowercase_letters_digits_and)),
+            caption: Some(Caption {
+                words: rules,
+                refused: refused.then_some("network-name-refused"),
+                mark: false,
+            }),
         };
-        let mut body =
-            vec![self.typed_field(&fields.network_name, network, refused, window, cx, &ink)];
+        let mut body = vec![self.typed_field(&fields.network_name, network, window, cx, &ink)];
         let asks_place = state.stage == Stage::Names;
         let offered = asks_place & state.here;
         if offered {
             body.push(self.places(state.place, window, cx, &ink));
-        }
-        let elsewhere = asks_place & (state.place == NodeAt::Elsewhere);
-        if elsewhere {
-            body.push(self.address(window, cx, &ink));
         }
         let invalid = matches!(unnamed, Some(Unnamed::Network | Unnamed::Label));
         let press = match state.busy {
@@ -467,9 +491,13 @@ impl LauncherLayer {
             label: say!(t, your_name),
             titled: true,
             mono: false,
-            caption: Some(say!(t, people_will_see_your_name, network)),
+            caption: Some(Caption {
+                words: say!(t, people_will_see_your_name, network),
+                refused: None,
+                mark: false,
+            }),
         };
-        let field = self.typed_field(&fields.founder_name, founder, None, window, cx, &ink);
+        let field = self.typed_field(&fields.founder_name, founder, window, cx, &ink);
         let found = ink::button(
             "founding-found",
             say!(t, start),
@@ -488,9 +516,11 @@ impl LauncherLayer {
 
     fn places(&self, chosen: NodeAt, window: &Window, cx: &App, ink: &Ink) -> AnyElement {
         let t = Tongue::of(cx);
+        let pick =
+            |place: NodeAt| self.on_founding(move |founding, cx| founding.pick_place(place, cx));
         let place = |place: NodeAt, id: &'static str, title: Words, says: Words| {
-            let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
-            ink::radio_button(id, title, says, chosen == place, pick, ink)
+            let stop = (chosen == place).then_some(&self.places_stop);
+            ink::radio_button(id, title, says, chosen == place, stop, pick(place), ink)
         };
         let places = [
             place(
@@ -507,41 +537,115 @@ impl LauncherLayer {
             ),
         ];
         let asked = say!(t, where_will_it_run);
-        div()
-            .id("place")
-            .control(Role::RadioGroup, asked.clone())
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(label("place-label", asked, ink))
-            .child(abreast(places, narrow(window)))
-            .into_any_element()
+        let stacked = narrow(window);
+        let orientation = match stacked {
+            true => accesskit::Orientation::Vertical,
+            false => accesskit::Orientation::Horizontal,
+        };
+        let picks = [pick(NodeAt::Here), pick(NodeAt::Elsewhere)];
+        let at = usize::from(chosen == NodeAt::Elsewhere);
+        crate::a11y::roving(
+            div().id("place").control(Role::RadioGroup, asked.clone()),
+            &self.places_stop,
+            orientation,
+            [at, picks.len()],
+            move |to, _, cx| picks[to](cx),
+        )
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(label("place-label", asked, ink))
+        .child(abreast(places, stacked))
+        .into_any_element()
     }
 
-    fn address(&self, window: &mut Window, cx: &App, ink: &Ink) -> AnyElement {
+    pub(super) fn show_refused_field(
+        &self,
+        field: SetupField,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.founding.read(cx).get();
+        let here = self.name_step == Some(walk::Phase::Workspace);
+        let current = state.error == Some(FoundingError::Field(field));
+        if !(here & current) {
+            return;
+        }
+        let (index, input) = self
+            .setup_fields()
+            .into_iter()
+            .enumerate()
+            .find_map(|(index, (kind, input))| (kind == field).then_some((index, input)))
+            .expect("each setup field is drawn");
+        input.focus(window, cx);
+        self.workspace_scroll.scroll_to_item(1 + index);
+        cx.notify();
+    }
+
+    fn setup_fields(&self) -> [(SetupField, &NativeInput); 2] {
+        [
+            (SetupField::Address, &self.fields.setup_endpoint),
+            (SetupField::Code, &self.fields.setup_code),
+        ]
+    }
+
+    pub(super) fn workspace_form(
+        &self,
+        form: Stateful<Div>,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> Stateful<Div> {
+        let state = self.founding.read(cx).get();
+        let form = form.track_scroll(&self.workspace_scroll);
+        if !state.elsewhere() {
+            return form;
+        }
         let t = Tongue::of(cx);
-        let fields = &self.fields;
-        let address = Typed {
-            key: "setup-endpoint",
-            label: say!(t, node_address),
-            titled: true,
-            mono: true,
-            caption: None,
-        };
-        let code = Typed {
-            key: "setup-code",
-            label: say!(t, setup_code),
-            titled: true,
-            mono: true,
-            caption: Some(say!(t, only_someone_holding_this_code)),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(self.typed_field(&fields.setup_endpoint, address, None, window, cx, ink))
-            .child(self.typed_field(&fields.setup_code, code, None, window, cx, ink))
-            .into_any_element()
+        let inset = px(super::sides(window));
+        form.children(self.setup_fields().map(|(kind, native)| {
+            let (key, label, words, alert) = match kind {
+                SetupField::Address => (
+                    "setup-endpoint",
+                    say!(t, node_address),
+                    say!(t, address_node_printed),
+                    "setup-endpoint-refused",
+                ),
+                SetupField::Code => (
+                    "setup-code",
+                    say!(t, setup_code),
+                    SETUP_CODE.said(t),
+                    "setup-code-refused",
+                ),
+            };
+            let refused = state.error == Some(FoundingError::Field(kind));
+            let typed = Typed {
+                key,
+                label,
+                titled: true,
+                mono: true,
+                caption: Some(Caption {
+                    words,
+                    refused: refused.then_some(alert),
+                    mark: true,
+                }),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .flex_shrink_0()
+                .px(inset)
+                .pb(px(16.))
+                .child(self.typed_field(native, typed, window, cx, ink))
+                .when(kind == SetupField::Code, |section| {
+                    section.child(note(
+                        "setup-private",
+                        say!(t, only_someone_holding_this_code),
+                        ink.muted,
+                    ))
+                })
+        }))
     }
 
     fn waited(&self, cx: &App) -> Shown {
@@ -619,7 +723,7 @@ impl LauncherLayer {
             founding.answer_text(text, cx)
         });
         let next = ink::button("founding-next", next, Kind::Primary, answer, press, ink);
-        let input = self.typed_field(field, typed, None, window, cx, ink);
+        let input = self.typed_field(field, typed, window, cx, ink);
         div()
             .flex()
             .items_end()
@@ -1594,7 +1698,7 @@ mod tests {
         press("Sign in", &mut native);
         let founding = app.net.founding.clone();
         let error = founding.read_with(&native, |founding, _| founding.get().error.clone());
-        assert!(error.is_empty(), "an empty answer cannot be sent");
+        assert!(error.is_none(), "an empty answer cannot be sent");
         let launcher = root.read_with(&native, |root, _| root.launcher().clone());
         native.update(|window, cx| {
             let secret = &launcher.read(cx).fields.secret;
@@ -2052,7 +2156,7 @@ mod tests {
                 })
             });
         };
-        let refusal = "Only lowercase letters, digits and -.";
+        let refusal = "Only lowercase letters, digits and hyphens.";
         typed("My Net", &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, refusal), "{shown:?}");
@@ -2065,9 +2169,157 @@ mod tests {
         let shown = drawn(&mut native);
         assert!(!named(&shown, refusal), "{shown:?}");
         assert!(
-            named(&shown, "Lowercase letters, digits and -."),
+            named(&shown, "Lowercase letters, digits and hyphens."),
             "{shown:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_failure_entering_setup_is_visible_above_the_questions(cx: &mut TestAppContext) {
+        use crate::shell::layers::tests::is_in_sight;
+        use ducktape_host::locale::Phrase;
+        use ducktape_host::session::FoundingError;
+        let mut seed = founding();
+        seed.known.networks = vec![signed_in("Ada")];
+        let (app, _, _, mut native) = open_console(seed, cx);
+        native.simulate_resize(gpui_kit::size(px(720.), px(480.)));
+        let state = FoundingState {
+            stage: Stage::Names,
+            place: NodeAt::Elsewhere,
+            here: true,
+            error: Some(FoundingError::Other(Phrase::as_is("The disk is full."))),
+            ..FoundingState::default()
+        };
+        app.net
+            .founding
+            .update(&mut native, |founding, cx| founding.seed(state, cx));
+        drawn(&mut native);
+        let shown = drawn(&mut native);
+        assert!(is_in_sight("founding-error", &mut native), "{shown:?}");
+        assert!(
+            shown
+                .iter()
+                .any(|(role, name, _)| role == "Alert" && name == "The disk is full."),
+            "{shown:?}"
+        );
+        assert!(at(&shown, "The disk is full.").1 <= at(&shown, "Workspace name").0);
+    }
+
+    #[gpui_kit::test]
+    fn each_refusal_shows_the_field_and_its_instruction_and_typing_keeps_them_in_place(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::shell::layers::tests::is_in_sight;
+        let (app, _, root, mut native) = open_console(founding(), cx);
+        let launcher = root.read_with(&native, |root, _| root.launcher().clone());
+        native.simulate_resize(gpui_kit::size(px(720.), px(480.)));
+        let state = FoundingState {
+            stage: Stage::Names,
+            place: NodeAt::Elsewhere,
+            here: true,
+            ..FoundingState::default()
+        };
+        app.net
+            .founding
+            .update(&mut native, |founding, cx| founding.seed(state, cx));
+        drawn(&mut native);
+        drawn(&mut native);
+        native.simulate_input("cedar");
+        let check = |field: &str, reason: &str, words: &str, native: &mut VisualTestContext| {
+            let shown = drawn(native);
+            assert!(is_in_sight(field, native), "{shown:?}");
+            assert!(is_in_sight(reason, native), "{shown:?}");
+            let (_, _, [_, top, _, bottom]) = shown
+                .iter()
+                .find(|(role, name, _)| role == "Alert" && name == words)
+                .unwrap_or_else(|| panic!("{shown:?}"));
+            assert!(
+                *top < *bottom && *bottom <= at(&shown, "Next").0,
+                "{shown:?}"
+            );
+        };
+        let address = |native: &mut VisualTestContext| {
+            check(
+                "setup-endpoint/field",
+                "setup-endpoint-refused",
+                "On the other computer, copy the address that ducktape run shows next to Address.",
+                native,
+            );
+            native.update(|window, cx| {
+                assert!(launcher.read(cx).fields.setup_endpoint.focused(window, cx))
+            });
+        };
+        press("Next", &mut native);
+        address(&mut native);
+        launcher.update(&mut native, |launcher, cx| {
+            launcher.workspace_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        });
+        drawn(&mut native);
+        assert!(!is_in_sight("setup-endpoint-refused", &mut native));
+        press("Next", &mut native);
+        address(&mut native);
+        let type_one = |field: &str, letter: &str, native: &mut VisualTestContext| {
+            let input = |shown: &Drawn| {
+                shown
+                    .iter()
+                    .find(|(role, name, _)| role == "TextInput" && name == field)
+                    .unwrap_or_else(|| panic!("no {field} input in {shown:?}"))
+                    .2
+            };
+            let before = input(&drawn(native));
+            native.simulate_input(letter);
+            let after = drawn(native);
+            assert!(after.iter().all(|(role, ..)| role != "Alert"), "{after:?}");
+            assert_eq!(input(&after), before);
+        };
+        type_one("Computer address", "h", &mut native);
+        native.simulate_input("ttps://cedar.invalid");
+        native.simulate_keystrokes("enter");
+        check(
+            "setup-code/field",
+            "setup-code-refused",
+            "Enter the 32 letters and digits in the setup code shown by ducktape run.",
+            &mut native,
+        );
+        native
+            .update(|window, cx| assert!(launcher.read(cx).fields.setup_code.focused(window, cx)));
+        type_one("Setup code", "A", &mut native);
+        press("Next", &mut native);
+        app.net.founding.update(&mut native, |founding, cx| {
+            founding.pick_place(NodeAt::Here, cx)
+        });
+        let shown = drawn(&mut native);
+        assert!(!named(&shown, "Setup code"));
+        assert!(shown.iter().all(|(role, ..)| role != "Alert"));
+        app.net.founding.update(&mut native, |founding, cx| {
+            founding.pick_place(NodeAt::Elsewhere, cx)
+        });
+        assert!(drawn(&mut native).iter().all(|(role, ..)| role != "Alert"));
+    }
+
+    #[gpui_kit::test]
+    fn a_long_name_opens_at_its_beginning_without_losing_the_end(cx: &mut TestAppContext) {
+        let (app, _, root, mut native) = open_console(founding(), cx);
+        native.simulate_resize(gpui_kit::size(px(390.), px(844.)));
+        show(Stage::Names, &app, &mut native);
+        native.simulate_input("cedar");
+        press("Next", &mut native);
+        let name = "alexandria".repeat(10);
+        native.simulate_input(&name);
+        drawn(&mut native);
+        let launcher = root.read_with(&native, |root, _| root.launcher().clone());
+        let profile = launcher.read_with(&native, |launcher, _| {
+            launcher.fields.founder_name.state.clone()
+        });
+        assert!(profile.read_with(&native, |input, _| input.scroll_offset().x < px(0.)));
+        press("Back", &mut native);
+        press("Next", &mut native);
+        profile.read_with(&native, |input, _| {
+            assert_eq!(&*input.value(), name.as_str());
+            assert_eq!(input.scroll_offset().x, px(0.));
+            assert_eq!(input.selected_range(), 0..0);
+        });
     }
 
     #[gpui_kit::test]
@@ -2087,8 +2339,8 @@ mod tests {
             ["Another computer", "Setup code"].map(|name| named(&shown, name))
         };
         assert_eq!(names(NodeAt::Here, true), [true, false]);
-        assert_eq!(names(NodeAt::Elsewhere, true), [true, true]);
         assert_eq!(names(NodeAt::Elsewhere, false), [false, true]);
+        assert_eq!(names(NodeAt::Elsewhere, true), [true, true]);
     }
 
     #[gpui_kit::test]

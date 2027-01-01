@@ -4,7 +4,7 @@
     "app_is_connected_to_different": "The app is connected to another workspace.",
     "enter_your_name_first": "Enter your name first.",
     "name_network_first": "Enter a workspace name first.",
-    "networks_name_is_lowercase_letters": "Use only lowercase letters, digits and - in the workspace name, like paper-kite.",
+    "networks_name_is_lowercase_letters": "Use only lowercase letters, digits and hyphens in the workspace name, like paper-kite.",
     "node_answered_something_other_than": "The computer sent something other than the current setup status.",
     "node_asked_this_device_to_sign": "The computer asked this device to approve an invalid request.",
     "node_asked_this_device_to_sign_for": "The computer asked this device to approve a change to {named} instead of {network}.",

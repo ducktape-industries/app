@@ -13,7 +13,7 @@ pub use next::{
     Consent, FOUNDED_ALREADY, Next, Press, Unnamed, keyed, moved, named, next, signed,
     workspace_name,
 };
-pub use setup::{Heard, Said, asking, tell, watch};
+pub use setup::{Heard, SETUP_CODE, Said, asking, tell, watch};
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

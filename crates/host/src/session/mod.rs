@@ -48,9 +48,9 @@ pub use down::{Down, Failure, Outside, Renewal};
 pub use endings::Endings;
 pub use first_step::FirstStep;
 pub use founding::{
-    Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingState, Heard,
-    Input, InputKind, NodeAt, Part, Progress, Stage, Step, Unnamed, Waiting, code_kept_for,
-    courses, named,
+    Arrived, Attached, Choice, Choosing, Course, Entry, Founded, Founding, FoundingError,
+    FoundingState, Heard, Input, InputKind, NodeAt, Part, Progress, SETUP_CODE, SetupField, Stage,
+    Step, Unnamed, Waiting, code_kept_for, courses, named,
 };
 pub use halo::{
     Halo, HaloState, NodeHalo, Refused as HaloRefused, Run as HaloRun, WaitsFor as HaloWaitsFor,

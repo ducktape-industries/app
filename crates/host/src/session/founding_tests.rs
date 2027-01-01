@@ -1,7 +1,7 @@
 use super::{
-    Arrived, Attached, Course, Entry, Founded, Founder, Founding, FoundingState, Heard as Drawn,
-    INSTALL, Identified, Link, NOT_YET, NodeAt, Progress, Record, Screen, SessionState, Stage,
-    Unnamed, courses, install_steps, reach, unreached,
+    Arrived, Attached, Course, Entry, Founded, Founder, Founding, FoundingError, FoundingState,
+    Heard as Drawn, INSTALL, Identified, Link, NOT_YET, NodeAt, Progress, Record, Screen,
+    SessionState, SetupField, Stage, Unnamed, courses, install_steps, reach, unreached,
 };
 use crate::teardown::{Found, Step, What};
 use ducktape_founding::{Consent, Heard};
@@ -79,7 +79,10 @@ fn an_install_that_fails_says_what_is_still_missing(cx: &mut TestAppContext) {
             let missing = NOT_YET[1].said(tongue).into();
             assert_eq!(stand[1], (Progress::Failed, missing));
         }
-        assert_eq!(founding.state.error, Phrase::as_is("The disk is full."));
+        assert_eq!(
+            founding.state.error,
+            Some(FoundingError::Other(Phrase::as_is("The disk is full.")))
+        );
         assert_eq!(courses(&founding.state), [Course::TryAgain, Course::Leave]);
     });
 }
@@ -99,7 +102,7 @@ fn a_founding_here_downloads_nothing_while_this_device_would_keep_no_key(cx: &mu
     });
     cx.run_until_parked();
     let error = founding.read_with(cx, |this, _| this.state.error.clone());
-    assert_eq!(error, phrase!(dismissed));
+    assert_eq!(error, Some(FoundingError::Other(phrase!(dismissed))));
     assert!(played.asked().is_empty(), "a founding in vain downloaded");
     refuse_keys_for_test(false);
     founding.update(cx, |this, cx| this.take(Course::TryAgain, cx));
@@ -145,7 +148,7 @@ fn only_an_ack_ends_a_call_and_a_stale_ack_never_rewinds_setup(cx: &mut TestAppC
         assert!(this.state.busy);
         this.told(Ok(Heard::State(old)), cx);
         assert!(!this.state.busy);
-        assert!(this.state.error.is_empty());
+        assert!(this.state.error.is_none());
     });
     assert_eq!(at.drawn(cx), Some(latest));
 }
@@ -158,7 +161,12 @@ fn a_refusal_offers_retry_without_a_further_node_event(cx: &mut TestAppContext) 
         this.begin(cx);
         this.told(Err(Phrase::as_is("node refused the answer")), cx);
         assert!(!this.state.busy);
-        assert_eq!(this.state.error, Phrase::as_is("node refused the answer"));
+        assert_eq!(
+            this.state.error,
+            Some(FoundingError::Other(Phrase::as_is(
+                "node refused the answer"
+            )))
+        );
         let offered = [Course::TryAgain, Course::Leave, Course::Forget];
         assert_eq!(courses(&this.state), offered);
     });
@@ -1015,7 +1023,7 @@ fn a_founding_this_device_cannot_keep_says_why_and_is_not_watched(cx: &mut TestA
     let error = at
         .founding
         .read_with(cx, |founding, _| founding.get().error.clone());
-    assert_eq!(error, refused);
+    assert_eq!(error, Some(FoundingError::Other(refused)));
 }
 
 #[gpui_kit::test]
@@ -1035,13 +1043,13 @@ fn nothing_is_installed_or_reached_before_every_answer_beside_it_is_right(cx: &m
         ] {
             this.ask_profile(rejected.map(str::to_owned), cx);
             assert!(!this.state.profile);
-            assert!(!this.state.error.is_empty());
+            assert!(this.state.error.is_some());
             assert!(this.keeping.is_none());
             assert!(this.call.is_none());
         }
         this.ask_profile(details.map(str::to_owned), cx);
         assert!(this.state.profile);
-        assert!(this.state.error.is_empty());
+        assert!(this.state.error.is_none());
         assert!(this.named.is_none());
         assert!(this.keeping.is_none());
         assert!(this.call.is_none());
@@ -1063,9 +1071,9 @@ fn nothing_is_installed_or_reached_before_every_answer_beside_it_is_right(cx: &m
             assert!(this.call.is_none(), "{typed:?}");
             said.push(std::mem::take(&mut this.state.error));
         }
-        assert_eq!(said[0], Unnamed::Founder.said());
-        assert_eq!(said[1], noded_client::endpoint::ENDPOINT_REFUSAL);
-        assert!(!said[2].is_empty());
+        assert_eq!(said[0], Some(FoundingError::Other(Unnamed::Founder.said())));
+        assert_eq!(said[1], Some(FoundingError::Field(SetupField::Address)));
+        assert_eq!(said[2], Some(FoundingError::Field(SetupField::Code)));
         this.ask_profile(details.map(str::to_owned), cx);
         this.confirm(["pond", "Ada", node, &code].map(str::to_owned), cx);
         assert!(matches!(this.state.stage, Stage::Attached(_)));
@@ -1133,7 +1141,10 @@ fn found_keeps_the_consent_before_the_founders_key_is_made(cx: &mut TestAppConte
     at.founding.read_with(cx, |founding, _| {
         assert!(founding.keeping.is_none());
         assert!(founding.call.is_none());
-        assert_eq!(founding.get().error, Phrase::as_is("Consent not saved"));
+        assert_eq!(
+            founding.get().error,
+            Some(FoundingError::Other(Phrase::as_is("Consent not saved")))
+        );
     });
     assert_eq!(at.attached(cx).network, None);
 }
@@ -1218,7 +1229,7 @@ fn a_node_that_says_no_network_fails_no_founding_and_can_be_removed_from_it(
     )]);
     at.founding.update(cx, |founding, cx| {
         founding.found_workspace(Ok(unsaid), cx);
-        assert!(founding.get().error.is_empty());
+        assert!(founding.get().error.is_none());
         let open = courses(founding.get());
         assert_eq!(open, [Course::Leave, Course::Forget, Course::Remove]);
     });
@@ -1291,7 +1302,7 @@ fn a_resumed_founding_whose_key_cannot_be_read_says_why_and_can_be_forgotten(
         )
     });
     assert!(!state.busy);
-    assert_eq!(state.error, lost);
+    assert_eq!(state.error, Some(FoundingError::Other(lost)));
     assert!(
         !founder && !watching,
         "no key, so the node is not watched as its founder"
@@ -1379,7 +1390,7 @@ fn a_resumed_founding_takes_up_no_key_while_its_node_still_asks_for_one(cx: &mut
         !asking && !founder,
         "a key was taken up before the node was told one"
     );
-    assert!(error.is_empty(), "{error:?}");
+    assert!(error.is_none(), "{error:?}");
 }
 
 #[gpui_kit::test]

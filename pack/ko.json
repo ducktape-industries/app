@@ -108,8 +108,8 @@
     "{network}에 이 기기 추가하는 중"
   ],
   "address_node_printed": [
-    "The address shown by ducktape run",
-    "ducktape run에 표시된 주소"
+    "On the other computer, copy the address that ducktape run shows next to Address.",
+    "다른 컴퓨터에서 ducktape run을 실행한 뒤 ‘주소’ 옆에 나온 값을 복사해 넣으세요."
   ],
   "address_of_page_sign_in": [
     "The address of the page the sign-in ended on",
@@ -1688,8 +1688,8 @@
     "브라우저와의 연결이 끊겼습니다: {error}"
   ],
   "lowercase_letters_digits_and": [
-    "Lowercase letters, digits and -.",
-    "영문 소문자, 숫자, -를 씁니다."
+    "Lowercase letters, digits and hyphens.",
+    "영문 소문자, 숫자, 하이픈(-)을 씁니다."
   ],
   "macos_didnt_let_this_app": [
     "macOS didn't let this app ask for Touch ID or your password. If this Mac is locked, unlock it, then try again.",
@@ -2388,8 +2388,8 @@
     "⌘, ⌥, ⌃ 중 하나와"
   ],
   "only_lowercase_letters_digits_and": [
-    "Only lowercase letters, digits and -.",
-    "영문 소문자, 숫자, -만 됩니다."
+    "Only lowercase letters, digits and hyphens.",
+    "영문 소문자, 숫자, 하이픈(-)만 됩니다."
   ],
   "only_machine_running_this_node": [
     "Only the computer running this copy can make its invites.",

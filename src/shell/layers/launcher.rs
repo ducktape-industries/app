@@ -31,7 +31,9 @@ use super::super::spin::{Spin, WentOn};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{InputKind, LocalNodes, OPENED_BY, Stage, Step, Waiting};
+use ducktape_host::session::{
+    FoundingError, InputKind, LocalNodes, OPENED_BY, SetupField, Stage, Step, Waiting,
+};
 use ducktape_host::word_places::WordPlaces;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -380,11 +382,13 @@ pub(in crate::shell) struct LauncherLayer {
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
+    places_stop: FocusHandle,
     asked: Option<u64>,
     name_step: Option<walk::Phase>,
+    workspace_scroll: ScrollHandle,
     choices: founding::Choices,
     arranging: bool,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 9],
 }
 
 impl LauncherLayer {
@@ -476,7 +480,7 @@ impl LauncherLayer {
                 cx,
             ),
             setup_endpoint: NativeInput::new(
-                say!(t, address_node_printed),
+                Words::default(),
                 false,
                 founding_typed,
                 next,
@@ -556,6 +560,13 @@ impl LauncherLayer {
                 this.founding_moved(&founding, window, cx);
                 this.names_moved(window, cx)
             }),
+            cx.subscribe_in(
+                &founding,
+                window,
+                |this, _, field: &SetupField, window, cx| {
+                    this.show_refused_field(*field, window, cx);
+                },
+            ),
             cx.subscribe_in(&fields.places, window, |this, _, event, window, cx| {
                 this.places_moved(*event, window, cx)
             }),
@@ -585,8 +596,10 @@ impl LauncherLayer {
             shown,
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
+            places_stop: cx.focus_handle().tab_stop(true),
             asked: None,
             name_step: None,
+            workspace_scroll: ScrollHandle::new(),
             choices: founding::Choices::new(cx),
             arranging: false,
             _subscriptions: subscriptions,
@@ -723,11 +736,26 @@ impl LauncherLayer {
                 fields.founder_name.set(name.to_owned(), window, cx);
             }
         }
-        match step {
-            Some(walk::Phase::Workspace) => fields.network_name.focus(window, cx),
-            Some(walk::Phase::Profile) => fields.founder_name.focus(window, cx),
-            _ => {}
-        }
+        let name = match step {
+            Some(walk::Phase::Workspace) => {
+                self.workspace_scroll = ScrollHandle::new();
+                if let Some(FoundingError::Field(field)) =
+                    self.founding.read(cx).get().error.as_ref()
+                {
+                    return self.show_refused_field(*field, window, cx);
+                }
+                &fields.network_name
+            }
+            Some(walk::Phase::Profile) => &fields.founder_name,
+            _ => return,
+        };
+        name.state.update(cx, |input, cx| {
+            if input.scroll_offset().x < px(0.) {
+                input.set_selected_range(0..0, cx);
+                input.set_scroll_offset(Point::default(), cx);
+            }
+            input.focus(window, cx);
+        });
     }
 
     fn session_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -864,8 +892,9 @@ impl LauncherLayer {
                 true => ink::mono(400, ink::SECONDARY).child(caption),
                 false => tag("caption", caption, &ink),
             });
+        let workspace = id == walk::Phase::Workspace.id();
         let column = div()
-            .flex_grow_1()
+            .when(!workspace, |column| column.flex_grow_1())
             .flex_shrink_0()
             .pt(px(28.))
             .px(px(sides(window)))
@@ -878,7 +907,7 @@ impl LauncherLayer {
                     .flex()
                     .flex_col()
                     .gap(px(14.))
-                    .child(tag("step", label, &ink))
+                    .when(!workspace, |top| top.child(tag("step", label, &ink)))
                     .child(
                         crate::a11y::Patch::default()
                             .live(accesskit::Live::Polite)
@@ -887,27 +916,30 @@ impl LauncherLayer {
                     .children(lead.map(|text| ink::lead("lead", text, &ink))),
             )
             .children(body);
+        let scroll = crate::a11y::scrolls(
+            div()
+                .id("launcher-body")
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll(),
+            Role::Group,
+            headline,
+            ink.ink,
+        )
+        .child(column);
+        let scroll = match workspace {
+            true => self.workspace_form(scroll, window, cx, &ink),
+            false => scroll,
+        };
         let reading = div()
             .id(id)
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
-            .child(gpui_kit::base::PopupRoom::new(
-                crate::a11y::scrolls(
-                    div()
-                        .id("launcher-body")
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .overflow_y_scroll(),
-                    Role::Group,
-                    headline,
-                    ink.ink,
-                )
-                .child(column),
-            ))
+            .child(gpui_kit::base::PopupRoom::new(scroll))
             .children(footer.draw(&ink, window));
         div()
             .id("launcher")
