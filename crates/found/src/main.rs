@@ -301,7 +301,7 @@ impl Run {
                 );
             }
             Shown::Input(input) => {
-                println!("The founding asks: {}", input.title);
+                println!("Setup asks: {}", input.title);
                 if !input.caption.is_empty() {
                     println!("  {}", input.caption);
                 }
