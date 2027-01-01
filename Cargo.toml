@@ -46,90 +46,90 @@ license = "Apache-2.0"
 ducktape-locale = { path = "crates/locale" }
 
 # --- sdk-line: crates/sdk of ducktape-industries/programs (view-wire, program, ducklink, design, describe). Every crate of that repo here and below sits on ONE rev, and the views this app seats are built at that rev. One built at another wire level runs all the same (J-085: each side reads what the other appended; the host sends a view only the events its level reads), and a failure of it names both wires and the node (`View::failure`). Which rev and why is in `git log -- Cargo.toml`. ---
-abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "abi" }
+abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "abi" }
 # the account key: core's pure ML-DSA-65 (FIPS 204), signer included; it builds wherever noded-client does
-mldsa = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "mldsa", features = ["signer"] }
-view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "view-wire" }
-view-abi = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "view-abi" }
+mldsa = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "mldsa", features = ["signer"] }
+view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "view-wire" }
+view-abi = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "view-abi" }
 # `program::is_name`: the one spelling of a program id
-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "program" }
-ducklink = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "design" }
+program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "program" }
+ducklink = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "ducklink" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "design" }
 # what a crate's build script runs over its `pack/`: every sentence by its name
-sentences = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "sentences" }
+sentences = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "sentences" }
 # how well a row fits what is typed into Spotlight: the app finds by it, a Spotlight's view may order by it
-words = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "words" }
+words = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "words" }
 # `program.describe`: the runner a program's untrusted describe module goes through
-describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "describe" }
-borsh-json = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "borsh-json" }
+describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "describe" }
+borsh-json = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "borsh-json" }
 # the identity program itself, whose code section a test reads
-identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "identity" }
+identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "identity" }
 # what the program an op goes to says it changes, for the card that asks the person before it is sent
-confirming-trait = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "confirming-trait" }
+confirming-trait = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "confirming-trait" }
 # what asks a person to sign: an op that counts, from a device that cannot check who presses
-approvals-trait = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "approvals-trait" }
+approvals-trait = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "approvals-trait" }
 # the programs program itself, which answers a test's roster queries
-programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "programs" }
-conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "conversations-contract" }
-store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "store" }
+programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "programs" }
+conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "conversations-contract" }
+store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "store" }
 # what the app asks of whatever program fills a role, stated apart from the program that fills it today (programs
 # docs/roles.md, "What a role is asked"). Whatever fills the role answers it, so the app goes on when a network puts a
 # different program there
-identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "identity-role" }
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "programs-role" }
-crosspond-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "crosspond-role" }
-notifications-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "notifications-role" }
-push-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "push-role" }
-halo-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "halo-role" }
-validators = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "validators-role" }
-sessions-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "sessions-role" }
-mls-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "mls-role" }
+identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "identity-role" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "programs-role" }
+crosspond-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "crosspond-role" }
+notifications-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "notifications-role" }
+push-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "push-role" }
+halo-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "halo-role" }
+validators = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "validators-role" }
+sessions-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "sessions-role" }
+mls-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "mls-role" }
 # what a node a test plays answers for the programs in those roles
-access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "access-role" }
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "blobs-role" }
+access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "access-role" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "blobs-role" }
 # what this identity alone is asked: what an account's devices share and leave for its recovery words, which a program of
 # its own is to keep, and the picture a network lends. Another program in the role refuses it, and the app goes on without
-identity-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "identity-contract" }
-resource-path = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "resource-path" }
-mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "mls-keys" }
+identity-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "identity-contract" }
+resource-path = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "resource-path" }
+mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "mls-keys" }
 # how a sealed file stands on the network, in segments under its own key
-seal = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "seal" }
-sealed-notice = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "sealed-notice" }
+seal = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "seal" }
+sealed-notice = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "sealed-notice" }
 # what a mail's notice carries sealed, made as a carrier makes it by `crates/wake`'s test
-email-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "email-contract" }
-mail = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "mail" }
+email-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "email-contract" }
+mail = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "mail" }
 # what the notice of an encrypted text carries, made as its program's code makes it by the same test
-encryption-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "encryption-role" }
-thing-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8f6baac61c9b464b4652b6c415a7e033a147b72", package = "thing-keys" }
+encryption-role = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "encryption-role" }
+thing-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6a291b66a147ec0d1614ca3af0ee327a51ed9e34", package = "thing-keys" }
 
 # --- node-side: ducktape-industries/ducktape at the rev the programs rev above pins ---
-ducktape-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "ducktape-home" }
-keystore = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "keystore" }
-blob = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "blob" }
+ducktape-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "ducktape-home" }
+keystore = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "keystore" }
+blob = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "blob" }
 # the live lane's wire (`crates/host/src/backend/live.rs`): core's leaf crate, at the one core rev
-live-wire = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "live-wire" }
-node-wire = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "node-wire" }
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "node-seal" }
+live-wire = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "live-wire" }
+node-wire = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "node-wire" }
+node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "node-seal" }
 # halo on this device's own key and the lane a node's API takes over it: `crates/reach`
-halo = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "halo" }
-halo-lane = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "halo-lane" }
-delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "delivery" }
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "keyscheme" }
+halo = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "halo" }
+halo-lane = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "halo-lane" }
+delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "delivery" }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "keyscheme" }
 # a network's own blocks, checked by the computers this device knows it by (`crates/noded-client`'s `known_by`),
 # and the headers its tests are given
-light = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "light" }
-header-fixture = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "header-fixture" }
+light = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "light" }
+header-fixture = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "header-fixture" }
 # a network found by its link (`crates/reach`)
-finding = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "finding" }
+finding = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "finding" }
 # the letters a new device shows, the exchange they open and both sides of the join over them, as
 # `crates/noded-client/src/join.rs` puts it to identity
-device-code = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "device-code" }
+device-code = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "device-code" }
 # this computer's halo, run in the app's own process through the entrance every node uses (`src/backend/halos.rs`)
-halo-node = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "halo-node" }
-node-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "node-home" }
+halo-node = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "halo-node" }
+node-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "node-home" }
 # what a node on this computer is asked by its own key, and that computer's words to its network (`src/backend/teardown.rs`)
-node-client = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "node-client" }
-program-client = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327", package = "program-client" }
+node-client = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "node-client" }
+program-client = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74", package = "program-client" }
 
 # --- external ---
 borsh = { version = "1", default-features = false, features = ["derive", "std"] }
@@ -312,13 +312,13 @@ identity-program.workspace = true
 programs.workspace = true
 
 [patch.crates-io]
-commonware-consensus = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327" }
-commonware-runtime = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327" }
-commonware-storage = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327" }
-commonware-p2p = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327" }
-commonware-resolver = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327" }
+commonware-consensus = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
+commonware-runtime = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
+commonware-storage = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
+commonware-p2p = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
+commonware-resolver = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
 # a peer hears that this computer's halo stopped (core's vendor/README.md)
-quinn-proto = { git = "duck://duckpond-725bcad1/forge/core", rev = "dddaf519dc3e0ac933799142222f98c7a3669327" }
+quinn-proto = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
 # each with what it changes in its README.ducktape.md
 accesskit_ios = { path = "vendor/accesskit-ios" }
 sysinfo = { path = "vendor/sysinfo" }
