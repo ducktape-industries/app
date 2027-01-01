@@ -934,12 +934,14 @@ struct Loaders {
     waiting: VecDeque<Load>,
     running: usize,
     one_runs_for_no_pane: bool,
+    awaited: Vec<Arc<Network>>,
 }
 
 static LOADING: Mutex<Loaders> = Mutex::new(Loaders {
     waiting: VecDeque::new(),
     running: 0,
     one_runs_for_no_pane: false,
+    awaited: Vec::new(),
 });
 
 pub(super) fn queue(load: Load) {
@@ -956,7 +958,7 @@ pub(super) fn queue(load: Load) {
         false => loaders.waiting.push_back(load),
     }
     let no_loader_would_take_it = claimed || loaders.running == 0;
-    if no_loader_would_take_it {
+    if no_loader_would_take_it && loaders.next().is_some() {
         start_a_loader(loaders);
     }
 }
@@ -1022,7 +1024,7 @@ fn next_load(ran_for_no_pane: bool) -> Option<(Load, bool)> {
     if ran_for_no_pane {
         loaders.one_runs_for_no_pane = false;
     }
-    let next = first_claimed_else_one_for_no_pane(&loaders.waiting, loaders.one_runs_for_no_pane);
+    let next = loaders.next();
     let load = next.and_then(|(at, for_no_pane)| Some((loaders.waiting.remove(at)?, for_no_pane)));
     match &load {
         Some((_, for_no_pane)) => loaders.one_runs_for_no_pane |= *for_no_pane,
@@ -1034,20 +1036,36 @@ fn next_load(ran_for_no_pane: bool) -> Option<(Load, bool)> {
 fn the_one_for_no_pane_ended() {
     let mut loaders = lock(&LOADING);
     loaders.one_runs_for_no_pane = false;
-    if !loaders.waiting.is_empty() {
+    what_waits_goes_on(loaders);
+}
+
+fn what_waits_goes_on(loaders: std::sync::MutexGuard<'_, Loaders>) {
+    if loaders.next().is_some() {
         start_a_loader(loaders);
     }
 }
 
-fn first_claimed_else_one_for_no_pane(
-    waiting: &VecDeque<Load>,
-    one_runs_for_no_pane: bool,
-) -> Option<(usize, bool)> {
-    let claimed = (waiting.iter()).position(|load| lock(&load.seat).instance != 0);
-    match claimed {
-        Some(at) => Some((at, false)),
-        None if one_runs_for_no_pane => None,
-        None => (!waiting.is_empty()).then_some((0, true)),
+impl Loaders {
+    /// Which load is next, and whether it is for no pane: the first a pane claimed, else, one at a time, one for no pane.
+    fn next(&self) -> Option<(usize, bool)> {
+        let is_claimed = |load: &Load| lock(&load.seat).instance != 0;
+        let claimed = self.waiting.iter().position(is_claimed);
+        if claimed.is_some() || self.one_runs_for_no_pane {
+            return claimed.map(|at| (at, false));
+        }
+        let may_go = |load: &Load| !self.lets_a_pane_come(load);
+        (self.waiting.iter().position(may_go)).map(|at| (at, true))
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    fn lets_a_pane_come(&self, _load: &Load) -> bool {
+        !self.awaited.is_empty()
+    }
+
+    /// These loaders serve every test that runs beside this one: a pane of one holds back no load of another's.
+    #[cfg(any(test, feature = "test-support"))]
+    fn lets_a_pane_come(&self, load: &Load) -> bool {
+        (self.awaited.iter()).any(|network| load.asked_of.on.is(network))
     }
 }
 
@@ -2134,6 +2152,8 @@ pub(super) fn view_override(program: &str) -> Option<PathBuf> {
 
 #[cfg(feature = "ui")]
 mod animation_frame;
+#[cfg(feature = "ui")]
+mod awaited;
 #[cfg(feature = "ui")]
 mod entity;
 #[cfg(feature = "ui")]

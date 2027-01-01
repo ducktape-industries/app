@@ -1290,7 +1290,8 @@ pub struct Limits {
     /// Threads that load views: a load holds one while it fetches and reads its code, and leaves
     /// it to wait for the runner, which says how much it prepares at once. Desktop:
     /// `available_parallelism`. Phone: 1. The browser: `hardwareConcurrency`. The loads of seats
-    /// no pane holds run one at a time whatever this says.
+    /// no pane holds run one at a time whatever this says, and none while a pane is looked at that
+    /// has not come yet.
     pub loaders: usize,
     /// What a roster read does for a program nobody opened (SPEC §4.7).
     /// Read by `View::load`.

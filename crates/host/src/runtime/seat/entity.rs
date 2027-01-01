@@ -36,6 +36,7 @@ mod test_support;
 
 use super::super::faces::Face;
 use super::super::left::Close;
+use super::awaited::Awaited;
 use super::notice::Notice;
 use super::standin::{Standin, Stop};
 use super::way::{Until, Way};
@@ -249,6 +250,7 @@ pub struct Seat {
     said_on_its_way: Vec<Intent>,
     asked_before_it_was_sent: BTreeSet<u64>,
     has_come: bool,
+    awaited: Option<Awaited>,
     has_marked_a_part_busy: bool,
     /// Its code was at hand as the pane claimed it: nothing is fetched or compiled before its first tick.
     starts_at_once: bool,
@@ -448,6 +450,7 @@ impl Seat {
             said_on_its_way: Vec::new(),
             asked_before_it_was_sent: BTreeSet::new(),
             has_come: false,
+            awaited: None,
             has_marked_a_part_busy: false,
             starts_at_once,
             keys_wait: Default::default(),
@@ -726,6 +729,18 @@ impl Seat {
         }
     }
 
+    /// Whoever looks at it waits for it alone, once its code is here ([`Awaited`]).
+    fn goes_before_what_nobody_opened(&mut self, cx: &App) {
+        let is_looked_for = self.is_shown(cx) && !self.has_come();
+        let is_its_code_here = !lock(&self.mounted).waits_for_its_code();
+        let goes_first = is_looked_for && is_its_code_here;
+        if !goes_first {
+            self.awaited = None;
+        } else if self.awaited.is_none() {
+            self.awaited = Some(Awaited::on(&self.network));
+        }
+    }
+
     pub(super) fn comes_once_it_is_whole(&mut self, cx: &mut Context<Self>) {
         let is_its_view_up = self.standin.is_none();
         let may_come_now = !self.has_come && is_its_view_up && !self.in_flight();
@@ -745,6 +760,7 @@ impl Seat {
         let is_whole = stands && !has_a_busy_part && self.frames.have_come(cx);
         if is_whole {
             self.has_come = true;
+            self.goes_before_what_nobody_opened(cx);
             self.tell_the_tree_of_the_wait(cx);
             cx.emit(crate::runtime::Turn(vec![Intent::Came]));
             cx.notify();
@@ -1729,6 +1745,7 @@ impl Seat {
             return;
         }
         self.pane = Pane::Over;
+        self.awaited = None;
         self.frames.end_all(cx);
         self.forget_its_pane();
         self.leave(cx);
@@ -2079,6 +2096,13 @@ impl Seat {
         if self.pane == Pane::Open || self.is_unfinished(cx) {
             self.take_a_turn(cx);
         }
+        self.ends_its_turn(cx);
+    }
+
+    /// What follows from how the seat stands, at the end of a turn and of the landing of its tick, which is the turn's
+    /// second half.
+    fn ends_its_turn(&mut self, cx: &mut Context<Self>) {
+        self.goes_before_what_nobody_opened(cx);
         self.tells_what_goes_on(cx);
         self.ends_once_finished(cx);
     }
@@ -2436,8 +2460,7 @@ impl Seat {
             let _ = this.update(cx, |this, cx| {
                 this.landed(&alive, landed, cx);
                 this.tell_landed();
-                this.tells_what_goes_on(cx);
-                this.ends_once_finished(cx);
+                this.ends_its_turn(cx);
             });
         }));
     }

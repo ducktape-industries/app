@@ -1,5 +1,6 @@
 //! What is drawn of a view on its way. It does as Chat, Files and Pages do: it hears where to go, and
 //! keeps its home up until it has read the place.
+use super::super::awaited::Awaited;
 use super::super::first_frame_tests::{Opened, frames_in_order, open};
 use super::super::*;
 use super::*;
@@ -133,6 +134,10 @@ impl Screen {
 
     fn has_come(&self) -> bool {
         self.seat.read_with(&self.native, |seat, _| seat.has_come())
+    }
+
+    fn goes_before_what_nobody_opened(&self) -> bool {
+        Awaited::is_held_on(&self.network)
     }
 
     /// The tick each drawing of it was of.
@@ -281,6 +286,32 @@ fn a_screen_has_come_once_its_view_has_read_all_it_shows(cx: &mut TestAppContext
         screen.has_come(),
         "what it asked at home is no part of the room"
     );
+}
+
+#[gpui_kit::test]
+fn a_screen_goes_before_what_nobody_opened_while_somebody_waits_for_it(cx: &mut TestAppContext) {
+    let room = Navigation::Visit(b"room".to_vec());
+    let frames = [
+        shows("room", Some(room)),
+        shows("room", None),
+        shows("room", None),
+    ];
+    let mut screen = Screen::at_home(cx, "way-goes-first-test", frames);
+    assert!(!screen.goes_before_what_nobody_opened(), "its home stands");
+    screen.is_sent(Until::ItStandsThere, a_room);
+    let read = screen.asks(9);
+    screen.goes_on();
+    assert!(screen.goes_before_what_nobody_opened());
+    screen.is_out_of_sight(true);
+    assert!(
+        !screen.goes_before_what_nobody_opened(),
+        "nobody looks at it"
+    );
+    screen.is_out_of_sight(false);
+    assert!(screen.goes_before_what_nobody_opened());
+    read();
+    screen.goes_on();
+    assert!(!screen.goes_before_what_nobody_opened(), "it has come");
 }
 
 #[gpui_kit::test]

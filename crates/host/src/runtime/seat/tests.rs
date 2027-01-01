@@ -1,5 +1,6 @@
 use super::super::faces::Face;
 use super::super::roster::{list_kept, read_roster};
+use super::awaited::Awaited;
 use super::*;
 use crate::locale::Tongue;
 
@@ -142,25 +143,52 @@ fn a_load_a_pane_claimed_goes_first() {
             code: None,
         }
     };
-    let waiting = VecDeque::from([load(0), load(0), load(3), load(0)]);
-    assert_eq!(
-        first_claimed_else_one_for_no_pane(&waiting, false),
-        Some((2, false))
-    );
-    assert_eq!(
-        first_claimed_else_one_for_no_pane(&waiting, true),
-        Some((2, false))
-    );
-    let preloads = VecDeque::from([load(0), load(0)]);
-    assert_eq!(
-        first_claimed_else_one_for_no_pane(&preloads, false),
-        Some((0, true))
-    );
-    assert_eq!(first_claimed_else_one_for_no_pane(&preloads, true), None);
-    assert_eq!(
-        first_claimed_else_one_for_no_pane(&VecDeque::new(), false),
-        None
-    );
+    let mut loaders = Loaders {
+        waiting: VecDeque::from([load(0), load(0), load(3), load(0)]),
+        running: 0,
+        one_runs_for_no_pane: false,
+        awaited: Vec::new(),
+    };
+    assert_eq!(loaders.next(), Some((2, false)));
+    loaders.one_runs_for_no_pane = true;
+    assert_eq!(loaders.next(), Some((2, false)));
+    loaders.waiting = VecDeque::from([load(0), load(0)]);
+    assert_eq!(loaders.next(), None);
+    loaders.one_runs_for_no_pane = false;
+    assert_eq!(loaders.next(), Some((0, true)));
+    loaders.waiting.clear();
+    assert_eq!(loaders.next(), None);
+}
+
+/// On a phone all views share one page and a few cores: those of twenty programs nobody opened, made while the task a
+/// link opened still read, kept its conversation off the screen for about 0.4 s longer (task 3602).
+#[test]
+fn a_load_for_no_pane_waits_until_every_pane_looked_at_has_come() {
+    let view = view_declaring("Ahead", "", Tint::None, "");
+    let node = FakeNode::new(Vec::new(), Vec::new(), vec![view.clone()]);
+    let load = |instance| {
+        let seat = Mounted::seat();
+        lock(&seat).instance = instance;
+        let generation = lock(&seat).start();
+        queue(Load {
+            program: "seat-tests-ahead",
+            seat: seat.clone(),
+            generation,
+            asked_of: node.asked_of.clone(),
+            code: Some((blob_id(&view), true)),
+        });
+        seat
+    };
+    let looked_at = [Awaited::on(&node.network), Awaited::on(&node.network)];
+    let ahead = load(0);
+    let opened = load(7);
+    wait_for_seat(&opened, |seat| !seat.slot.loading());
+    let [one, other] = looked_at;
+    drop(one);
+    let waits = (lock(&LOADING).waiting.iter()).any(|load| Arc::ptr_eq(&load.seat, &ahead));
+    assert!(waits, "the other is looked at still");
+    drop(other);
+    wait_for_seat(&ahead, |seat| !seat.slot.loading());
 }
 
 #[test]

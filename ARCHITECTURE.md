@@ -365,6 +365,12 @@ programs and then moves the pin here.
   is lost. These early visits open a pane of their own rather than borrowing a root, so the
   pane can give way if the answer names an item already open (`Windows::opened_ahead`). A pane that has arrived, is visible beside the one with
   the keys, or has been sent on stays. Only the window in front can bring another forward.
+- **What somebody opened comes before what nobody did.** Views are also loaded ahead of their
+  opening (`Limits::preload`), and on a phone they share one page and a few cores. So while a pane
+  is looked at that has its code and has not come yet (`Seat::has_come`), nothing loads for no pane
+  (`Awaited`, `crates/host/src/runtime/seat/awaited.rs`). That goes on as the pane comes, goes
+  out of sight or closes. A pane that still waits for a node to send its code holds nothing back,
+  and notifiers wait for no pane to come, since notices must not.
 - **One scale of text sizes.** The app sets its own words on the scale every
   view is set on, the `design` crate's (`type_scale`): four sizes under a
   pointer, five under a finger, each on its own line height. A screen names what

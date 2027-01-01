@@ -2599,6 +2599,30 @@ fn a_press_that_finds_an_earlier_one_unheard_says_what_the_view_waits_for(cx: &m
     assert_eq!(press(&mut native), None, "the view heard them all");
 }
 
+/// Nobody waits any longer for a screen whose view stopped, so what nobody opened loads on.
+#[gpui_kit::test]
+fn a_view_that_stops_after_its_turn_holds_back_no_load(cx: &mut TestAppContext) {
+    use super::awaited::Awaited;
+    let network = crate::runtime::Network::new();
+    let (seat, _, mut native, pump) = deferred(&network, cx, "deferred-stops", &five_trees());
+    draw_now(&mut native);
+    assert!(!Awaited::is_held_on(&network), "it has come");
+    pump.hold();
+    native.update(|_, cx| {
+        seat.update(cx, |seat, cx| {
+            seat.goes_elsewhere(super::Until::ItHeardWhere, cx)
+        })
+    });
+    presses(&seat, &mut native);
+    assert!(in_flight(&seat, &native));
+    assert!(Awaited::is_held_on(&network), "somebody waits for it");
+    assert_eq!(pump.die(), 1);
+    native.run_until_parked();
+    let stops = |seat: &Seat| seat.standin().is_some_and(|standin| !standin.loads());
+    assert!(seat.read_with(&native, |seat, _| stops(seat)));
+    assert!(!Awaited::is_held_on(&network), "no view comes");
+}
+
 fn lands_and_is_kept(pump: &Pump, native: &mut VisualTestContext, act: &str) {
     assert_eq!(pump.held_kinds(), ["Frame"], "{act} did not tick the view");
     assert!(pump.release_next());
