@@ -10,6 +10,7 @@ pub(crate) enum WayBack {
     Passkey,
     Link,
     Recovery,
+    Profile { before: bool },
     Founding,
 }
 
@@ -28,9 +29,20 @@ impl WayBack {
             }
             Screen::Founding => {
                 let founding = reads.read(&net.founding).get();
-                (courses(founding).contains(&Course::Back)).then_some(Self::Founding)
+                let before = courses(founding).contains(&Course::Back);
+                match founding.profile && founding.asks_names() {
+                    true => Some(Self::Profile { before }),
+                    false => before.then_some(Self::Founding),
+                }
             }
             Screen::Connect | Screen::Phrase | Screen::Layout | Screen::Desk => None,
+        }
+    }
+
+    pub(crate) fn steps(self) -> usize {
+        match self {
+            Self::Profile { before: true } => 2,
+            _ => 1,
         }
     }
 
@@ -40,6 +52,7 @@ impl WayBack {
             Self::Passkey => net.account.update(cx, Account::passkey_cancel),
             Self::Link => net.account.update(cx, Account::link_cancel),
             Self::Recovery => net.account.update(cx, Account::recover_cancel),
+            Self::Profile { .. } => net.founding.update(cx, super::Founding::back_to_workspace),
             Self::Founding => {
                 (net.founding).update(cx, |founding, cx| founding.take(Course::Back, cx))
             }

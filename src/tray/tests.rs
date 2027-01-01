@@ -236,9 +236,9 @@ fn the_first_row_is_you_on_your_network_and_holds_the_account() {
     assert_eq!(
         labels(inside),
         [
-            "Networks",
-            "Add a network…",
-            "Manage networks…",
+            "Workspaces",
+            "Add a workspace…",
+            "Manage workspaces…",
             "—",
             "Account…",
             "Settings…",
@@ -305,7 +305,7 @@ fn the_menu_speaks_korean_once_korean_is_chosen() {
     let shown = labels(&menu.items);
     assert!(shown.contains(&"Ducktape 종료"), "{shown:?}");
     assert!(!shown.contains(&"Quit Ducktape"), "{shown:?}");
-    assert_eq!(menu.tooltip, "네트워크 없음 — 연결 안 됨");
+    assert_eq!(menu.tooltip, "워크스페이스 없음 — 연결 안 됨");
 }
 
 #[cfg(target_os = "linux")]

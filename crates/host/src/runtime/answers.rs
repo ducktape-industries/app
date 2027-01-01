@@ -233,7 +233,7 @@ impl Answerers {
         for answerer in std::mem::take(&mut *lock(&self.by_program)).into_values() {
             answerer.refuses(&wire::Error::new(
                 refusal::NOT_CONNECTED,
-                "not connected to a node",
+                "not connected to a computer",
             ));
         }
     }

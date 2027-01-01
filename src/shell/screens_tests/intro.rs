@@ -100,7 +100,7 @@ fn wheeled(position: Point<Pixels>, native: &mut VisualTestContext) {
 
 fn second_page(native: &mut VisualTestContext) -> bool {
     let nodes = native.update(draw).to_string();
-    nodes.contains("Agents are direct tenants of your network.")
+    nodes.contains("Agents are members of your workspace.")
 }
 
 #[gpui_kit::test]

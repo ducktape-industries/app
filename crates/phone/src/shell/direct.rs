@@ -175,13 +175,13 @@ mod tests {
         };
         let open = why(Some(OnRouter::Open { port: 40_001 }));
         assert!(
-            open.starts_with("노드 쪽 공유기에서 외부 접속을 허용했지만"),
+            open.starts_with("컴퓨터 쪽 공유기에서 외부 접속을 허용했지만"),
             "{open}"
         );
         for shut in [refused(), OnRouter::Behind] {
             let shut = why(Some(shut));
             assert!(
-                shut.starts_with("노드 쪽 공유기에서 외부 접속을 허용하지 않았고"),
+                shut.starts_with("컴퓨터 쪽 공유기에서 외부 접속을 허용하지 않았고"),
                 "{shut}"
             );
         }
@@ -189,7 +189,7 @@ mod tests {
         assert!(unneeded.contains("방화벽에서 UDP 50060번"), "{unneeded}");
         for unknown in [unneeded, why(Some(OnRouter::Unasked)), why(None)] {
             assert!(
-                unknown.starts_with("휴대폰이 사용하는 네트워크나 노드"),
+                unknown.starts_with("휴대폰이 사용하는 네트워크나 컴퓨터"),
                 "{unknown}"
             );
         }
@@ -263,7 +263,7 @@ mod tests {
     fn a_door_of_a_node_out_of_reach_says_when_it_was_heard() {
         let open = door(OnRouter::Open { port: 40_001 });
         let (title, said) = far_end(&open, Some(0), Tongue::ENGLISH).unwrap();
-        assert_eq!(title.to_string(), "The node's router opened a way in");
+        assert_eq!(title.to_string(), "The computer's router opened a way in");
         assert!(said.to_string().starts_with("Last heard "), "{said}");
         assert!(far_end(&door(OnRouter::Asking), None, Tongue::ENGLISH).is_none());
     }

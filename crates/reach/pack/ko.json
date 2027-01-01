@@ -1,19 +1,19 @@
 {
   "access_info_names_no_node": [
-    "access info names no node key",
-    "접속 정보에 노드 키가 없습니다"
+    "access info names no computer key",
+    "접속 정보에 컴퓨터 키가 없습니다"
   ],
   "at_holds_no_halo_key": [
     "{at} holds no halo key",
     "{at}에 halo 키가 없습니다"
   ],
   "no_link_to_node_opened": [
-    "no link to the node opened over halo",
-    "halo로 노드에 연결하지 못했습니다"
+    "no link to the computer opened over halo",
+    "halo로 컴퓨터에 연결하지 못했습니다"
   ],
   "no_stream_opened_over_link": [
-    "no stream opened over the link to the node: {why}",
-    "노드에 연결됐지만 데이터 스트림을 열지 못했습니다: {why}"
+    "no stream opened over the link to the computer: {why}",
+    "컴퓨터에 연결됐지만 데이터 스트림을 열지 못했습니다: {why}"
   ],
   "this_devices_reach_has_stopped": [
     "this device's reach has stopped",

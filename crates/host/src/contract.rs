@@ -185,7 +185,7 @@ pub trait OsServices: Send + Sync + 'static {
     /// `invite.create`: mint with the node key of a node THIS device runs
     /// (the desktop reads it out of the node's workspace). `None` on a host
     /// that runs no node: the kernel refuses `invite_unsupported` with
-    /// "Only the machine running this node can mint its invites." A mint
+    /// "Only the computer running this copy can make its invites." A mint
     /// that fails says that code only where the device runs no validator of
     /// the network, which another try leaves so, and another for what may
     /// pass.

@@ -44,7 +44,7 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
     assert_eq!(refusal.code, refusal::INVITE_UNSUPPORTED);
     assert_eq!(
         refusal.message,
-        "Only the machine running this node can mint its invites."
+        "Only the computer running this copy can make its invites."
     );
 }
 
@@ -87,7 +87,7 @@ fn a_validator_invite_needs_its_own_yes_for_the_actual_signer() {
         assert!(permission.as_mut().now_or_never().is_none());
         let (id, words) = consent::front().unwrap();
         let korean = words.said(crate::locale::Tongue::brought("ko"));
-        assert!(korean.head.contains("풀 노드"));
+        assert!(korean.head.contains("전체 사본"));
         let card = words.said(crate::locale::Tongue::ENGLISH);
         let facts = card
             .facts
@@ -1499,7 +1499,7 @@ async fn an_upload_cut_with_nothing_held_answers_the_cut() {
     assert!(
         refusal
             .message
-            .starts_with("This network's answer did not come back"),
+            .starts_with("This workspace's answer did not come back"),
         "{}",
         refusal.message
     );
@@ -2855,7 +2855,12 @@ fn a_question_asked_while_no_node_is_reached_hears_so_and_its_answer_once_one_is
     on(&mut view, &fake);
     let unreached = |id| {
         let code = methods::refusal::RPC_CLIENT;
-        refusal_item(id, code, "This network can't be reached right now.", false)
+        refusal_item(
+            id,
+            code,
+            "This workspace can't be reached right now.",
+            false,
+        )
     };
     watched(&mut view, 1, b"x");
     assert_eq!(one_drain(&view), [unreached(1)]);

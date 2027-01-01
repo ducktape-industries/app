@@ -287,7 +287,7 @@ fn a_node_only_access_info_leads_to_is_never_named_by_what_it_is_kept_under(
     assert_eq!(sheet_up(&root, cx).0, Some(Sheet::Node(UNADDRESSED)));
     named.extend(names(cx));
     let holds = |said: &str| named.iter().any(|name| name.contains(said));
-    assert!(holds("Node reached by access info"), "{named:#?}");
+    assert!(holds("Computer reached by access info"), "{named:#?}");
     assert!(holds("Reaching south"), "{named:#?}");
     assert!(!holds("invalid"), "{named:#?}");
 }
@@ -439,7 +439,7 @@ fn a_node_is_said_to_be_reached_at_its_address_only_while_it_answers_there(
         };
         (shared.session).update(cx, |session, cx| session.seed(state, cx));
         run_out(cx);
-        ["Reached at its web address", "No link to the node"].map(|title| is_drawn(title, cx))
+        ["Reached at its web address", "No link to the computer"].map(|title| is_drawn(title, cx))
     };
     assert_eq!(titles(Link::Connected, cx), [true, false]);
     let asleep = Silence::Absent { answered: None };

@@ -633,6 +633,8 @@ mod tests {
         assert_eq!(say!(korean, workspace_name), "워크스페이스 이름:");
         let english = terminal_language(true, |_| Some("C".into())).unwrap();
         assert_eq!(say!(english, workspace_name), "Workspace name:");
+        assert_eq!(say!(english, your_name), "What should people call you?");
+        assert_eq!(say!(korean, your_name), "어떤 이름을 사용할까요?");
         for (t, key) in [(korean, "계정 키"), (english, "account key")] {
             let question = say!(t, confirm_workspace, network = "pond", user = "Ada");
             for word in ["pond", "Ada", key, "[y/N]"] {

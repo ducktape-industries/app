@@ -279,10 +279,7 @@ fn a_key_that_waits_for_a_node_that_failed_here_is_not_blamed_and_one_press_rene
     let shown = native.update(draw);
     find(&shown, "Alert", refuses);
     let shown = drawn(&mut native);
-    assert!(named(
-        &shown,
-        "home-net's node on this computer isn't running"
-    ));
+    assert!(named(&shown, "home-net isn’t running on this computer"));
     for untrue_or_useless in ["The key didn't open", "Read without a key", "Try again"] {
         assert!(!named(&shown, untrue_or_useless), "{untrue_or_useless}");
     }
@@ -295,7 +292,7 @@ fn a_key_that_waits_for_a_node_that_failed_here_is_not_blamed_and_one_press_rene
     };
     assert_eq!(run, Some(renewing));
     let shown = drawn(&mut native);
-    assert!(named(&shown, "Updating home-net's node"));
+    assert!(named(&shown, "Updating home-net on this computer"));
     assert!(!named(&shown, "Update and start"));
 }
 
@@ -309,7 +306,7 @@ fn a_key_that_waits_for_a_node_that_comes_up_moves_on_by_itself_and_may_mend_one
     let (_app, _, _view, mut native) = open_console(on_home_net(comes_up), cx);
     let shown = drawn(&mut native);
     for said in [
-        "Starting home-net's node",
+        "Starting home-net on this computer",
         "This screen moves on by itself.",
         "Update and start",
     ] {
@@ -338,7 +335,7 @@ fn a_node_started_outside_ducktape_is_said_with_its_last_error_and_what_the_pres
     find(&shown, "Alert", refuses);
     let shown = drawn(&mut native);
     for said in [
-        "home-net's node on this computer isn't running",
+        "home-net isn’t running on this computer",
         "This isn't about your key. It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
         "Update and start",
     ] {

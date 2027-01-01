@@ -629,7 +629,7 @@ mod tests {
         ] {
             assert_eq!(
                 said(list, &refused).as_deref(),
-                Some("Can't connect to testpond right now. Its node refused the connection."),
+                Some("Can't connect to testpond right now. Its computer refused the connection."),
             );
         }
         let unled = Link::Unled(Phrase::as_is("This device found no way there."));
@@ -946,7 +946,7 @@ mod tests {
         };
         assert_eq!(
             said.english().to_string(),
-            "This link opens in Night watch, a program this network doesn't have."
+            "This link opens in Night watch, a program this workspace doesn't have."
         );
         assert_eq!(
             opening(Link::Unknown, lists),

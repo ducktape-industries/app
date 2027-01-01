@@ -8,16 +8,16 @@
     "브라우저의 이 사이트 설정에서 알림을 허용하면 메시지와 승인 요청이 여기에 표시됩니다."
   ],
   "another_key_is_kept_for": [
-    "another key is kept for that network now",
-    "이제 그 네트워크에는 다른 키가 보관되어 있습니다"
+    "another key is kept for that workspace now",
+    "이제 그 워크스페이스에는 다른 키가 보관되어 있습니다"
   ],
   "another_network_answers_at_that": [
-    "another network answers at that address now",
-    "이제 해당 주소에서 다른 네트워크가 응답합니다"
+    "another workspace answers at that address now",
+    "이제 해당 주소에서 다른 워크스페이스가 응답합니다"
   ],
   "device_is_on_no_account_here": [
-    "No notifications: this device is on no account of this network",
-    "이 기기가 이 네트워크의 계정에 연결되지 않아 알림이 오지 않습니다"
+    "No notifications: this device is on no account of this workspace",
+    "이 기기가 이 워크스페이스의 계정에 연결되지 않아 알림이 오지 않습니다"
   ],
   "device_store_said_no": [
     "Ducktape asks this device's secure storage again each time you open it. What it said: {why}",
@@ -28,32 +28,32 @@
     "이 브라우저에서 알림 받기"
   ],
   "its_network_says_nothing_of": [
-    "its network says nothing of how far along this is",
-    "네트워크에서 진행 상황을 알려 주지 않았습니다"
+    "its workspace says nothing of how far along this is",
+    "워크스페이스에서 진행 상황을 알려 주지 않았습니다"
   ],
   "live_activities_are_off_for": [
     "Live Activities are off for Ducktape in this phone's settings",
     "휴대폰 설정에서 Ducktape의 실시간 현황이 꺼져 있습니다"
   ],
   "network_cannot_send_to_this_device": [
-    "This network cannot send notifications to this device",
-    "이 네트워크는 이 기기로 알림을 보낼 수 없습니다"
+    "This workspace cannot send notifications to this device",
+    "이 워크스페이스는 이 기기로 알림을 보낼 수 없습니다"
   ],
   "network_has_no_server_that_sends_them": [
-    "While Ducktape is closed, no notifications come from this network: it has no server that sends them. Whoever runs the network can add one.",
-    "이 네트워크에는 알림 서버가 없어 앱을 닫으면 이 네트워크의 알림을 받을 수 없습니다. 네트워크 관리자가 알림 서버를 추가할 수 있습니다."
+    "While Ducktape is closed, no notifications come from this workspace: it has no server that sends them. Whoever runs the workspace can add one.",
+    "이 워크스페이스에는 알림 서버가 없어 앱을 닫으면 이 워크스페이스의 알림을 받을 수 없습니다. 워크스페이스 관리자가 알림 서버를 추가할 수 있습니다."
   ],
   "network_is_not_answering": [
-    "This network is not answering. Its notifications may not come until it does.",
-    "네트워크가 응답하지 않습니다. 다시 연결될 때까지 알림이 오지 않을 수 있습니다."
+    "This workspace is not answering. Its notifications may not come until it does.",
+    "워크스페이스가 응답하지 않습니다. 다시 연결될 때까지 알림이 오지 않을 수 있습니다."
   ],
   "network_refused_notices": [
     "Notifications could not be set up: {why}",
     "알림을 준비하지 못했습니다: {why}"
   ],
   "no_listed_node_serves_that": [
-    "no listed node serves that network",
-    "목록에 그 네트워크의 노드가 없습니다"
+    "no listed computer serves that workspace",
+    "목록에 그 워크스페이스의 컴퓨터가 없습니다"
   ],
   "no_notifications": [
     "No notifications",
@@ -64,8 +64,8 @@
     "응답하지 않습니다"
   ],
   "nothing_shows_on_this_phone": [
-    "No messages, approval requests or new versions from any network show here.",
-    "이 휴대폰에서는 어떤 네트워크의 메시지, 승인 요청, 새 버전 알림도 받을 수 없습니다."
+    "No messages, approval requests or new versions from any workspace show here.",
+    "이 휴대폰에서는 어떤 워크스페이스의 메시지, 승인 요청, 새 버전 알림도 받을 수 없습니다."
   ],
   "notices_are_off_in_this_browser": [
     "Ducktape notifications are off in this browser",
@@ -140,24 +140,24 @@
     "이 기기에 알림 정보를 저장하기 위한 잠금을 설정하지 못했습니다: {why}"
   ],
   "this_device_keeps_no_key": [
-    "this device keeps no key for that network",
-    "이 기기에 그 네트워크의 키가 없습니다"
+    "this device keeps no key for that workspace",
+    "이 기기에 그 워크스페이스의 키가 없습니다"
   ],
   "this_device_no_longer_knows": [
-    "this device no longer knows that network",
-    "이 기기에 더 이상 해당 네트워크가 등록돼 있지 않습니다"
+    "this device no longer knows that workspace",
+    "이 기기에 더 이상 해당 워크스페이스가 등록돼 있지 않습니다"
   ],
   "this_devices_address_could_not": [
     "this device's address could not be sealed: {refused}",
     "이 기기의 주소를 봉인하지 못했습니다: {refused}"
   ],
   "this_devices_key_for_that": [
-    "this device's key for that network still waits for the person's answer",
-    "해당 네트워크용 기기 키를 사용하려면 사용자 확인이 필요합니다"
+    "this device's key for that workspace still waits for the person's answer",
+    "해당 워크스페이스용 기기 키를 사용하려면 사용자 확인이 필요합니다"
   ],
   "this_devices_key_for_that_network": [
-    "this device's key for that network does not read: {why}",
-    "그 네트워크에 쓰는 이 기기의 키를 읽지 못했습니다: {why}"
+    "this device's key for that workspace does not read: {why}",
+    "그 워크스페이스에 쓰는 이 기기의 키를 읽지 못했습니다: {why}"
   ],
   "this_is_over_already": [
     "this is over already",

@@ -84,7 +84,7 @@ async fn offered_core(
 ) -> Result<noded::CoreOffer, wire::Error> {
     let asked = noded::CoreAsk { take };
     let offer = node.client.core(&asked).await;
-    offer.map_err(|error| untold("This node offers no core.", error))
+    offer.map_err(|error| untold("This computer offers no core.", error))
 }
 
 pub(super) fn untold(by_an_older_node: &str, error: noded_client::Error) -> wire::Error {

@@ -94,6 +94,7 @@ fn a_founding_here_downloads_nothing_while_this_device_would_keep_no_key(cx: &mu
     let founding = device(cx);
     founding.update(cx, |this, cx| {
         this.ask_names(NodeAt::Here, cx);
+        this.ask_profile(["pond", "", ""].map(str::to_owned), cx);
         this.confirm(["pond", "Ada", "", ""].map(str::to_owned), cx);
     });
     cx.run_until_parked();
@@ -737,6 +738,9 @@ fn names_a_node_refuses_are_asked_again_and_never_sent_again_by_themselves(
     };
     let confirm = |cx: &mut TestAppContext| {
         at.founding.update(cx, |founding, cx| {
+            founding.ask_profile(["pond", "", ""].map(str::to_owned), cx);
+            assert!(founding.state.profile);
+            assert!(founding.call.is_none());
             founding.confirm(["pond", "Ada", "", ""].map(str::to_owned), cx)
         });
     };
@@ -1021,6 +1025,29 @@ fn nothing_is_installed_or_reached_before_every_answer_beside_it_is_right(cx: &m
     let code = setup_code();
     founding.update(cx, |this, cx| {
         this.ask_names(NodeAt::Elsewhere, cx);
+        let details = ["pond", node, &code];
+        this.confirm(["pond", "Ada", node, &code].map(str::to_owned), cx);
+        assert!(this.named.is_none(), "Start before Next");
+        for rejected in [
+            ["Not Here", node, &code],
+            ["pond", "", &code],
+            ["pond", node, "bad"],
+        ] {
+            this.ask_profile(rejected.map(str::to_owned), cx);
+            assert!(!this.state.profile);
+            assert!(!this.state.error.is_empty());
+            assert!(this.keeping.is_none());
+            assert!(this.call.is_none());
+        }
+        this.ask_profile(details.map(str::to_owned), cx);
+        assert!(this.state.profile);
+        assert!(this.state.error.is_empty());
+        assert!(this.named.is_none());
+        assert!(this.keeping.is_none());
+        assert!(this.call.is_none());
+        this.take(Course::Back, cx);
+        assert!(this.state.profile, "Back from an old screen");
+        this.back_to_workspace(cx);
         let refused = [
             ["pond", " ", node, &code],
             ["pond", "Ada", "", &code],
@@ -1028,6 +1055,7 @@ fn nothing_is_installed_or_reached_before_every_answer_beside_it_is_right(cx: &m
         ];
         let mut said = Vec::new();
         for typed in refused {
+            this.ask_profile(details.map(str::to_owned), cx);
             this.confirm(typed.map(str::to_owned), cx);
             assert_eq!(this.state.stage, Stage::Names, "{typed:?}");
             assert!(this.named.is_none(), "{typed:?}");
@@ -1038,6 +1066,7 @@ fn nothing_is_installed_or_reached_before_every_answer_beside_it_is_right(cx: &m
         assert_eq!(said[0], Unnamed::Founder.said());
         assert_eq!(said[1], noded_client::endpoint::ENDPOINT_REFUSAL);
         assert!(!said[2].is_empty());
+        this.ask_profile(details.map(str::to_owned), cx);
         this.confirm(["pond", "Ada", node, &code].map(str::to_owned), cx);
         assert!(matches!(this.state.stage, Stage::Attached(_)));
         assert!(this.keeping.is_some());

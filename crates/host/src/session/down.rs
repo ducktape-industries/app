@@ -190,7 +190,8 @@ mod tests {
             assert_eq!(label.as_deref(), press, "{down:?}");
             assert_eq!(down.waits_for_a_press(), waits, "{down:?}");
             let (how, next) = down.says("home-net", Tongue::ENGLISH);
-            assert!(how.contains("home-net's node"), "{how}");
+            assert!(how.contains("home-net"), "{how}");
+            assert!(how.contains("on this computer"), "{how}");
             said.push(format!("{how}. {next}"));
         }
         said.sort();

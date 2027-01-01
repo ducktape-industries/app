@@ -4747,7 +4747,7 @@ mod tests {
         assert_eq!(sheet(cx), None);
 
         root.update(cx, |root, cx| {
-            root.alert(Phrase::as_is("Another network"), Phrase::as_is("x"), cx)
+            root.alert(Phrase::as_is("Another workspace"), Phrase::as_is("x"), cx)
         });
         cx.run_until_parked();
         assert!(frames(cx) > 0, "an alert coming asked for no frame");
@@ -5476,7 +5476,7 @@ mod tests {
     }
 
     fn sidebar_with_places(shared: &Shared, program: &'static str, cx: &mut VisualTestContext) {
-        let places = "desk icons/house.svg Desk,workspace icons/folder.svg Workspace,";
+        let places = "desk icons/house.svg Desk,workspace icons/folder.svg Folders,";
         ducktape_host::runtime::seat_started_for_test(
             &shared.net.network,
             program,
@@ -5499,7 +5499,7 @@ mod tests {
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         let network = &shared.net.network;
-        let places = "desk icons/house.svg Desk,workspace icons/folder.svg Workspace,";
+        let places = "desk icons/house.svg Desk,workspace icons/folder.svg Folders,";
         let lines = [("name", "Sidebar"), ("places", places)];
         ducktape_host::runtime::seat_started_for_test(network, SIDEBAR, &lines);
         let kept = stack::Kept {
@@ -6011,7 +6011,7 @@ mod tests {
         let sheet = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sheet);
         assert_eq!(sheet(cx), Some(Sheet::Switch));
         root.update(cx, |root, cx| {
-            root.alert(Phrase::as_is("Another network"), Phrase::as_is("x"), cx)
+            root.alert(Phrase::as_is("Another workspace"), Phrase::as_is("x"), cx)
         });
         root.update(cx, |root, cx| root.back(cx));
         let alert = root.read_with(cx, |root, _| root.alert.is_some());
@@ -6022,7 +6022,7 @@ mod tests {
         );
         run_out(cx);
         root.update(cx, |root, cx| root.back(cx));
-        assert_eq!(sheet(cx), None, "Back did not close Add a network");
+        assert_eq!(sheet(cx), None, "Back did not close Add a workspace");
         let page = root.read_with(cx, |root, cx| root.page(cx));
         assert_eq!(page, Page::Root(Tab::Home));
     }
@@ -6070,7 +6070,7 @@ mod tests {
             root.update(cx, |root, cx| root.show_switch(window, cx));
             join.read(cx).scroll.offset().y
         });
-        assert_eq!(top, px(0.), "Add a network opened scrolled down");
+        assert_eq!(top, px(0.), "Add a workspace opened scrolled down");
         run_out(cx);
         let focused = cx.update(|window, cx| {
             join.read(cx)
@@ -6153,7 +6153,7 @@ mod tests {
         assert_eq!(paste_over(&search, "pages", cx), "pages", "Home's filter");
         show_switch(&root, cx);
         let access = "🦆abc";
-        assert_eq!(paste_over(&node, access, cx), access, "Add a network");
+        assert_eq!(paste_over(&node, access, cx), access, "Add a workspace");
         root.update(cx, |root, cx| root.back(cx));
         run_out(cx);
         show_approve(&root, cx);

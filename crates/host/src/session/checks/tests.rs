@@ -396,7 +396,7 @@ fn a_mac_offers_no_way_that_would_count_for_nothing() {
     };
     stands.takes(mac(), Ok(Some(knows_of_none)));
     assert!(ids(&stands).is_empty());
-    assert!(says(&stands, "This network can’t ask for a check"));
+    assert!(says(&stands, "This workspace can’t ask for a check"));
 
     let nobodys = Stands {
         here: mac(),
@@ -404,7 +404,7 @@ fn a_mac_offers_no_way_that_would_count_for_nothing() {
         ..Stands::default()
     };
     assert!(ids(&nobodys).is_empty());
-    assert!(says(&nobodys, "Open a network you have an account on"));
+    assert!(says(&nobodys, "Open a workspace you have an account on"));
 }
 
 #[test]
@@ -448,7 +448,7 @@ fn where_nothing_checks_its_person_the_page_says_what_does() {
 fn a_network_that_says_nothing_of_such_keys_leaves_the_lock_to_choose() {
     let mut stands = on(by(CheckWay::Face), &[everyday()], &[]);
     stands.keys.as_mut().unwrap().guards = None;
-    assert!(says(&stands, "This network can’t ask for a check"));
+    assert!(says(&stands, "This workspace can’t ask for a check"));
     assert_eq!(press(&stands, "at-open"), Some(Press::AtOpen(false)));
     assert_eq!(stands.by(CheckWay::Passcode).1, Change::Nothing);
 }

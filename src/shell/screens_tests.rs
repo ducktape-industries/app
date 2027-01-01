@@ -677,7 +677,7 @@ fn a_network_that_answers_no_stranger_offers_no_reading_and_no_way_past_its_invi
     seed.account.uninvited = true;
     let (view, mut native) = open(seed, cx);
     let nodes = native.update(draw);
-    assert!(is_named(&nodes, "Networks"));
+    assert!(is_named(&nodes, "Workspaces"));
     assert!(!is_named(&nodes, "Read without a key"));
 
     let its_name = Screen::Account {
@@ -686,7 +686,7 @@ fn a_network_that_answers_no_stranger_offers_no_reading_and_no_way_past_its_invi
     set_screen(&view, its_name, &mut native);
     let nodes = native.update(draw);
     assert!(is_painted("New people come in by invite", &mut native));
-    assert!(is_named(&nodes, "Networks"));
+    assert!(is_named(&nodes, "Workspaces"));
     assert!(!is_named(&nodes, "Not now"));
 }
 
@@ -911,7 +911,7 @@ fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext
     let nodes = networks_in_their_own_window(two_testkits(), cx)
         .1
         .update(draw);
-    find(&nodes, "Menu", "Networks");
+    find(&nodes, "Menu", "Workspaces");
     find(&nodes, "MenuItemRadio", "testkit#01010101 (current)");
     find(&nodes, "MenuItemRadio", "testkit#02020202");
     let rows = nodes
@@ -921,8 +921,8 @@ fn a_separate_windows_network_menu_marks_the_current_one(cx: &mut TestAppContext
         .filter(|node| node["role"] == "MenuItemRadio")
         .count();
     assert_eq!(rows, 2, "the network's second node got a row of its own");
-    find(&nodes, "MenuItem", "Add a network…");
-    find(&nodes, "MenuItem", "Manage networks…");
+    find(&nodes, "MenuItem", "Add a workspace…");
+    find(&nodes, "MenuItem", "Manage workspaces…");
 }
 
 #[gpui_kit::test]
@@ -936,8 +936,8 @@ fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppCont
         !nodes.as_array().unwrap().iter().any(is_the_switcher),
         "the rail stands in for the switcher"
     );
-    find(&nodes, "Toolbar", "Networks");
-    find(&nodes, "Button", "testkit#01010101, current network");
+    find(&nodes, "Toolbar", "Workspaces");
+    find(&nodes, "Button", "testkit#01010101, current workspace");
     find(&nodes, "Button", "testkit#02020202, connecting");
     let tiles = (nodes.as_array().unwrap().iter())
         .filter(|node| {
@@ -946,8 +946,8 @@ fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppCont
         })
         .count();
     assert_eq!(tiles, 2, "the network's second node got a tile of its own");
-    find(&nodes, "Button", "Add a network…");
-    find(&nodes, "Button", "Manage networks…");
+    find(&nodes, "Button", "Add a workspace…");
+    find(&nodes, "Button", "Manage workspaces…");
 }
 
 /// The node at port `node` of the testkit founded as `network`.
@@ -1004,7 +1004,7 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
     let list = native.update(draw);
     find(&list, "Button", "Open testkit");
     find(&list, "Button", "Open away");
-    find(&list, "Button", "Add a network…");
+    find(&list, "Button", "Add a workspace…");
     press("Open testkit", &mut native);
     let testkit = native.update(draw);
     find(&testkit, "Button", "Use http://127.0.0.1:3");
@@ -1018,7 +1018,7 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
         !offered(&testkit, used),
         "the node in hand is offered again"
     );
-    press("Back to Networks", &mut native);
+    press("Back to Workspaces", &mut native);
     press("Open away", &mut native);
     let away = native.update(draw);
     find(&away, "Button", "Use http://127.0.0.1:2");
@@ -1030,7 +1030,7 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
     for page in [&list, &testkit, &away] {
         assert!(
             !offered(page, "Switch to "),
-            "Settings switches networks, as the rail and Search do"
+            "Settings switches workspaces, as the rail and Search do"
         );
     }
 }
@@ -1067,15 +1067,15 @@ fn settings_forgets_a_network_only_once_its_question_is_answered(cx: &mut TestAp
     find(&asked, "Heading", "Forget away?");
     assert_eq!(kept_networks(&app, &native), ["away"], "forgotten unasked");
     press("Cancel", &mut native);
-    find(&native.update(draw), "Button", "Back to Networks");
+    find(&native.update(draw), "Button", "Back to Workspaces");
     press("Forget away", &mut native);
-    press("Forget this network", &mut native);
+    press("Forget this workspace", &mut native);
     assert_eq!(kept_networks(&app, &native), [""; 0]);
     let list = native.update(draw);
-    find(&list, "Heading", "Networks");
+    find(&list, "Heading", "Workspaces");
     assert!(
         list.to_string()
-            .contains("This computer has joined no network yet."),
+            .contains("This computer has joined no workspace yet."),
         "an empty list asks for one to be chosen: {list}"
     );
 }
@@ -1098,7 +1098,7 @@ fn a_recent_network_is_forgotten_only_once_its_question_is_answered(cx: &mut Tes
     press("Cancel", &mut native);
     find(&native.update(draw), "Heading", "Connect to a workspace");
     forget(&mut native);
-    press("Forget this network", &mut native);
+    press("Forget this workspace", &mut native);
     assert_eq!(kept_networks(&app, &native), [""; 0]);
     find(&native.update(draw), "Heading", "Welcome to Ducktape");
 }
@@ -1213,7 +1213,7 @@ fn settings_leads_from_the_halo_to_the_pages_a_view_puts_there_for_this_computer
         overlay.read_with(native, |overlay, _| {
             let shown = overlay.get().states.as_ref().map(|states| &states.shown);
             let Some(DialogShown::Networks(networks)) = shown else {
-                panic!("Settings › Networks is not open");
+                panic!("Settings › Workspaces is not open");
             };
             let rows = networks.computer.clone().expect("every program was read");
             let page = |its: ProgramRow| (its.program, its.row.route.unwrap_or_default());
@@ -1263,7 +1263,7 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     let said = |native: &mut VisualTestContext| told::spoken(native).map(|(_, said)| said);
     let addresses = [
         "Copy 127.0.0.1:53244",
-        "Copy the address of this computer's node, 127.0.0.1:53244",
+        "Copy this computer’s address, 127.0.0.1:53244",
     ];
     for (nth, address) in addresses.into_iter().enumerate() {
         press(address, &mut native);
@@ -1281,7 +1281,7 @@ fn a_press_on_a_nodes_address_copies_it_and_shows_that_it_did(cx: &mut TestAppCo
     });
     let stands_with_what_it_marks = addresses.len() + 1;
     assert_eq!(shown(&mut native), stands_with_what_it_marks);
-    let moved = "Copy the address of this computer's node, 127.0.0.1:53245";
+    let moved = "Copy this computer’s address, 127.0.0.1:53245";
     press(moved, &mut native);
     assert_eq!(copied(&mut native).as_deref(), Some(MOVED));
     assert_eq!(shown(&mut native), addresses.len());
@@ -1444,7 +1444,7 @@ fn a_copy_in_the_node_menu_shows_that_it_copied(cx: &mut TestAppContext) {
         native.update(|window, _| window.drawn_as("done-for-a-moment").count())
     };
     assert_eq!(shown(&mut native), 0);
-    click(&mut native, "Copy node address");
+    click(&mut native, "Copy computer address");
     assert_eq!(copied(&mut native).as_deref(), Some(URL));
     assert_eq!(shown(&mut native), 1);
 }
@@ -1461,10 +1461,10 @@ fn a_node_reached_without_an_address_offers_none_to_copy(cx: &mut TestAppContext
     show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
     assert_eq!(copies(&mut native), Vec::<String>::new());
 
-    assert!(!named(&drawn(&mut native), "Node actions"));
+    assert!(!named(&drawn(&mut native), "Computer actions"));
     native.update(draw);
     let keys = native.update(overlays::focused_node);
-    assert_eq!(keys, Some((gpui_kit::Role::Group, "Node".to_owned())));
+    assert_eq!(keys, Some((gpui_kit::Role::Group, "Computer".to_owned())));
 }
 
 #[gpui_kit::test]
@@ -1559,7 +1559,7 @@ fn the_bell_says_what_is_unread_and_opens_and_closes_its_menu(cx: &mut TestAppCo
 fn a_click_inside_an_overlay_card_leaves_it_open(cx: &mut TestAppContext) {
     for (overlay, name) in [
         (Overlay::Settings(SettingsPage::Appearance), "Settings"),
-        (Overlay::Menu(Popover::Node), "Node status"),
+        (Overlay::Menu(Popover::Node), "Computer status"),
     ] {
         let (view, mut native) = open((seeds::desk(), overlay), cx);
         let nodes = native.update(|window, cx| {
@@ -1676,7 +1676,7 @@ fn an_app_that_only_reads_has_no_page_for_networks_in_its_settings(cx: &mut Test
         let nodes = native.update(draw);
         find(&nodes, "Tab", "Appearance");
         let mut nodes = nodes.as_array().expect("nodes").iter();
-        let has_networks = nodes.any(|node| node["role"] == "Tab" && node["name"] == "Networks");
+        let has_networks = nodes.any(|node| node["role"] == "Tab" && node["name"] == "Workspaces");
         assert_eq!(has_networks, !reads_only);
     }
     ducktape_host::contract::testing::reads_only_for_test(false);

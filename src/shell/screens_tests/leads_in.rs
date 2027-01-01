@@ -72,10 +72,10 @@ fn opened_its_page(app: &Entities, cx: &TestAppContext) {
 #[gpui_kit::test]
 fn name_tile_and_switcher_open_the_networks_own_page(cx: &mut TestAppContext) {
     let cases = [
-        (sidebar(&[], &[]), "Network: testkit"),
+        (sidebar(&[], &[]), "Workspace: testkit"),
         (
             seeds::desk().drawn_as(DrawnLayout::Bar),
-            "testkit, current network",
+            "testkit, current workspace",
         ),
     ];
     for (seed, button) in cases {
@@ -89,7 +89,7 @@ fn name_tile_and_switcher_open_the_networks_own_page(cx: &mut TestAppContext) {
     let (app, mut menu) = networks_in_their_own_window(on_the_web(seeds::desk()), cx);
     with_page(&app, &mut menu);
     let nodes = menu.update(draw);
-    find(&nodes, "Menu", "Networks");
+    find(&nodes, "Menu", "Workspaces");
     assert!(!holds(&nodes, "Image", CODE));
     crate::shell::halo_log::tests::click(&mut menu, "testkit (current)");
     opened_its_page(&app, &menu);
@@ -101,7 +101,7 @@ fn without_a_network_page_the_name_opens_the_networks_list(cx: &mut TestAppConte
     let (view, mut native) = open(at_home(sidebar(&[], &[])), cx);
     host_for_test(TestHost::OverCurrent);
     activate(&mut native);
-    press("Network: testkit", &mut native);
+    press("Workspace: testkit", &mut native);
     assert_eq!(
         open_now(&view, &mut native),
         Some(Overlay::Settings(SettingsPage::Networks))

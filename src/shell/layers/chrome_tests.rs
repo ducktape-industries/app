@@ -172,11 +172,11 @@ fn the_dot_says_what_stands_on_the_desk(cx: &mut TestAppContext) {
     let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
     linked(&app, refused, &mut native);
     let shown = drawn(&mut native);
-    assert!(named(&shown, "Node: disconnected"), "{shown:?}");
+    assert!(named(&shown, "Computer: disconnected"), "{shown:?}");
     assert!(!moves(&app, &mut native), "nothing reaches for it");
     for (silence, said) in [
-        (Silence::Unexplained, "Node: reconnecting"),
-        (Silence::Barred, "Node: the link is blocked"),
+        (Silence::Unexplained, "Computer: reconnecting"),
+        (Silence::Barred, "Computer: the link is blocked"),
     ] {
         linked(&app, Link::Away(silence), &mut native);
         let shown = drawn(&mut native);
@@ -185,10 +185,10 @@ fn the_dot_says_what_stands_on_the_desk(cx: &mut TestAppContext) {
     }
     linked(&app, Link::Connected, &mut native);
     let shown = drawn(&mut native);
-    assert!(named(&shown, "Node: reconnecting"), "{shown:?}");
+    assert!(named(&shown, "Computer: reconnecting"), "{shown:?}");
     press("Try again", &mut native);
     let shown = drawn(&mut native);
-    assert!(named(&shown, "Node: reconnecting"), "{shown:?}");
+    assert!(named(&shown, "Computer: reconnecting"), "{shown:?}");
 }
 
 #[gpui_kit::test]
@@ -199,7 +199,7 @@ fn a_node_of_this_computer_that_is_down_is_said_with_the_press_that_brings_it_ba
     listed(&app, Roster::unlisted("no route"), &mut native);
     linked(&app, Link::Down(Down::Stopped), &mut native);
     let shown = drawn(&mut native);
-    assert!(named(&shown, "Node: not running"), "{shown:?}");
+    assert!(named(&shown, "Computer: not running"), "{shown:?}");
     assert!(!named(&shown, "Try again"), "{shown:?}");
     let asked = app.net.network.checked();
     press("Start", &mut native);
@@ -207,12 +207,12 @@ fn a_node_of_this_computer_that_is_down_is_said_with_the_press_that_brings_it_ba
     assert_eq!(asked_again, asked, "a node that is down was asked");
     linked(&app, Link::Down(Down::ComingUp(None)), &mut native);
     let shown = drawn(&mut native);
-    for said in ["Node: starting", "Update and start"] {
+    for said in ["Computer: starting", "Update and start"] {
         assert!(named(&shown, said), "{said}: {shown:?}");
     }
     linked(&app, Link::Down(Down::Renewing(42)), &mut native);
     let shown = drawn(&mut native);
-    assert!(named(&shown, "Node: updating"), "{shown:?}");
+    assert!(named(&shown, "Computer: updating"), "{shown:?}");
     for press in ["Start", "Try again", "Update and start"] {
         assert!(!named(&shown, press), "{press}: {shown:?}");
     }
@@ -242,9 +242,9 @@ fn a_network_that_opens_is_in_sync_only_once_its_node_answered(cx: &mut TestAppC
     for layout in [DrawnLayout::Bar, DrawnLayout::Sidebar] {
         draw_as(&app, layout, &mut native);
         for (link, said) in [
-            (Link::Unheard, "Node: connecting"),
-            (comes_up.clone(), "Node: starting"),
-            (Link::Connected, "Node: in sync"),
+            (Link::Unheard, "Computer: connecting"),
+            (comes_up.clone(), "Computer: starting"),
+            (Link::Connected, "Computer: in sync"),
         ] {
             linked(&app, link.clone(), &mut native);
             let shown = drawn(&mut native);
@@ -349,8 +349,8 @@ fn what_the_app_leaves_by_itself_moves_no_window_and_is_said_beside_the_dot(
     let (app, _, _, mut native) = console(cx);
     listed(&app, Roster::listing(&["chrome-offline"]), &mut native);
     for (away, said) in [
-        (Silence::Unexplained, "Node: reconnecting"),
-        (Silence::Offline, "Node: this computer is offline"),
+        (Silence::Unexplained, "Computer: reconnecting"),
+        (Silence::Offline, "Computer: this computer is offline"),
     ] {
         linked(&app, Link::Away(away.clone()), &mut native);
         let shown = drawn(&mut native);
@@ -360,7 +360,7 @@ fn what_the_app_leaves_by_itself_moves_no_window_and_is_said_beside_the_dot(
         assert!(moves(&app, &mut native), "{away:?}: the dot is still");
         linked(&app, Link::Connected, &mut native);
         let shown = drawn(&mut native);
-        assert!(named(&shown, "Node: in sync"), "{shown:?}");
+        assert!(named(&shown, "Computer: in sync"), "{shown:?}");
     }
 }
 

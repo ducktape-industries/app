@@ -4,20 +4,20 @@
     "에이전트"
   ],
   "its_network_has_nothing_of": [
-    "its network has nothing of it any more",
-    "네트워크에 이 알림이 더 이상 없습니다"
+    "its workspace has nothing of it any more",
+    "워크스페이스에 이 알림이 더 이상 없습니다"
   ],
   "network_answered_notice_in_shape": [
-    "the network answered a notice in a shape this app does not read",
-    "이 앱에서 네트워크의 알림 응답을 읽을 수 없습니다"
+    "the workspace answered a notice in a shape this app does not read",
+    "이 앱에서 워크스페이스의 알림 응답을 읽을 수 없습니다"
   ],
   "network_says_nothing_of_this": [
-    "the network says nothing of this ring",
-    "네트워크에 이 전화에 대한 정보가 없습니다"
+    "the workspace says nothing of this ring",
+    "워크스페이스에 이 전화에 대한 정보가 없습니다"
   ],
   "networks_node_has_not_come": [
-    "the network's node has not come to this notice yet",
-    "네트워크 노드에 아직 이 알림이 동기화되지 않았습니다"
+    "the computer running the workspace hasn’t received this notice yet",
+    "워크스페이스를 실행하는 컴퓨터에 아직 이 알림이 동기화되지 않았습니다"
   ],
   "notice_came_but_keys_kept": [
     "A notice came, but the keys kept on this device could not be read. Open Ducktape to see it.",
@@ -32,16 +32,16 @@
     "알림 하나가 취소되었습니다."
   ],
   "something_new_but_it_came": [
-    "Something new, but it came without its words and the network hasn't given them yet.",
-    "새 알림에 내용이 빠져 있고 네트워크에서도 아직 내용을 받지 못했습니다."
+    "Something new, but it came without its words and the workspace hasn't given them yet.",
+    "새 알림에 내용이 빠져 있고 워크스페이스에서도 아직 내용을 받지 못했습니다."
   ],
   "something_new_but_its_words": [
     "Something new, but its words could not be read: {why}",
     "새 소식이 있지만 내용을 읽지 못했습니다: {why}"
   ],
   "something_new_but_this_device": [
-    "Something new, but this device got no answer from the network when it asked what.",
-    "새 알림의 내용을 요청했지만 네트워크에서 응답이 없습니다."
+    "Something new, but this device got no answer from the workspace when it asked what.",
+    "새 알림의 내용을 요청했지만 워크스페이스에서 응답이 없습니다."
   ],
   "something_new_in_form_this": [
     "Something new, in a form this version of Ducktape can't show. Update the app to read it.",

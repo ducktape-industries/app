@@ -135,7 +135,7 @@ async fn why_the_app_opened_no_way_is_said_in_both_languages() {
     let missed = client.http().get(&format!("{base}/v1/status")).await;
     let said = missed.err().expect("no way opened").said();
     let korean = said.said(Tongue::brought("ko"));
-    assert!(korean.ends_with("노드가 연결을 닫았습니다"), "{korean}");
+    assert!(korean.ends_with("컴퓨터가 연결을 닫았습니다"), "{korean}");
     release(&base, &opener);
 }
 
@@ -171,7 +171,7 @@ async fn a_base_with_no_address_is_asked_over_its_way_alone_and_says_why_that_fa
     let why = missed.err().expect("no way opened").why();
     assert_eq!(
         why.said(Tongue::brought("ko")).to_string(),
-        "노드가 연결을 닫았습니다"
+        "컴퓨터가 연결을 닫았습니다"
     );
     release(base, &opener);
 }

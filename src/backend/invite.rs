@@ -7,7 +7,7 @@ pub(crate) async fn mint(ask: MintInvite) -> Result<String, Error> {
     if status.network != ask.network {
         return Err(Error::new(
             refusal::STALE_CONNECTION,
-            "the node now runs another network",
+            "This computer now runs another workspace",
         ));
     }
     let network = (status.network, status.time);

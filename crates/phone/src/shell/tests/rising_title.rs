@@ -384,7 +384,7 @@ fn the_header_over_a_view_says_why_the_network_does_not_answer(cx: &mut TestAppC
         let header = nodes.iter().map(said).find(|it| it.contains(", lab"));
         header.expect("nothing opens the networks")
     };
-    let reads = "Button Switch network, lab, ada";
+    let reads = "Button Switch workspace, lab, ada";
     assert_eq!(under(Link::Connected), reads);
     assert_eq!(under(Link::Away(Silence::Unexplained)), reads);
     for silence in [
@@ -394,7 +394,7 @@ fn the_header_over_a_view_says_why_the_network_does_not_answer(cx: &mut TestAppC
         Silence::Offline,
     ] {
         let why = silence.caption("lab", Tongue::ENGLISH).expect("a reason");
-        let said = format!("Button Switch network, lab, {why}");
+        let said = format!("Button Switch workspace, lab, {why}");
         assert_eq!(under(Link::Away(silence)), said);
     }
     assert_eq!(under(Link::Connected), reads, "it answers again");

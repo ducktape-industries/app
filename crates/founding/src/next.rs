@@ -108,14 +108,20 @@ impl Unnamed {
     }
 }
 
-pub fn named(network: &str, name: &str) -> Result<Named, Unnamed> {
-    let (network, name) = (network.trim(), name.trim());
+pub fn workspace_name(network: &str) -> Result<&str, Unnamed> {
+    let network = network.trim();
     if network.is_empty() {
         return Err(Unnamed::Network);
     }
     if ducklink::network_label(network).is_err() {
         return Err(Unnamed::Label);
     }
+    Ok(network)
+}
+
+pub fn named(network: &str, name: &str) -> Result<Named, Unnamed> {
+    let network = workspace_name(network)?;
+    let name = name.trim();
     if name.is_empty() {
         return Err(Unnamed::Founder);
     }

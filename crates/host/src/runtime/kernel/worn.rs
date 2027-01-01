@@ -69,7 +69,7 @@ pub(super) fn words_wanted(view: &mut View, id: u64, payload: &[u8]) -> bool {
     }
     let on = view.connection.on.clone();
     let Some(mut read) = on.get().map(|network| network.faces.read()) else {
-        view.refuse(id, refusal::NOT_CONNECTED, "on no network");
+        view.refuse(id, refusal::NOT_CONNECTED, "not connected to a workspace");
         return true;
     };
     let mut languages = crate::locale::follow();

@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(refused.reason(), Some(abi::reason::UNKNOWN_PROGRAM));
         assert_eq!(
             refused.said().said(Tongue::brought("ko")),
-            "네트워크가 거절했습니다: no program runs there"
+            "워크스페이스가 거절했습니다: no program runs there"
         );
     }
 
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(absent.reason(), Some(abi::reason::UNKNOWN_PROGRAM));
         assert_eq!(
             absent.said().said(Tongue::brought("ko")),
-            "네트워크에 model이 없습니다."
+            "워크스페이스에 model이 없습니다."
         );
         assert_eq!(Unanswered::InDoubt.reason(), None);
         let unsent = Unanswered::Unasked(Phrase::as_is("The node is away."));

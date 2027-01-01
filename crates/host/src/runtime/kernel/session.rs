@@ -114,7 +114,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Pro
 
 pub(super) fn reopen(view: &mut View, id: u64, node: Node, followed: Followed) {
     let Some(live) = view.connection.live.clone() else {
-        return view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
+        return view.refuse(id, refusal::NOT_CONNECTED, "not connected to a computer");
     };
     let mut activated = false;
     view.tracks.sessions.retain(|controller| {

@@ -11,7 +11,7 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) -> bool {
     }
     let network = view.connection.on.get();
     let Some(mut away) = network.map(|network| network.away.subscribe()) else {
-        view.refuse(id, refusal::NOT_CONNECTED, "on no network");
+        view.refuse(id, refusal::NOT_CONNECTED, "not connected to a workspace");
         return true;
     };
     let mut languages = crate::locale::follow();

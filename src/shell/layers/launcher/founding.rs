@@ -266,7 +266,10 @@ impl LauncherLayer {
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get().clone();
         let shown = match (walk::unmade(&state, t), &state.stage) {
-            _ if walk::asks_names(&state) => self.names(window, cx),
+            _ if state.asks_names() => match state.profile {
+                true => self.profile(window, cx),
+                false => self.workspace(window, cx),
+            },
             (Some(unmade), _) => stopped(unmade, &state, &ink, t),
             (None, Stage::Attached(attached)) => self.attached(attached, window, cx),
             _ => self.waited(cx),
@@ -352,6 +355,11 @@ impl LauncherLayer {
                 }
             }
         }
+        let profile = state.profile && state.asks_names();
+        if profile {
+            let back = self.on_founding(Founding::back_to_workspace);
+            footer.back = Some(("profile-back", say!(t, back), Box::new(back)));
+        }
         footer
     }
 
@@ -360,6 +368,18 @@ impl LauncherLayer {
         let network = fields.network_name.state.read(cx).value();
         let founder = fields.founder_name.state.read(cx).value();
         ducktape_host::session::named(&network, &founder).err()
+    }
+
+    fn next_to_profile(&self) -> impl Fn(&mut App) + 'static {
+        let fields = &self.fields;
+        self.with_typed(
+            [
+                &fields.network_name,
+                &fields.setup_endpoint,
+                &fields.setup_code,
+            ],
+            Founding::ask_profile,
+        )
     }
 
     fn confirm(&self) -> impl Fn(&mut App) + 'static {
@@ -373,13 +393,19 @@ impl LauncherLayer {
         self.with_typed(typed, Founding::confirm)
     }
 
-    pub(super) fn enter_names(&self, cx: &mut App) {
+    pub(super) fn enter_workspace(&self, cx: &mut App) {
+        if matches!(self.unnamed(cx), None | Some(Unnamed::Founder)) {
+            self.next_to_profile()(cx);
+        }
+    }
+
+    pub(super) fn enter_profile(&self, cx: &mut App) {
         if self.unnamed(cx).is_none() {
             self.confirm()(cx);
         }
     }
 
-    fn names(&self, window: &mut Window, cx: &App) -> Shown {
+    fn workspace(&self, window: &mut Window, cx: &App) -> Shown {
         let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
@@ -398,18 +424,8 @@ impl LauncherLayer {
             mono: false,
             caption: Some(say!(t, lowercase_letters_digits_and)),
         };
-        let founder = Typed {
-            key: "founder-name",
-            label: say!(t, your_name),
-            titled: true,
-            mono: false,
-            caption: None,
-        };
-        let named = [
-            self.typed_field(&fields.network_name, network, refused, window, cx, &ink),
-            self.typed_field(&fields.founder_name, founder, None, window, cx, &ink),
-        ];
-        let mut body = vec![abreast(named, narrow(window))];
+        let mut body =
+            vec![self.typed_field(&fields.network_name, network, refused, window, cx, &ink)];
         let asks_place = state.stage == Stage::Names;
         let offered = asks_place & state.here;
         if offered {
@@ -419,15 +435,16 @@ impl LauncherLayer {
         if elsewhere {
             body.push(self.address(window, cx, &ink));
         }
+        let invalid = matches!(unnamed, Some(Unnamed::Network | Unnamed::Label));
         let press = match state.busy {
             true => Press::Busy,
-            false => Press::from(unnamed.is_some()),
+            false => Press::from(invalid),
         };
-        let found = ink::button(
-            "founding-found",
-            say!(t, start),
+        let next = ink::button(
+            "founding-next-profile",
+            say!(t, next),
             Kind::Primary,
-            self.confirm(),
+            self.next_to_profile(),
             press,
             &ink,
         );
@@ -435,6 +452,36 @@ impl LauncherLayer {
             headline: say!(t, start_network),
             lead: None,
             body,
+            actions: vec![next],
+        }
+    }
+
+    fn profile(&self, window: &mut Window, cx: &App) -> Shown {
+        let t = Tongue::of(cx);
+        let ink = self.ink(cx);
+        let fields = &self.fields;
+        let entered = fields.network_name.state.read(cx).value();
+        let network = entered.trim();
+        let founder = Typed {
+            key: "founder-name",
+            label: say!(t, your_name),
+            titled: true,
+            mono: false,
+            caption: Some(say!(t, people_will_see_your_name, network)),
+        };
+        let field = self.typed_field(&fields.founder_name, founder, None, window, cx, &ink);
+        let found = ink::button(
+            "founding-found",
+            say!(t, start),
+            Kind::Primary,
+            self.confirm(),
+            self.unnamed(cx).is_some(),
+            &ink,
+        );
+        Shown {
+            headline: say!(t, what_should_people_call_you),
+            lead: None,
+            body: vec![field],
             actions: vec![found],
         }
     }
@@ -1878,7 +1925,7 @@ mod tests {
         let (app, _, root, mut native) = open_console(Seed::boot(), cx);
         show(Stage::Names, &app, &mut native);
         press("Start a workspace", &mut native);
-        assert!(named(&drawn(&mut native), "Start"));
+        assert!(named(&drawn(&mut native), "Next"));
         let launcher = root.read_with(&native, |root, _| root.launcher().clone());
         let takes_the_keys = |native: &mut VisualTestContext| {
             drawn(native);
@@ -1899,13 +1946,95 @@ mod tests {
             takes_the_keys(&mut native),
             "asked again on the same screen"
         );
-        native.update(|window, cx| {
-            launcher.update(cx, |launcher, cx| {
-                launcher.fields.founder_name.focus(window, cx)
-            })
-        });
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        native.simulate_keystrokes("tab");
+        assert!(!takes_the_keys(&mut native), "Tab did not leave the field");
         app.net.founding.update(&mut native, |_, cx| cx.notify());
-        assert!(!takes_the_keys(&mut native), "taken from another field");
+        assert!(
+            !takes_the_keys(&mut native),
+            "taken after the person left the field"
+        );
+    }
+
+    fn signed_in(name: &str) -> ducktape_host::backend::NetworkRecord {
+        use ducktape_host::backend::{Holder, NetworkRecord};
+        NetworkRecord {
+            signed_in: true,
+            account: Some(2),
+            holder: Some(Holder {
+                key: "local".into(),
+                name: name.into(),
+            }),
+            ..NetworkRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_name_for_a_new_workspace_is_never_a_guess_between_two_accounts() {
+        let mut known = ducktape_host::session::KnownState::default();
+        assert_eq!(known.name_in_common(), None);
+        let mut left = signed_in("Bea");
+        left.signed_in = false;
+        known.networks = vec![left, signed_in("Ada"), signed_in("Ada")];
+        assert_eq!(known.name_in_common(), Some("Ada"));
+        known.networks.push(signed_in("Bee"));
+        assert_eq!(known.name_in_common(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_workspace_is_named_before_its_first_person_and_back_keeps_both(cx: &mut TestAppContext) {
+        let mut seed = founding();
+        seed.known.networks = vec![signed_in("Ada")];
+        let (app, _, root, mut native) = open_console(seed, cx);
+        let launcher = root.read_with(&native, |root, _| root.launcher().clone());
+        let shown = show(Stage::Names, &app, &mut native);
+        assert!(named(&shown, "Workspace name"));
+        assert!(!named(&shown, "Your name"));
+        assert!(!named(&shown, "Start"));
+        native.simulate_input("cedar");
+        native.simulate_keystrokes("enter");
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "What should people call you?"), "{shown:?}");
+        assert!(named(
+            &shown,
+            "People in cedar will see this name. You can change it later."
+        ));
+        assert!(!named(&shown, "Workspace name"));
+        assert!(named(&shown, "Start"));
+        app.net.founding.update(&mut native, |_, cx| cx.notify());
+        let profile = |native: &mut VisualTestContext| {
+            native.update(|window, cx| {
+                let field = &launcher.read(cx).fields.founder_name;
+                assert!(field.focused(window, cx));
+                field.state.read(cx).value().to_string()
+            })
+        };
+        assert_eq!(profile(&mut native), "Ada");
+        for edited in ["Luna", ""] {
+            native.update(|window, cx| {
+                launcher.update(cx, |launcher, cx| {
+                    launcher
+                        .fields
+                        .founder_name
+                        .set(edited.to_owned(), window, cx);
+                })
+            });
+            press("Back", &mut native);
+            native.update(|window, cx| {
+                let field = &launcher.read(cx).fields.network_name;
+                assert!(field.focused(window, cx));
+                assert_eq!(&*field.state.read(cx).value(), "cedar");
+            });
+            press("Next", &mut native);
+            assert_eq!(profile(&mut native), edited);
+        }
+        press("Start", &mut native);
+        assert!(named(&drawn(&mut native), "Your name"));
+        app.net.founding.read_with(&native, |founding, _| {
+            assert_eq!(founding.get().stage, Stage::Names);
+            assert!(founding.get().network.is_empty());
+        });
     }
 
     #[gpui_kit::test]
@@ -1927,7 +2056,8 @@ mod tests {
         typed("My Net", &mut native);
         let shown = drawn(&mut native);
         assert!(named(&shown, refusal), "{shown:?}");
-        press("Start", &mut native);
+        press("Next", &mut native);
+        assert!(!named(&drawn(&mut native), "Your name"));
         let founding = app.net.founding.clone();
         let stage = founding.read_with(&native, |founding, _| founding.get().stage.clone());
         assert_eq!(stage, Stage::Names, "the refused name was sent on");

@@ -764,7 +764,7 @@ mod tests {
         cx.update(|cx| Overlays::show_network(&overlays, Some(place.clone()), cx));
         assert_eq!(shown(cx), Some(place.clone()));
         cx.update(|cx| Overlays::open_page(&overlays, SettingsPage::Networks, cx));
-        assert_eq!(shown(cx), None, "the Networks tab shows the list");
+        assert_eq!(shown(cx), None, "the Workspaces tab shows the list");
         cx.update(|cx| Overlays::show_network(&overlays, Some(place.clone()), cx));
         overlays.update(cx, |it, cx| it.close(networks, cx));
         assert_eq!(

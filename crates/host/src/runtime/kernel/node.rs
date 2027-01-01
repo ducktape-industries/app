@@ -407,7 +407,7 @@ pub(super) fn connected(view: &mut View, id: u64) -> Option<Node> {
         return None;
     }
     let Some(node) = node_on(&view.connection) else {
-        view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
+        view.refuse(id, refusal::NOT_CONNECTED, "not connected to a computer");
         return None;
     };
     Some(Node {
@@ -2269,7 +2269,7 @@ pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {
 
 fn makes_no_invite(reads_access: bool) -> &'static str {
     match reads_access {
-        true => "This device holds no access info for this node to put in an invite.",
+        true => "This device holds no access info for this computer to put in an invite.",
         false => {
             "A browser can't make an invite. Add the Ducktape app to your account with \u{201c}Add a device\u{2026}\u{201d}, and make the invite there."
         }
@@ -2337,7 +2337,7 @@ fn invite(node: Node, ask: Vec<u8>, asker: Asker) -> Answered {
         let Some(minted) = crate::contract::os().mint_invite(ask) else {
             return Err(wire::Error::new(
                 refusal::INVITE_UNSUPPORTED,
-                "Only the machine running this node can mint its invites.",
+                "Only the computer running this copy can make its invites.",
             ));
         };
         Ok(wire::encode(&minted.await?))

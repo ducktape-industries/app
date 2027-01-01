@@ -323,7 +323,7 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     assert!(!waiting.contains("invalid"), "{waiting}");
     let korean = not_reached(&heard).said(Tongue::brought("ko")).to_string();
     assert!(
-        korean.starts_with("이 노드에서 아직 응답이 없습니다."),
+        korean.starts_with("이 컴퓨터에서 아직 응답이 없습니다."),
         "{korean}"
     );
     let passing = missed(false, &Reaching::Seeking, cx);
@@ -334,7 +334,7 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     assert!(!linked.contains("invite"), "{linked}");
     let unnamed = missed(true, &Reaching::Unmet(Vec::new()), cx);
     assert!(
-        unnamed.contains("No server leads to this network"),
+        unnamed.contains("No server leads to this workspace"),
         "{unnamed}"
     );
     assert!(!unnamed.contains(promise), "{unnamed}");
@@ -456,7 +456,7 @@ fn a_refused_link_is_said_by_what_the_person_pasted(cx: &mut TestAppContext) {
         cx.run_until_parked();
         said(&heard)
     };
-    let signed_out = "This computer isn't signed in to this network. To get in, ask";
+    let signed_out = "This computer isn't signed in to this workspace. To get in, ask";
     let of_invite = "That invite didn't let this computer in. An invite that was";
     let invite = access_to(8);
     let plain = Pass {
@@ -489,7 +489,7 @@ fn a_refused_link_is_said_by_what_the_person_pasted(cx: &mut TestAppContext) {
     let why = refused(&known, cx);
     assert!(why.starts_with(signed_out), "{why}");
     let korean = not_reached(&heard).said(Tongue::brought("ko")).to_string();
-    let signed_out = "이 컴퓨터에서는 이 네트워크에 로그인되어 있지 않습니다.";
+    let signed_out = "이 컴퓨터에서는 이 워크스페이스에 로그인되어 있지 않습니다.";
     assert!(korean.starts_with(signed_out), "{korean}");
 
     pastes(&access_to(9), cx);
@@ -1594,7 +1594,7 @@ fn a_saved_node_that_answers_another_genesis_of_its_chain_id_is_not_taken_up(
     let refused = state(&session, cx);
     assert!(!refused.connected, "{refused:?}");
     assert!(
-        refused.error.english().contains("another network"),
+        refused.error.english().contains("another workspace"),
         "{refused:?}"
     );
     assert_eq!(crate::backend::networks(), known);

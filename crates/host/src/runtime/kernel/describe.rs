@@ -257,7 +257,7 @@ async fn module(
     let read = || async {
         let components = (node.on.get())
             .and_then(|network| network.components())
-            .ok_or_else(|| Fetch::Unreadable("no node is connected".into()))?;
+            .ok_or_else(|| Fetch::Unreadable("no computer is connected".into()))?;
         components
             .indexed(&code, &node.network, &*node.signer())
             .await?;

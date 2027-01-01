@@ -174,7 +174,7 @@ pub(super) fn ready(view: &mut View, id: u64) -> Option<Arc<dyn Session>> {
     connected(view, id)?;
     let session = view.connection.live.clone();
     if session.is_none() {
-        view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
+        view.refuse(id, refusal::NOT_CONNECTED, "not connected to a computer");
     }
     session
 }
@@ -565,7 +565,7 @@ async fn watching(mut line: Line, namespace: String, up: Up, mut items: Items) {
 
 pub(super) fn reopen(view: &mut View, id: u64, follows: LiveFollow) {
     let Some(session) = view.connection.live.clone() else {
-        return view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
+        return view.refuse(id, refusal::NOT_CONNECTED, "not connected to a computer");
     };
     match follows {
         LiveFollow::Publish(ask) => {

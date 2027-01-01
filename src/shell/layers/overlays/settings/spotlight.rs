@@ -290,8 +290,8 @@ mod tests {
         assert_eq!(
             says(&of_acme(true, Some(Hindered::AsksFor(Capability::Op)))),
             [
-                "The new version was not taken: it wants to write to the network. The one before it goes on.",
-                "새 버전이 네트워크에 쓰기 권한을 요청해 적용하지 않았습니다. 이전 버전을 계속 사용합니다."
+                "The new version was not taken: it wants to write to the workspace. The one before it goes on.",
+                "새 버전이 워크스페이스에 쓰기 권한을 요청해 적용하지 않았습니다. 이전 버전을 계속 사용합니다."
             ]
         );
         let [_, korean] = says(&of_acme(false, Some(Hindered::AsksFor(Capability::Op))));

@@ -112,7 +112,7 @@
     "{network} 워크스페이스가 준비되었습니다. 주소: {address}"
   ],
   "your_name": [
-    "Your name:",
-    "내 이름:"
+    "What should people call you?",
+    "어떤 이름을 사용할까요?"
   ]
 }

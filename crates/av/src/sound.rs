@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn away() -> ducktape_locale::Phrase {
-        Phrase::as_is("no node is connected")
+        Phrase::as_is("no computer is connected")
     }
 
     #[test]

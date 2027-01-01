@@ -975,7 +975,7 @@ mod tests {
             bar: vec![Tab::Main, Tab::Notifications, Tab::Account],
             places: vec![
                 place("desk", shown_for_test("Desk", "데스크")),
-                place("workspace", Phrase::as_is("Workspace")),
+                place("workspace", Phrase::as_is("Folders")),
             ],
             showing: showing.map(str::to_owned),
         };
@@ -989,14 +989,14 @@ mod tests {
             drawn(Tab::Main, dock(Some("workspace"))),
             [
                 ("Desk".to_owned(), false, Some("desk".to_owned())),
-                ("Workspace".to_owned(), true, Some("workspace".to_owned())),
+                ("Folders".to_owned(), true, Some("workspace".to_owned())),
                 ("Notifications".to_owned(), false, None),
                 ("Settings".to_owned(), false, None),
             ]
         );
         let in_korean = read(Tab::Main, dock(None), Tongue::brought("ko")).into_iter();
         let in_korean: Vec<_> = in_korean.map(|(label, ..)| label).collect();
-        assert_eq!(in_korean, ["데스크", "Workspace", "알림", "설정"]);
+        assert_eq!(in_korean, ["데스크", "Folders", "알림", "설정"]);
         let lit: Vec<_> = (drawn(Tab::Account, dock(Some("desk"))).into_iter())
             .filter(|(_, chosen, _)| *chosen)
             .map(|(label, ..)| label)

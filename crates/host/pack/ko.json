@@ -24,8 +24,8 @@
     "에이전트"
   ],
   "agents_are_direct_tenants_of": [
-    "Agents are direct tenants of your network.",
-    "에이전트도 네트워크의 구성원입니다."
+    "Agents are members of your workspace.",
+    "에이전트도 워크스페이스의 구성원입니다."
   ],
   "agents_on_your_team_write": [
     "The agents on your team write code too.",
@@ -64,8 +64,8 @@
     "다른 앱이 마이크를 사용하고 있습니다."
   ],
   "another_computer_joined_network_save": [
-    "Another computer joined {network}. Save a copy of the node’s key.",
-    "{network}에 컴퓨터 한 대를 추가했습니다. 노드 키의 사본을 저장해 두세요."
+    "Another computer joined {network}. Save a copy of this computer’s key.",
+    "{network}에 컴퓨터 한 대를 추가했습니다. 이 컴퓨터의 키를 복사해 두세요."
   ],
   "answer_of_program_does_not_read": [
     "{program}'s answer does not read: {fault}",
@@ -84,8 +84,8 @@
     "{app, particle, 이/가} 매번 확인하지 않고 내 계정으로 {target}에서 작업하도록 허용할까요?"
   ],
   "app_asks_to_change_this_network": [
-    "{app} asks to change this network in your name",
-    "{app, particle, 이/가} 내 계정으로 이 네트워크를 변경하도록 허용할까요?"
+    "{app} asks to change this workspace in your name",
+    "{app, particle, 이/가} 내 계정으로 이 워크스페이스를 변경하도록 허용할까요?"
   ],
   "app_asks_to_change_your_account": [
     "{app} asks to change your account",
@@ -108,8 +108,8 @@
     "앱이 {chain}에 연결돼 있지 않습니다."
   ],
   "app_is_on_no_network": [
-    "The app is on no network.",
-    "앱이 접속한 네트워크가 없습니다."
+    "No workspace is open.",
+    "앱이 접속한 워크스페이스가 없습니다."
   ],
   "app_is_on_on_not": [
     "The app is on {on}, not {chain}.",
@@ -120,8 +120,8 @@
     "이 컴퓨터에서는 Ducktape가 더 이상 이 워크스페이스를 관리하지 않습니다."
   ],
   "app_stopped_looking_after_its": [
-    "The app stopped looking after its nodes.",
-    "앱에서 노드 관리를 중단했습니다."
+    "The app stopped managing the workspaces running on this computer.",
+    "앱이 이 컴퓨터에서 실행 중인 워크스페이스를 더 이상 관리하지 않습니다."
   ],
   "approve_here_too": [
     "Approve on this {device}, too?",
@@ -192,8 +192,8 @@
     "요청한 앱"
   ],
   "at_answered_but_this_nodes": [
-    "{at} answered, but this node's key is not linked to it now.",
-    "{at, particle, 이/가} 응답했지만 현재 이 노드의 키는 연결돼 있지 않습니다."
+    "{at} answered, but this computer's key is not linked to it now.",
+    "{at, particle, 이/가} 응답했지만 현재 이 컴퓨터의 키는 연결돼 있지 않습니다."
   ],
   "at_introduced_this_device_but": [
     "{at} introduced this device, but no direct link opened. {why}",
@@ -269,7 +269,7 @@
   ],
   "build_workspace_nobody_could_sell": [
     "Build a workspace nobody could sell you.",
-    "우리 팀에 꼭 맞는 작업 공간을 직접 만드세요."
+    "우리 팀에 꼭 맞는 워크스페이스를 직접 만드세요."
   ],
   "by_tomorrow_then": [
     "by tomorrow then",
@@ -284,8 +284,8 @@
     "앱이 읽을 수 없는 {count}바이트"
   ],
   "bytes_node_gave_are_not": [
-    "The bytes the node gave are not the ones asked for.",
-    "노드에서 받은 데이터가 요청한 내용과 다릅니다."
+    "The computer sent different data than requested.",
+    "컴퓨터에서 받은 데이터가 요청한 내용과 다릅니다."
   ],
   "call_did_not_start_error": [
     "the call did not start: {error}",
@@ -328,8 +328,8 @@
     "{network}의 위치를 찾지 못했습니다"
   ],
   "cant_reach_network_s_node": [
-    "Can't reach {network}'s node right now. Try again in a moment.",
-    "지금 {network}의 노드에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
+    "Can't reach the computer running {network} right now. Try again in a moment.",
+    "지금 {network}의 컴퓨터에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
   ],
   "change_ended_unanswered": [
     "the change ended unanswered",
@@ -340,8 +340,8 @@
     "Ducktape 본인 확인 방법 변경"
   ],
   "chat_documents_code_and_tasks": [
-    "Chat, documents, code and tasks on one network. Humans and agents work in the same place.",
-    "사람과 에이전트가 한 네트워크에서 대화하고 문서와 코드, 할 일을 공유합니다."
+    "Chat, documents, code and tasks on one workspace. Humans and agents work in the same place.",
+    "사람과 에이전트가 한 워크스페이스에서 대화하고 문서와 코드, 할 일을 공유합니다."
   ],
   "check_another_way": [
     "Check another way",
@@ -472,8 +472,8 @@
     "12월"
   ],
   "device_drops_what_it_keeps": [
-    "This {here} drops the nodes and notification choices it keeps for {name}. The network, your account on it and this {here}'s key stay, so you can join again with its link or the address of any of its nodes.",
-    "이 {here}에 저장된 {name} 네트워크의 노드와 알림 설정을 삭제합니다. 네트워크와 계정, 이 {here}의 키는 유지됩니다. 네트워크 링크나 노드 주소로 언제든 다시 참여할 수 있습니다."
+    "This {here} forgets {name}’s computer addresses and notification settings. The workspace, your account and this {here}'s key stay. You can join again with the workspace link or the address of any computer running it.",
+    "이 {here}에 저장된 {name} 워크스페이스의 컴퓨터 주소와 알림 설정을 지웁니다. 워크스페이스와 계정, 이 {here}의 키는 그대로입니다. 워크스페이스 링크나 운영 중인 컴퓨터의 주소로 다시 참여할 수 있습니다."
   ],
   "device_in_text": [
     "device",
@@ -484,8 +484,8 @@
     "기기 {index}"
   ],
   "device_leaves_and_drops": [
-    "This {here} leaves {name} and drops its nodes and notification choices. The network, your account on it and this {here}'s key stay, so you can join again with its link or the address of any of its nodes.",
-    "이 {here}에서 {name} 네트워크를 나가고 저장된 노드와 알림 설정을 삭제합니다. 네트워크와 계정, 이 {here}의 키는 유지됩니다. 네트워크 링크나 노드 주소로 언제든 다시 참여할 수 있습니다."
+    "This {here} leaves {name} and forgets its computer addresses and notification settings. The workspace, your account and this {here}'s key stay. You can join again with the workspace link or the address of any computer running it.",
+    "이 {here}에서 {name} 워크스페이스를 나가고 컴퓨터 주소와 알림 설정을 지웁니다. 워크스페이스와 계정, 이 {here}의 키는 그대로입니다. 워크스페이스 링크나 운영 중인 컴퓨터의 주소로 다시 참여할 수 있습니다."
   ],
   "dismissed": [
     "dismissed",
@@ -577,11 +577,11 @@
   ],
   "forget_name": [
     "Forget {name}?",
-    "{name} 네트워크를 잊을까요?"
+    "{name} 워크스페이스를 잊을까요?"
   ],
   "forget_this_network": [
-    "Forget this network",
-    "이 네트워크 잊기"
+    "Forget this workspace",
+    "이 워크스페이스 잊기"
   ],
   "founders_key_is_not_open": [
     "Your account key is locked on this device.",
@@ -592,8 +592,8 @@
     "이 기기에 저장된 설정을 읽지 못했습니다: {error}"
   ],
   "getting_newest_node_percent": [
-    "Getting the newest node: {percent}%.",
-    "최신 노드를 받는 중: {percent}%."
+    "Downloading the latest workspace software: {percent}%.",
+    "최신 워크스페이스 소프트웨어 다운로드 중: {percent}%."
   ],
   "give_it_a_passcode_first": [
     "This {device} has no passcode, so it can’t check that it’s you. Make one in the {device}’s settings, and you can choose it here.",
@@ -612,8 +612,8 @@
     "home-net-5f3a9c21"
   ],
   "home_network_has_no_open_link": [
-    "{home_network} has no open link to that network.",
-    "{home_network}에는 그 네트워크로 열린 링크가 없습니다."
+    "{home_network} has no open link to that workspace.",
+    "{home_network}에는 그 워크스페이스로 열린 링크가 없습니다."
   ],
   "host_image_resource_unavailable": [
     "Host image resource unavailable",
@@ -640,12 +640,12 @@
     "제가 하고 있습니다"
   ],
   "if_local_network_is_off": [
-    "If Local Network is off for Ducktape, turn it on in {page}. If the node is on a Mac, Ducktape node has to be on there too.",
-    "Ducktape의 로컬 네트워크 접근이 꺼져 있다면 {page}에서 켜 주세요. 노드가 맥에 있다면 그 맥에서도 Ducktape node가 켜져 있어야 합니다."
+    "If Local Network is off for Ducktape, turn it on in {page}. If the workspace runs on a Mac, Ducktape node has to be on there too.",
+    "Ducktape의 로컬 네트워크 접근이 꺼져 있다면 {page}에서 켜 주세요. 워크스페이스가 Mac에서 실행된다면 그 맥에서도 Ducktape node가 켜져 있어야 합니다."
   ],
   "if_node_is_on_mac": [
-    "If the node is on a Mac, turn on Ducktape node there in {page}. Otherwise this {device}'s network may not allow one.",
-    "노드가 맥에 있다면 그 맥의 {page}에서 Ducktape node를 켜 주세요. 아니라면 이 {device}의 네트워크가 직접 연결을 막고 있을 수 있습니다."
+    "If the workspace runs on a Mac, turn on Ducktape node there in {page}. Otherwise this {device}'s network may not allow one.",
+    "워크스페이스가 Mac에서 실행된다면 그 맥의 {page}에서 Ducktape node를 켜 주세요. 아니라면 이 {device}의 네트워크가 직접 연결을 막고 있을 수 있습니다."
   ],
   "in_words_of_app": [
     "In the words of {app}",
@@ -673,7 +673,7 @@
   ],
   "it_could_not_be_brought": [
     "It could not be brought back, and stays as it was.",
-    "Ducktape가 이 노드를 관리하도록 전환하지 못해 기존 상태를 유지합니다."
+    "Ducktape가 이 워크스페이스를 관리하도록 전환하지 못해 기존 상태를 유지합니다."
   ],
   "it_has_no_storage_left": [
     "it has no storage left for Ducktape.",
@@ -712,7 +712,7 @@
     "새 컴퓨터로 옮기거나 백업에서 복원할 때 키가 누락될 수 있습니다. 이 알림을 눌러 복구 단어를 적어 두세요."
   ],
   "it_opens_by_itself_once": [
-    "It opens by itself once the network connects.",
+    "It opens by itself once the workspace connects.",
     "연결되면 자동으로 열립니다."
   ],
   "it_opens_by_itself_once_it": [
@@ -733,7 +733,7 @@
   ],
   "it_was_started_outside_ducktape": [
     "It was started outside Ducktape. Once you start it here, Ducktape keeps it running.",
-    "Ducktape 외부에서 시작한 노드입니다. 여기서 시작하면 이후에는 Ducktape가 실행 상태를 유지합니다."
+    "Ducktape 외부에서 시작한 워크스페이스입니다. 여기서 시작하면 이후에는 Ducktape가 실행 상태를 유지합니다."
   ],
   "its_computer_doesnt_answer": [
     "Its computer doesn't answer",
@@ -748,32 +748,32 @@
     "로그: {log}"
   ],
   "its_network_is_being_removed": [
-    "Its network is being removed from this computer.",
-    "이 컴퓨터에서 네트워크를 제거하는 중입니다."
+    "Its workspace is being removed from this computer.",
+    "이 컴퓨터에서 워크스페이스를 제거하는 중입니다."
   ],
   "its_node_has_started_and": [
-    "Its node has started. It opens by itself once the node answers.",
-    "노드가 시작됐습니다. 응답이 오면 자동으로 열립니다."
+    "The workspace has started on this computer. It opens as soon as it responds.",
+    "이 컴퓨터에서 워크스페이스가 시작됐습니다. 응답이 오면 자동으로 열립니다."
   ],
   "its_node_is_newest_and": [
-    "Its node is the newest and stopped on an error as it started.",
-    "최신 버전의 노드가 시작 중 오류로 중지됐습니다."
+    "This computer has the latest software, but the workspace stopped with an error on startup.",
+    "최신 버전을 사용 중이지만 워크스페이스 시작 중 오류가 발생해 중지됐습니다."
   ],
   "its_node_refused_connection": [
-    "Its node refused the connection.",
-    "노드가 연결을 거절했습니다."
+    "Its computer refused the connection.",
+    "컴퓨터가 연결을 거절했습니다."
   ],
   "its_node_stays_stopped_until": [
-    "Its node stays stopped until you start it.",
-    "노드는 다시 시작할 때까지 멈춰 있습니다."
+    "The workspace stays stopped on this computer until you start it.",
+    "직접 시작할 때까지 이 컴퓨터에서는 워크스페이스가 멈춰 있습니다."
   ],
   "its_node_stopped_on_error": [
-    "Its node stopped on an error as it started.",
-    "노드가 시작 중 오류로 중지됐습니다."
+    "The workspace stopped with an error on startup.",
+    "워크스페이스 시작 중 오류가 발생해 중지됐습니다."
   ],
   "its_node_was_started_outside": [
-    "Its node was started outside Ducktape.",
-    "Ducktape 밖에서 따로 켠 노드입니다."
+    "The workspace was started outside Ducktape.",
+    "Ducktape 밖에서 따로 시작한 워크스페이스입니다."
   ],
   "jan": [
     "Jan",
@@ -840,8 +840,8 @@
     "이 링크로는 이제 {network}에 들어갈 수 없습니다"
   ],
   "link_opens_in_program_not_here": [
-    "This link opens in {program}, a program this network doesn't have.",
-    "이 네트워크에는 이 링크를 여는 프로그램({program})이 없습니다."
+    "This link opens in {program}, a program this workspace doesn't have.",
+    "이 워크스페이스에는 이 링크를 여는 프로그램({program})이 없습니다."
   ],
   "load_of_approvals": [
     "approvals",
@@ -936,20 +936,20 @@
     "먼저 계정 이름을 지으세요."
   ],
   "network": [
-    "Network",
-    "네트워크"
+    "Workspace",
+    "워크스페이스"
   ],
   "network_cant_add_this_device": [
-    "{network} can't add this device from another one yet. Whoever runs the network has to update it first. An account created here now is a new one, separate from yours.",
-    "{network}에서 다른 기기를 통해 이 기기를 추가하려면 운영자가 먼저 네트워크를 업데이트해야 합니다. 지금 계정을 만들면 기존 계정과 별도의 새 계정이 생깁니다."
+    "{network} can't add this device from another one yet. Whoever runs the workspace has to update it first. An account created here now is a new one, separate from yours.",
+    "{network}에서 다른 기기를 통해 이 기기를 추가하려면 운영자가 먼저 워크스페이스를 업데이트해야 합니다. 지금 계정을 만들면 기존 계정과 별도의 새 계정이 생깁니다."
   ],
   "network_didnt_create_account_why": [
     "{network} didn't create the account. {why}",
     "{network, particle, 이/가} 계정을 생성하지 않았습니다. {why}"
   ],
   "network_holds_no_blob_id": [
-    "The network holds no blob {id}.",
-    "네트워크에 블롭 {id, particle, 이/가} 없습니다."
+    "The workspace holds no blob {id}.",
+    "워크스페이스에 블롭 {id, particle, 이/가} 없습니다."
   ],
   "network_link_or_address": [
     "Workspace name, link or address",
@@ -960,8 +960,8 @@
     "{network}의 컴퓨터가 절전 모드이거나 전원이 꺼져 있거나 인터넷에 연결돼 있지 않습니다. 다시 연결되면 시도하세요."
   ],
   "network_s_node_on_this": [
-    "{network}'s node on this computer isn't running",
-    "이 컴퓨터의 {network} 노드가 꺼져 있습니다"
+    "{network} isn’t running on this computer",
+    "이 컴퓨터에서 {network} 워크스페이스가 실행 중이 아닙니다"
   ],
   "networks_computer_doesnt_answer": [
     "{network}'s computer doesn't answer",
@@ -969,7 +969,7 @@
   ],
   "new_device_opens_network": [
     "It opens {network} by itself from now on.",
-    "이제 새 기기에서 {network} 네트워크가 자동으로 열립니다."
+    "이제 새 기기에서 {network} 워크스페이스가 자동으로 열립니다."
   ],
   "new_device_was_added": [
     "The new device was added",
@@ -988,8 +988,8 @@
     "이 화면의 새 버전을 불러오지 못했습니다: {why}"
   ],
   "newest_node_could_not_be": [
-    "The newest node could not be fetched, and the one here stopped again.",
-    "최신 노드를 내려받지 못했고 기존 노드도 다시 중지됐습니다."
+    "The download failed and the workspace stopped again on this computer.",
+    "최신 버전을 받지 못했고 이 컴퓨터에서 워크스페이스가 다시 중지됐습니다."
   ],
   "no_account_on_network_has": [
     "No account on {network} has those recovery words.",
@@ -1012,8 +1012,8 @@
     "마이크를 찾지 못했습니다."
   ],
   "no_network_was_found_for": [
-    "No network was found by this name or link. Check the letters and numbers after the name. If they are right, the network's computer may need an update.",
-    "이 이름이나 링크로 찾은 네트워크가 없습니다. 이름 뒤의 글자와 숫자를 확인해 보세요. 맞다면 그 네트워크의 컴퓨터를 업데이트해야 할 수 있습니다."
+    "No workspace was found by this name or link. Check the letters and numbers after the name. If they are right, the workspace's computer may need an update.",
+    "이 이름이나 링크로 찾은 워크스페이스가 없습니다. 이름 뒤의 글자와 숫자를 확인해 보세요. 맞다면 그 워크스페이스의 컴퓨터를 업데이트해야 할 수 있습니다."
   ],
   "no_other_device_can_approve_now": [
     "No other device can approve it right now.",
@@ -1052,7 +1052,7 @@
     "{sends} 보내지 못했습니다: {why}"
   ],
   "no_server_leads_to_it": [
-    "{network}'s computer didn't answer. No server leads to this network, so it opens only by a direct connection, on the same Wi-Fi or private network as that computer and while it is on.",
+    "{network}'s computer didn't answer. No server leads to this workspace, so it opens only by a direct connection, on the same Wi-Fi or private network as that computer and while it is on.",
     "{network}의 컴퓨터가 응답하지 않습니다. 연결을 중개하는 서버가 없어 직접 연결해야 합니다. 컴퓨터가 켜져 있는지 확인하고 같은 Wi-Fi나 사설 네트워크에서 여세요."
   ],
   "no_thread_to_load_view": [
@@ -1076,20 +1076,20 @@
     "본인 확인이 되지 않아 아무 작업도 하지 않았습니다."
   ],
   "node": [
-    "the node",
-    "이 노드"
+    "the computer",
+    "이 컴퓨터"
   ],
   "node_address": [
     "Computer address",
     "컴퓨터 주소"
   ],
   "node_does_not_have_this": [
-    "The node does not have this screen yet",
-    "노드에 아직 이 화면이 없습니다"
+    "The computer does not have this screen yet",
+    "컴퓨터에 아직 이 화면이 없습니다"
   ],
   "node_does_not_hold_these": [
-    "The node does not hold these bytes yet.",
-    "노드에 아직 이 데이터가 없습니다."
+    "The computer does not hold these bytes yet.",
+    "컴퓨터에 아직 이 데이터가 없습니다."
   ],
   "node_example_com": [
     "team.example.com",
@@ -1104,20 +1104,20 @@
     "이 컴퓨터에서 Ducktape가 아직 백그라운드로 실행되지 않았습니다"
   ],
   "nodes_answer_left_this_programs": [
-    "the node's answer left this program's code out",
-    "노드의 답에 이 프로그램의 코드가 빠져 있었습니다"
+    "the computer's answer left this program's code out",
+    "컴퓨터의 답에 이 프로그램의 코드가 빠져 있었습니다"
   ],
   "nodes_key_was_not_copied": [
-    "The node's key was not copied: {why}",
-    "노드 키의 사본을 저장하지 못했습니다: {why}"
+    "The computer's key was not copied: {why}",
+    "컴퓨터 키의 사본을 저장하지 못했습니다: {why}"
   ],
   "not_brought_back_because": [
     "Not brought back: {why}",
-    "노드 관리 전환 실패 원인: {why}"
+    "워크스페이스 관리 전환 실패 원인: {why}"
   ],
   "not_connected_to_node_yet": [
-    "not connected to a node yet",
-    "아직 노드에 연결되지 않았습니다"
+    "not connected to a computer yet",
+    "아직 컴퓨터에 연결되지 않았습니다"
   ],
   "not_fetched_because": [
     "Not fetched: {why}",
@@ -1200,8 +1200,8 @@
     "열기"
   ],
   "open_a_network_to_choose": [
-    "Open a network you have an account on, and you can choose it here.",
-    "계정이 있는 네트워크를 열면 여기서 고를 수 있습니다."
+    "Open a workspace you have an account on, and you can choose it here.",
+    "계정이 있는 워크스페이스를 열면 여기서 고를 수 있습니다."
   ],
   "open_address_on_new_device": [
     "Phone: point the camera at this, or scan it in Ducktape. Computer: open the address in a browser or in Ducktape. There, choose to add it from another device.",
@@ -1236,12 +1236,12 @@
     "작업"
   ],
   "origin_is_node_of_reached": [
-    "{origin} is a node of {reached}, not of {bound}.",
-    "{origin, particle, 은/는} {bound, particle, 이/가} 아니라 {reached}의 노드입니다."
+    "The computer at {origin} runs {reached}, not {bound}.",
+    "{origin}의 컴퓨터는 {bound, particle, 이/가} 아니라 {reached, particle, 을/를} 실행합니다."
   ],
   "other_computers_run_than_ones": [
     "Other computers run {network} than the ones this {device} knows, so nothing was opened. Ask someone on {network}. If all of its computers were replaced, forget {network} on this {device}, then open a new invite link from them.",
-    "{network} 네트워크를 운영하는 컴퓨터가 이 {device}에 저장된 정보와 달라 연결하지 않았습니다. {network} 구성원에게 확인하세요. 컴퓨터가 모두 교체됐다면 이 {device}의 목록에서 {network} 네트워크를 지운 뒤 그 구성원에게 새 초대 링크를 받아 여세요."
+    "{network} 워크스페이스를 운영하는 컴퓨터가 이 {device}에 저장된 정보와 달라 연결하지 않았습니다. {network} 구성원에게 확인하세요. 컴퓨터가 모두 교체됐다면 이 {device}의 목록에서 {network} 워크스페이스를 지운 뒤 그 구성원에게 새 초대 링크를 받아 여세요."
   ],
   "others_check_too": [
     "{others} checks, too. Turning it off takes {check} once.",
@@ -1316,8 +1316,8 @@
     "{program}에서 링크의 그 부분을 열 수 없습니다."
   ],
   "program_gets_a_signed_invite": [
-    "This program will get a signed invite. Whoever uses it can add a computer that keeps a copy of the entire network.",
-    "이 프로그램에 서명한 초대장을 건넵니다. 초대장을 받은 사람은 누구나 네트워크 전체를 복사해 보관하는 컴퓨터를 추가할 수 있습니다."
+    "This program will get a signed invite. Whoever uses it can add a computer that keeps a copy of the entire workspace.",
+    "이 프로그램에 서명한 초대장을 건넵니다. 초대장을 받은 사람은 누구나 워크스페이스 전체를 복사해 보관하는 컴퓨터를 추가할 수 있습니다."
   ],
   "program_gets_what_is_in_it": [
     "{program} gets what is in it, this once. It asks again the next time.",
@@ -1352,8 +1352,8 @@
     "링크의 QR 코드"
   ],
   "read_of_networks_programs_stopped": [
-    "the read of the network's programs stopped",
-    "네트워크의 프로그램을 읽다가 멈췄습니다"
+    "the read of the workspace's programs stopped",
+    "워크스페이스의 프로그램을 읽다가 멈췄습니다"
   ],
   "read_only": [
     "Read only",
@@ -1445,7 +1445,7 @@
   ],
   "self_improving_workspace": [
     "Self-improving workspace",
-    "팀과 함께 발전하는 작업 공간"
+    "팀과 함께 발전하는 워크스페이스"
   ],
   "send": [
     "Send",
@@ -1520,8 +1520,8 @@
     "{shown}: 화면의 매니페스트를 읽지 못했습니다"
   ],
   "sign_an_invite_for_a_full_node": [
-    "Sign an invite for a full node?",
-    "풀 노드 초대장에 서명할까요?"
+    "Sign an invite to keep a full copy?",
+    "전체 사본을 보관할 컴퓨터의 초대장에 서명할까요?"
   ],
   "sign_in_did_not_come": [
     "The sign-in did not come back to this computer: {error}",
@@ -1576,8 +1576,8 @@
     "시작하는 중"
   ],
   "starting_network_s_node": [
-    "Starting {network}'s node",
-    "{network} 노드를 시작하는 중"
+    "Starting {network} on this computer",
+    "이 컴퓨터에서 {network} 시작 중"
   ],
   "starting_node_on_this_computer": [
     "Starting Ducktape in the background on this computer",
@@ -1644,12 +1644,12 @@
     "그 인증기에는 이미 이 계정의 패스키가 있습니다."
   ],
   "that_invite_did_not_let_this_device_in": [
-    "That invite didn't let this {device} in. An invite that was already used, was withdrawn or ran out no longer works: ask someone on the network for a new one, or add this {device} from a device that's already signed in.",
-    "이 초대장으로는 이 {device}에서 들어갈 수 없습니다. 이미 사용했거나, 철회됐거나, 기간이 지난 초대장은 쓸 수 없습니다. 네트워크 구성원에게 새 초대장을 받거나, 이미 로그인한 기기에서 이 {device}도 추가하세요."
+    "That invite didn't let this {device} in. An invite that was already used, was withdrawn or ran out no longer works: ask someone on the workspace for a new one, or add this {device} from a device that's already signed in.",
+    "이 초대장으로는 이 {device}에서 들어갈 수 없습니다. 이미 사용했거나, 철회됐거나, 기간이 지난 초대장은 쓸 수 없습니다. 워크스페이스 구성원에게 새 초대장을 받거나, 이미 로그인한 기기에서 이 {device}도 추가하세요."
   ],
   "that_passkey_belongs_to_another": [
-    "That passkey belongs to another network. Choose one for {network}.",
-    "다른 네트워크의 패스키입니다. {network}의 패스키를 고르세요."
+    "That passkey belongs to another workspace. Choose one for {network}.",
+    "다른 워크스페이스의 패스키입니다. {network}의 패스키를 고르세요."
   ],
   "that_passkey_doesnt_approve": [
     "That passkey isn’t one that approves as you. Choose the one you made for this account.",
@@ -1701,7 +1701,7 @@
   ],
   "these_words_open_old_messages": [
     "These words open old messages, and this link alone doesn't show that it leads to the {network} they are from. Open an invite link from someone on {network}, then type the words again.",
-    "이 복구 단어로 이전 메시지를 열 수 있지만 이 링크만으로는 메시지가 저장된 {network} 네트워크인지 확인할 수 없습니다. {network} 구성원에게 초대 링크를 받아 연 뒤 복구 단어를 다시 입력하세요."
+    "이 복구 단어로 이전 메시지를 열 수 있지만 이 링크만으로는 메시지가 저장된 {network} 워크스페이스인지 확인할 수 없습니다. {network} 구성원에게 초대 링크를 받아 연 뒤 복구 단어를 다시 입력하세요."
   ],
   "these_words_words_dont_belong": [
     "These {words, number} words don't belong together. Compare them with your paper: one may be wrong or out of order.",
@@ -1728,8 +1728,8 @@
     "이 앱은 이 컴퓨터에서 워크스페이스를 관리하지 않습니다."
   ],
   "this_app_runs_no_node": [
-    "This app runs no node on this computer.",
-    "이 앱은 이 컴퓨터에서 노드를 실행하지 않습니다."
+    "This app runs no workspace on this computer.",
+    "이 앱은 이 컴퓨터에서 워크스페이스를 실행하지 않습니다."
   ],
   "this_browser_may_clear_this": [
     "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down recovery words next.",
@@ -1780,8 +1780,8 @@
     "이 기기에서 {label} 키 제거에 동의할까요?"
   ],
   "this_device_already_knows_another": [
-    "This device already knows another network as {chain}. It can't tell the two apart, so it won't connect to this one.",
-    "이 기기에 이미 {chain} 이름의 다른 네트워크가 있습니다. 두 네트워크를 구분할 수 없어 연결하지 않습니다."
+    "This device already knows another workspace as {chain}. It can't tell the two apart, so it won't connect to this one.",
+    "이 기기에 이미 {chain} 이름의 다른 워크스페이스가 있습니다. 두 워크스페이스를 구분할 수 없어 연결하지 않습니다."
   ],
   "this_device_approves_as_you_now": [
     "This device approves as you now.",
@@ -1816,8 +1816,8 @@
     "이 기기에서 본인 확인에 실패했습니다. {why}"
   ],
   "this_device_could_not_start": [
-    "This device could not start reaching nodes from anywhere: {why}",
-    "이 기기가 어디서나 노드에 연결하는 기능을 시작하지 못했습니다: {why}"
+    "This device couldn’t set up remote access to workspace computers: {why}",
+    "이 기기가 어디서나 컴퓨터에 연결하는 기능을 시작하지 못했습니다: {why}"
   ],
   "this_device_has_no_key": [
     "This device has no key store, so it keeps no secret.",
@@ -1828,8 +1828,8 @@
     "이 {device}에서 {who}까지 연결됐지만 그 연결로 답이 오지 않았습니다: {why}."
   ],
   "this_device_is_not_signed_in_there": [
-    "This {device} isn't signed in to this network. To get in, ask someone on the network for an invite, or add this {device} from a device that's already signed in.",
-    "이 {device}에서는 이 네트워크에 로그인되어 있지 않습니다. 들어가려면 네트워크 구성원에게 초대장을 받거나, 이미 로그인한 기기에서 이 {device}도 추가하세요."
+    "This {device} isn't signed in to this workspace. To get in, ask someone on the workspace for an invite, or add this {device} from a device that's already signed in.",
+    "이 {device}에서는 이 워크스페이스에 로그인되어 있지 않습니다. 들어가려면 워크스페이스 구성원에게 초대장을 받거나, 이미 로그인한 기기에서 이 {device}도 추가하세요."
   ],
   "this_device_is_offline": [
     "this device is offline",
@@ -1860,8 +1860,8 @@
     "이 기기에 {network} 워크스페이스를 만들 때 쓴 계정 키가 없어 계속할 수 없습니다. 저장한 설정을 지우고 다시 시작하세요."
   ],
   "this_device_s_network_or": [
-    "This {device}'s network or the node's may not allow one.",
-    "이 {device}의 네트워크나 노드의 네트워크가 직접 연결을 막고 있을 수 있습니다."
+    "This {device}'s network or the computer's may not allow one.",
+    "이 {device}의 네트워크나 컴퓨터의 네트워크가 직접 연결을 막고 있을 수 있습니다."
   ],
   "this_device_will_be_signed": [
     "This device will be signed out.",
@@ -1897,19 +1897,19 @@
   ],
   "this_isnt_network_your_account": [
     "This isn't the {network} your account knows: other computers run it. Nothing of yours was opened. Ask someone on {network} for an invite link.",
-    "운영 컴퓨터가 달라 이 계정으로 사용하던 {network} 네트워크가 아닙니다. 계정의 데이터는 열지 않았습니다. {network} 구성원에게 초대 링크를 받으세요."
+    "운영 컴퓨터가 달라 이 계정으로 사용하던 {network} 워크스페이스가 아닙니다. 계정의 데이터는 열지 않았습니다. {network} 구성원에게 초대 링크를 받으세요."
   ],
   "this_link_adds_a_computer": [
-    "This link adds a computer to a network and opens nothing here. Ask someone on the network for an invite.",
-    "컴퓨터를 추가하는 링크라 여기서 열 수 없습니다. 네트워크 구성원에게 초대 링크를 받으세요."
+    "This link adds a computer to a workspace and opens nothing here. Ask someone on the workspace for an invite.",
+    "컴퓨터를 추가하는 링크라 여기서 열 수 없습니다. 워크스페이스 구성원에게 초대 링크를 받으세요."
   ],
   "this_link_is_not_one": [
     "This link is not one this app opens.",
     "이 앱이 여는 링크가 아닙니다."
   ],
   "this_link_now_leads_to": [
-    "This link now leads to a different network, not the {network} this {device} knows. Nothing was opened.",
-    "이 링크는 현재 이 {device}에서 사용하는 네트워크({network})가 아닌 다른 네트워크로 연결돼 열지 않았습니다."
+    "This link now leads to a different workspace, not the {network} this {device} knows. Nothing was opened.",
+    "이 링크는 현재 이 {device}에서 사용하는 워크스페이스({network})가 아닌 다른 워크스페이스로 연결돼 열지 않았습니다."
   ],
   "this_link_was_cut_short": [
     "This link was cut short or changed on its way. Copy the whole link, then open it again.",
@@ -1920,64 +1920,64 @@
     "이 링크는 이 앱의 더 새로운 버전에서 만들었습니다. 앱을 업데이트한 뒤 다시 열어 주세요."
   ],
   "this_network_cant_be_reached": [
-    "This network can't be reached right now.",
-    "지금 이 네트워크에 연결할 수 없습니다."
+    "This workspace can't be reached right now.",
+    "지금 이 워크스페이스에 연결할 수 없습니다."
   ],
   "this_network_changed_this_screen": [
-    "This network changed this screen, so the people who make Ducktape can't mend it. Copy it for whoever runs this network.",
-    "이 네트워크가 고쳐서 쓰는 화면이라 Ducktape를 만드는 사람들은 손볼 수 없습니다. 복사해서 이 네트워크를 운영하는 사람에게 전해 주세요."
+    "This workspace changed this screen, so the people who make Ducktape can't mend it. Copy it for whoever runs this workspace.",
+    "이 워크스페이스가 고쳐서 쓰는 화면이라 Ducktape를 만드는 사람들은 손볼 수 없습니다. 복사해서 이 워크스페이스를 운영하는 사람에게 전해 주세요."
   ],
   "this_network_checks_nobody": [
-    "This network can’t ask for a check before you approve yet.",
-    "이 네트워크는 아직 승인할 때 본인 확인을 요구할 수 없습니다."
+    "This workspace can’t ask for a check before you approve yet.",
+    "이 워크스페이스는 아직 승인할 때 본인 확인을 요구할 수 없습니다."
   ],
   "this_network_didnt_answer_properly": [
-    "This network didn't answer properly.",
-    "이 네트워크가 제대로 답하지 않았습니다."
+    "This workspace didn't answer properly.",
+    "이 워크스페이스가 제대로 답하지 않았습니다."
   ],
   "this_network_does_not_list": [
-    "This network does not list this screen",
-    "이 네트워크의 목록에 없는 화면입니다"
+    "This workspace does not list this screen",
+    "이 워크스페이스의 목록에 없는 화면입니다"
   ],
   "this_network_does_not_show": [
-    "This network doesn't show that at this address.",
-    "이 네트워크는 이 주소에서 그 내용을 보여 주지 않습니다."
+    "This workspace doesn't show that at this address.",
+    "이 워크스페이스는 이 주소에서 그 내용을 보여 주지 않습니다."
   ],
   "this_network_has_no_account": [
     "No account in this workspace matches your key. Discard the saved setup to start over.",
     "이 워크스페이스에 내 키와 일치하는 계정이 없습니다. 저장한 설정을 지우고 다시 시작하세요."
   ],
   "this_network_names_no_server": [
-    "No server leads to this network, and this {device} doesn't know where its computer is. Ask someone on the network for a new invite, and open it on the same Wi-Fi or private network as that computer.",
-    "연결을 중개하는 서버가 없고 이 {device}에 해당 컴퓨터의 위치 정보도 없습니다. 네트워크 구성원에게 초대장을 새로 받아 해당 컴퓨터와 같은 Wi-Fi나 사설 네트워크에서 여세요."
+    "No server leads to this workspace, and this {device} doesn't know where its computer is. Ask someone on the workspace for a new invite, and open it on the same Wi-Fi or private network as that computer.",
+    "연결을 중개하는 서버가 없고 이 {device}에 해당 컴퓨터의 위치 정보도 없습니다. 워크스페이스 구성원에게 초대장을 새로 받아 해당 컴퓨터와 같은 Wi-Fi나 사설 네트워크에서 여세요."
   ],
   "this_network_no_longer_runs": [
-    "This network no longer runs {name}.",
-    "이 네트워크에서는 더 이상 {name, particle, 을/를} 실행하지 않습니다."
+    "This workspace no longer runs {name}.",
+    "이 워크스페이스에서는 더 이상 {name, particle, 을/를} 실행하지 않습니다."
   ],
   "this_networks_answer_did_not": [
-    "This network's answer did not come back.",
-    "이 네트워크에서 답이 오지 않았습니다."
+    "This workspace's answer did not come back.",
+    "이 워크스페이스에서 답이 오지 않았습니다."
   ],
   "this_networks_key_asks_you": [
-    "This network's key asks you before it opens. Open the network to answer.",
-    "이 네트워크의 키를 열려면 확인이 필요합니다. 네트워크를 열고 요청을 확인하세요."
+    "This workspace's key asks you before it opens. Open the workspace to answer.",
+    "이 워크스페이스의 키를 열려면 확인이 필요합니다. 워크스페이스를 열고 요청을 확인하세요."
   ],
   "this_networks_roster_does_not": [
-    "this network's roster does not list {program}",
-    "이 네트워크의 목록에 {program, particle, 이/가} 없습니다"
+    "this workspace's roster does not list {program}",
+    "이 워크스페이스의 목록에 {program, particle, 이/가} 없습니다"
   ],
   "this_node_now_runs_another": [
-    "This node now runs another network. Connect to it again.",
-    "이 노드는 이제 다른 네트워크의 노드입니다. 다시 연결하세요."
+    "This computer now runs another workspace. Connect to it again.",
+    "이 컴퓨터는 이제 다른 워크스페이스를 실행합니다. 다시 연결하세요."
   ],
   "this_page_could_not_be": [
     "This page could not be opened.",
     "이 페이지를 열 수 없습니다."
   ],
   "this_page_opens_by_itself": [
-    "This network can't be reached right now. This page opens by itself once it can.",
-    "현재 네트워크에 연결할 수 없습니다. 다시 연결되면 이 페이지가 자동으로 열립니다."
+    "This workspace can't be reached right now. This page opens by itself once it can.",
+    "현재 워크스페이스에 연결할 수 없습니다. 다시 연결되면 이 페이지가 자동으로 열립니다."
   ],
   "this_request_goes_there": [
     "This request goes there.",
@@ -2004,8 +2004,8 @@
     "이 기기"
   ],
   "this_view_runs_path_from": [
-    "This view runs {path} from DUCKTAPE_VIEWS_DIR, not this network's code.",
-    "이 화면은 네트워크의 코드가 아니라 DUCKTAPE_VIEWS_DIR의 {path}에서 실행 중입니다."
+    "This view runs {path} from DUCKTAPE_VIEWS_DIR, not this workspace's code.",
+    "이 화면은 워크스페이스의 코드가 아니라 DUCKTAPE_VIEWS_DIR의 {path}에서 실행 중입니다."
   ],
   "this_view_was_built_at": [
     "this view was built at wire level {built} ({id}); this app reads level {read}",
@@ -2016,8 +2016,8 @@
     "복사되지 않았습니다. 복사를 다시 눌러 주세요."
   ],
   "this_window_is_on_no": [
-    "This window is on no network, so it plays no one.",
-    "이 창은 네트워크에 연결되어 있지 않아 다른 사람의 영상과 음성이 나오지 않습니다."
+    "This window isn’t connected to a workspace, so it can’t play anyone’s audio or video.",
+    "이 창은 워크스페이스에 연결되어 있지 않아 다른 사람의 영상과 음성이 나오지 않습니다."
   ],
   "this_window_reads_no_files": [
     "This window reads no files.",
@@ -2164,16 +2164,16 @@
     "새 버전으로 바꾸는 중"
   ],
   "updating_network_s_node": [
-    "Updating {network}'s node",
-    "{network} 노드를 새 버전으로 바꾸는 중"
+    "Updating {network} on this computer",
+    "이 컴퓨터에서 {network} 업데이트 중"
   ],
   "valid_for": [
     "Valid for",
     "유효 기간"
   ],
   "validator": [
-    "Validator",
-    "검증 노드"
+    "Server",
+    "서버"
   ],
   "view_passed_its_memory": [
     "this screen is past the device's program memory setting",
@@ -2192,8 +2192,8 @@
     "음성을 재생하지 못합니다: {why}"
   ],
   "what_arrived_is_not_what": [
-    "What arrived is not what this network lists",
-    "받은 내용이 네트워크에 등록된 내용과 다릅니다"
+    "What arrived is not what this workspace lists",
+    "받은 내용이 워크스페이스에 등록된 내용과 다릅니다"
   ],
   "what_asks_as_you_approve": [
     "Also when you vote, invite somebody, hand over what is yours, or change your devices, agents or apps. It counts on all your devices.",
@@ -2276,8 +2276,8 @@
     "왜요?"
   ],
   "with_copy_computers_that_remain": [
-    "With the copy, the computers that remain can carry the network on, even if the one it started on is lost.",
-    "처음 만든 컴퓨터를 잃어도, 사본이 있으면 남은 컴퓨터에서 네트워크를 이어 갈 수 있습니다."
+    "With the copy, the computers that remain can carry the workspace on, even if the one it started on is lost.",
+    "처음 만든 컴퓨터를 잃어도, 사본이 있으면 남은 컴퓨터에서 워크스페이스를 이어 갈 수 있습니다."
   ],
   "word_number": [
     "Word {number}",
@@ -2364,8 +2364,8 @@
     "대화와 파일은 팀의 컴퓨터에 남습니다. 대화방 하나로 시작해 원하는 만큼 확장하세요."
   ],
   "your_computers_can_approve_now": [
-    "Your computers can approve changes to this network for you now. With this on they can’t: each change waits for you, or for whoever you let approve it as you.",
-    "현재는 내 컴퓨터가 네트워크 변경을 대신 승인할 수 있습니다. 이 설정을 켜면 컴퓨터의 자동 승인이 중단되고, 변경할 때마다 직접 승인하거나 위임받은 계정이 승인해야 합니다."
+    "Your computers can approve changes to this workspace for you now. With this on they can’t: each change waits for you, or for whoever you let approve it as you.",
+    "현재는 내 컴퓨터가 워크스페이스 변경을 대신 승인할 수 있습니다. 이 설정을 켜면 컴퓨터의 자동 승인이 중단되고, 변경할 때마다 직접 승인하거나 위임받은 계정이 승인해야 합니다."
   ],
   "your_face_failing_asks_for": [
     "If your face isn’t recognized, it asks for the {passcode}.",

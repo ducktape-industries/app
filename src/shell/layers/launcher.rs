@@ -65,7 +65,12 @@ fn sides(window: &Window) -> f32 {
 type Back = (&'static str, Words, Box<dyn Fn(&mut App)>);
 
 fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Stateful<Div> {
-    let path = [walk::Phase::Names, walk::Phase::Making, walk::Phase::Desk];
+    let path = [
+        walk::Phase::Workspace,
+        walk::Phase::Profile,
+        walk::Phase::Making,
+        walk::Phase::Desk,
+    ];
     let at = path.iter().position(|phase| *phase == walked.at);
     let at = at.unwrap_or_default();
     let phases = path.iter().enumerate().map(|(nth, phase)| {
@@ -376,7 +381,7 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     asked: Option<u64>,
-    asks_names: bool,
+    name_step: Option<walk::Phase>,
     choices: founding::Choices,
     arranging: bool,
     _subscriptions: [Subscription; 8],
@@ -430,8 +435,7 @@ impl LauncherLayer {
                 .update(cx, |founding, cx| founding.clear_error(cx));
             cx.notify();
         };
-        let unentered = |_: &mut Self, _: &mut Context<Self>| {};
-        let confirm = |this: &mut Self, cx: &mut Context<Self>| this.enter_names(cx);
+        let next = |this: &mut Self, cx: &mut Context<Self>| this.enter_workspace(cx);
         let answered = |field: fn(&Fields) -> &NativeInput| {
             move |this: &mut Self, cx: &mut Context<Self>| {
                 let text = field(&this.fields).state.read(cx).value().to_string();
@@ -475,7 +479,7 @@ impl LauncherLayer {
                 say!(t, address_node_printed),
                 false,
                 founding_typed,
-                confirm,
+                next,
                 window,
                 cx,
             ),
@@ -483,7 +487,7 @@ impl LauncherLayer {
                 Words::as_is("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"),
                 false,
                 founding_typed,
-                unentered,
+                next,
                 window,
                 cx,
             ),
@@ -491,7 +495,7 @@ impl LauncherLayer {
                 Words::default(),
                 false,
                 founding_typed,
-                confirm,
+                next,
                 window,
                 cx,
             ),
@@ -499,7 +503,7 @@ impl LauncherLayer {
                 Words::default(),
                 false,
                 founding_typed,
-                confirm,
+                |this, cx| this.enter_profile(cx),
                 window,
                 cx,
             ),
@@ -582,12 +586,13 @@ impl LauncherLayer {
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             asked: None,
-            asks_names: false,
+            name_step: None,
             choices: founding::Choices::new(cx),
             arranging: false,
             _subscriptions: subscriptions,
         };
         this.draw_figure(cx);
+        this.names_moved(window, cx);
         this
     }
 
@@ -702,11 +707,26 @@ impl LauncherLayer {
 
     fn names_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let founds = *self.screen.read(cx).get() == Screen::Founding;
-        let asks = founds && walk::asks_names(self.founding.read(cx).get());
-        let asked = std::mem::replace(&mut self.asks_names, asks);
-        let comes_up = asks && !asked;
-        if comes_up {
-            self.fields.network_name.focus(window, cx);
+        let state = self.founding.read(cx).get();
+        let asks = founds && state.stage != Stage::Closed && state.asks_names();
+        let step = asks.then(|| walk::shown(state).at);
+        let before = std::mem::replace(&mut self.name_step, step);
+        if before == step {
+            return;
+        }
+        let fields = &self.fields;
+        let first = before.is_none() && step.is_some();
+        let blank = fields.founder_name.state.read(cx).value().is_empty();
+        if first & blank {
+            let name = self.known.read(cx).get().name_in_common();
+            if let Some(name) = name {
+                fields.founder_name.set(name.to_owned(), window, cx);
+            }
+        }
+        match step {
+            Some(walk::Phase::Workspace) => fields.network_name.focus(window, cx),
+            Some(walk::Phase::Profile) => fields.founder_name.focus(window, cx),
+            _ => {}
         }
     }
 

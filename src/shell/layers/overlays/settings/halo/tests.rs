@@ -228,7 +228,7 @@ fn a_halo_the_computers_own_node_runs_has_no_switch_and_no_log_here(cx: &mut Tes
         run: HaloRun::Off,
         ..runs()
     };
-    let runs_it = "This computer's testpond node runs it, also while the app is closed.";
+    let runs_it = "It runs with testpond on this computer, even when the app is closed.";
     let whole = [&[TITLE, "Running", runs_it][..], &PAGE].concat();
     assert_eq!(shown.says(on(by_node(NodeHalo::Runs))), all(&whole));
     let unlisted = HaloState {

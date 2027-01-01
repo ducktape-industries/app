@@ -487,7 +487,7 @@ pub(super) fn file_of(
     if connection.chain.is_empty() {
         return Err(wire::Error::new(
             methods::refusal::NOT_CONNECTED,
-            "not connected to a network",
+            "not connected to a workspace",
         ));
     }
     let store = device_store();

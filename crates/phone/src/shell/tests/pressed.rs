@@ -239,7 +239,7 @@ fn manage_networks_lands_on_the_networks(cx: &mut TestAppContext) {
     let _folder = keeps_a_log(&root, cx);
     short(cx);
     taps("tab/account", cx);
-    let top = |cx: &mut VisualTestContext| cx.debug_bounds(THERES).expect("no Networks").top();
+    let top = |cx: &mut VisualTestContext| cx.debug_bounds(THERES).expect("no Workspaces").top();
     let before = top(cx);
     taps("tab/home", cx);
     taps("home/networks", cx);
@@ -247,9 +247,9 @@ fn manage_networks_lands_on_the_networks(cx: &mut TestAppContext) {
     let lands = top(cx);
     assert!(
         before > px(240.),
-        "Networks is in sight unasked, at {before}"
+        "Workspaces is in sight unasked, at {before}"
     );
-    assert!(lands > px(0.) && lands < px(200.), "Networks at {lands}");
+    assert!(lands > px(0.) && lands < px(200.), "Workspaces at {lands}");
     whole(cx);
 }
 
@@ -323,7 +323,10 @@ fn a_node_that_refused_is_asked_again_from_the_main_view(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn the_alert_of_another_networks_link_leads_to_adding_it(cx: &mut TestAppContext) {
     let (root, _, cx) = connected(cx);
-    let (title, line) = (Phrase::as_is("Another network"), Phrase::as_is("Add far."));
+    let (title, line) = (
+        Phrase::as_is("Another workspace"),
+        Phrase::as_is("Add far."),
+    );
     root.update(cx, |root, cx| root.alert(title, line, cx));
     run_out(cx);
     click("alert/add", cx);
@@ -338,7 +341,7 @@ fn a_phone_that_only_reads_offers_no_network_to_add_or_manage(cx: &mut TestAppCo
     let shown = |id: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(id).is_some();
     for reads_only in [false, true] {
         reads_only_for_test(reads_only);
-        let (title, line) = (Phrase::as_is("Another network"), Phrase::as_is("Far."));
+        let (title, line) = (Phrase::as_is("Another workspace"), Phrase::as_is("Far."));
         root.update(cx, |root, cx| root.alert(title, line, cx));
         run_out(cx);
         assert_eq!(shown("alert/add", cx), !reads_only);

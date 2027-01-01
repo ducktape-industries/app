@@ -2024,7 +2024,7 @@ fn a_frame_says_why_its_view_stopped_and_stands_still_while_it_is_asked_for_agai
     use super::super::standin::Standin;
     use gpui_kit::test::TestWindowExt as _;
     const PARENT: &str = "frames-stop-parent";
-    const WHY: &str = "The node does not have this screen yet: Try again in a moment.";
+    const WHY: &str = "The computer does not have this screen yet: Try again in a moment.";
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let page = page_framing_over_a_row("frames-stop-child");
@@ -2060,7 +2060,7 @@ fn a_frame_says_why_its_view_stopped_and_stands_still_while_it_is_asked_for_agai
     super::super::tests::wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(..)));
     assert_eq!(
         stop_said(&mut native).as_deref(),
-        Some("Couldn't open this yet: It opens by itself once the network connects."),
+        Some("Couldn't open this yet: It opens by itself once the workspace connects."),
         "the press asked for the view, and here no node answers"
     );
     assert_eq!(retry_drawn(&mut native), None, "nobody has to ask again");

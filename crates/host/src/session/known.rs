@@ -213,6 +213,20 @@ impl KnownState {
             .collect()
     }
 
+    pub fn name_in_common(&self) -> Option<&str> {
+        let mut names = self
+            .networks
+            .iter()
+            .filter(|record| {
+                record.signed_in && record.account.is_some() && !record.without_account
+            })
+            .filter_map(|record| record.holder.as_ref())
+            .map(|holder| holder.name.trim())
+            .filter(|name| !name.is_empty());
+        let first = names.next()?;
+        names.all(|name| name == first).then_some(first)
+    }
+
     pub fn account_of(&self, chain: &str, key: &str) -> Option<(u64, String)> {
         let record = self.of_chain(chain)?;
         let holder = (record.holder.as_ref()).filter(|holder| holder.key == key)?;

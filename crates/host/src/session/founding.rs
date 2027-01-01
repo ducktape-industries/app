@@ -57,12 +57,35 @@ pub fn courses(state: &FoundingState) -> Vec<Course> {
 pub struct FoundingState {
     pub stage: Stage,
     pub place: NodeAt,
+    pub profile: bool,
     pub here: bool,
     pub busy: bool,
     pub error: Phrase,
     pub network: String,
     pub asking: bool,
     pub node: Found,
+}
+
+impl FoundingState {
+    pub fn asks_names(&self) -> bool {
+        match &self.stage {
+            Stage::Closed | Stage::Names => true,
+            Stage::Attached(attached) => {
+                let asked = matches!(self.stage.waiting(), Some(Waiting::Details { .. }));
+                let available = attached.stopped.is_none() && attached.refused.is_none();
+                asked && available && !self.busy
+            }
+            Stage::Installing(_) | Stage::Opening(_) => false,
+        }
+    }
+
+    fn takes_names(&self) -> bool {
+        self.asks_names() && self.stage != Stage::Closed && !self.busy
+    }
+
+    fn elsewhere(&self) -> bool {
+        self.stage == Stage::Names && self.place == NodeAt::Elsewhere
+    }
 }
 
 /// A founding that is over, its desk opening: what its founder is owed a word on goes by where the node runs.
@@ -244,6 +267,7 @@ impl Founding {
         self.edit(
             |state| {
                 state.stage = stage;
+                state.profile = false;
                 state.busy = false;
                 state.error.clear();
             },
@@ -327,6 +351,7 @@ impl Founding {
             return;
         }
         match course {
+            Course::Back if self.state.profile => {}
             Course::Back => self.leave(cx),
             Course::Leave => self.step_out(cx),
             Course::TryAgain => self.try_again(cx),
@@ -459,6 +484,9 @@ impl Founding {
     }
 
     pub fn pick_place(&mut self, place: NodeAt, cx: &mut Context<Self>) {
+        if self.state.profile {
+            return;
+        }
         self.edit(
             |state| {
                 state.place = place;
@@ -468,30 +496,59 @@ impl Founding {
         );
     }
 
+    fn check_place(&mut self, endpoint: &str, code: &str, cx: &mut Context<Self>) -> bool {
+        if !self.state.elsewhere() {
+            return true;
+        }
+        if let Err(error) = node_at(endpoint, code) {
+            self.fail(error, cx);
+            return false;
+        }
+        true
+    }
+
+    pub fn ask_profile(&mut self, [network, endpoint, code]: [String; 3], cx: &mut Context<Self>) {
+        let next = self.state.takes_names() && !self.state.profile;
+        if !next {
+            return;
+        }
+        if let Err(error) = founding::workspace_name(&network) {
+            return self.fail(error.said(), cx);
+        }
+        if self.check_place(&endpoint, &code, cx) {
+            self.edit(
+                |state| {
+                    state.error.clear();
+                    state.profile = true;
+                },
+                cx,
+            );
+        }
+    }
+
+    pub fn back_to_workspace(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.profile = false, cx);
+    }
+
     pub fn confirm(
         &mut self,
         [network, name, endpoint, code]: [String; 4],
         cx: &mut Context<Self>,
     ) {
-        if self.state.busy {
-            return;
-        }
-        let attached = self
-            .waiting()
-            .is_some_and(|waiting| matches!(waiting, Waiting::Details { .. }));
-        let accepts = attached || self.state.stage == Stage::Names;
-        if !accepts {
+        let start = self.state.takes_names() && self.state.profile;
+        if !start {
             return;
         }
         let named = match founding::named(&network, &name) {
             Ok(named) => named,
             Err(error) => return self.fail(error.said(), cx),
         };
-        let elsewhere = !attached && self.state.place == NodeAt::Elsewhere;
-        let reached = elsewhere.then(|| node_at(&endpoint, &code)).transpose();
-        if let Err(error) = reached {
-            return self.fail(error, cx);
+        if !self.check_place(&endpoint, &code, cx) {
+            return self.back_to_workspace(cx);
         }
+        let attached = matches!(self.state.stage, Stage::Attached(_));
+        let elsewhere = self.state.elsewhere();
+        self.back_to_workspace(cx);
         let network = named.network.clone();
         self.named = Some(named);
         self.names_sent = false;
@@ -858,6 +915,7 @@ impl Founding {
         if !attached.accept(setup) {
             return self.follow(cx);
         }
+        self.state.profile = false;
         self.catch_page(cx);
         if pressed {
             self.open_page(cx);

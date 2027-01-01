@@ -111,9 +111,13 @@ const MENUS: [(Overlay, Role, &str); 4] = [
     (
         Overlay::Menu(Popover::NetworkTile(1)),
         Role::Menu,
-        "Network",
+        "Workspace",
     ),
-    (Overlay::Menu(Popover::Node), Role::Dialog, "Node status"),
+    (
+        Overlay::Menu(Popover::Node),
+        Role::Dialog,
+        "Computer status",
+    ),
     (Overlay::Menu(Popover::Account), Role::Dialog, "Account"),
     (
         Overlay::Menu(Popover::Notifications),
@@ -177,7 +181,7 @@ fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
             draw(window, cx);
             crate::shell::layers::tests::natives("shell", window, cx)
         });
-        let bar = find(&nodes, "Navigation", "Networks and programs");
+        let bar = find(&nodes, "Navigation", "Workspaces and programs");
         let at = |n: usize| bar["bounds"][n].as_f64().unwrap() as f32;
         native.simulate_click(
             gpui_kit::point(px(at(0) + 3.), px((at(1) + at(3)) / 2.)),
@@ -687,7 +691,7 @@ fn a_key_answers_no_question_another_window_may_lie_over(cx: &mut TestAppContext
     show(&view, &mut native, Some(networks));
     press("Open away", &mut native);
     press("Forget away", &mut native);
-    tabs_to("Forget this network", &mut native);
+    tabs_to("Forget this workspace", &mut native);
     let mut pressed = || {
         key(&mut native, true, false);
         key(&mut native, false, false);
@@ -810,7 +814,7 @@ fn settings_networks_add_a_network_opens_connect_beside_this_window(cx: &mut Tes
         draw(window, cx);
         crate::shell::layers::tests::natives("shell", window, cx)
     });
-    let add = find(&nodes, "Button", "Add a network…");
+    let add = find(&nodes, "Button", "Add a workspace…");
     let at = |n: usize| add["bounds"][n].as_f64().unwrap() as f32;
     native.simulate_click(
         gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
@@ -818,11 +822,17 @@ fn settings_networks_add_a_network_opens_connect_beside_this_window(cx: &mut Tes
     );
     native.run_until_parked();
     let screen = app.screen.read_with(&native, |screen, _| *screen.get());
-    assert!(screen == was, "Add a network changed this window's screen");
+    assert!(
+        screen == was,
+        "Add a workspace changed this window's screen"
+    );
     let (front, home) = (app.windows).read_with(&native, |windows, _| {
         (windows.console(), windows.home().clone())
     });
-    assert_ne!(front, console, "Add a network opened no console of its own");
+    assert_ne!(
+        front, console,
+        "Add a workspace opened no console of its own"
+    );
     assert!(
         home != network,
         "the added console stands on this window's network"

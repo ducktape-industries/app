@@ -270,18 +270,18 @@ Malformed link targets are rejected rather than sent back to the browser.
 
 ## Invites
 
-The iPhone opens with Join with an invite and Start a workspace, after any recent workspaces. The first
+The iPhone opens with Join with invite and Start a workspace, after any recent workspaces. The first
 opens Scan a QR code and the invite field. The second explains how to start on a computer, copies the
 publisher’s download link on request and offers to scan the computer’s code to add this phone. The
 keyboard stays down until a field is tapped. A workspace name, link or address goes below the choices;
-only a web address offers Verify everything. On the desk, Add a network still opens its field directly.
+only a web address offers Verify everything. On the desk, Add a workspace still opens its field directly.
 
 An invite is `duck://#…`, access info written and read by core's `node_seal::reach::Pass`: what the
 computer's QR code holds and what a person copies. It opens here by the app's own scheme, from a press on it or
 from the phone's Camera, and by the app's Scan a QR code (`crates/phone/src/shell/scan.rs`,
 over `crates/av`'s `Scanner`). An invite an earlier app made, access info after the `#` of the HTTPS page above,
 opens the same way. Whichever way it came, the node it names is reached at once, over
-Add a network where the phone is on a network already, which stays until the switch
+Add a workspace where the phone is on a network already, which stays until the switch
 is done. The link of the network in hand leaves no such form, also where the app has just started and that network
 has yet to answer, or is away: its own screen says how far it has come. The scan takes what leads to a network (`backend::leads_to_a_network`): an invite, a network's link, or the
 web address of a network that has no link, with nothing after it. Any other code is said to be none. That is what a
@@ -567,7 +567,7 @@ which says both names.
 
 The current network's row in that drawer opens its own page, with the same title and destination as its row
 in Settings (`Placed::network_page`). Until all the choices are in, or where there is no single such row,
-it opens Networks in Settings, where the phone lists every choice. A press on another network switches to it.
+it opens Workspaces in Settings, where the phone lists every choice. A press on another network switches to it.
 While switching, every row chooses a network, even the one in hand: a person can still choose to stay there.
 
 A node that refused the app is not asked again until a person asks (`Heading::refused`). Every place that person may be

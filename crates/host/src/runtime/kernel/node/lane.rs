@@ -39,7 +39,7 @@ pub(in crate::runtime::kernel) fn lane_call(node: Node, ask: Vec<u8>) -> Answere
             .map_err(|error| match error {
                 noded_client::Error::Failed { status: 404, .. } => wire::Error::new(
                     refusal::UNKNOWN_REQUEST,
-                    "This node does not carry lane calls.",
+                    "This computer does not carry lane calls.",
                 ),
                 error => refused(error),
             })?;
@@ -87,7 +87,7 @@ async fn may_follow(node: &Node, asker: &str, lane: &str) -> Result<(), wire::Er
     if is_under(asker, lane) {
         return Ok(());
     }
-    let gone = || wire::Error::new(refusal::NOT_CONNECTED, "on no network");
+    let gone = || wire::Error::new(refusal::NOT_CONNECTED, "not connected to a workspace");
     let (program, name) = lane.rsplit_once('/').unwrap_or_default();
     let mut read = node.on.get().ok_or_else(gone)?.faces.read();
     loop {
@@ -218,7 +218,7 @@ fn is_of_the_way(error: &noded_client::Error) -> bool {
 fn uncarried() -> wire::Error {
     wire::Error::new(
         refusal::UNKNOWN_REQUEST,
-        "This node does not carry followed lanes.",
+        "This computer does not carry followed lanes.",
     )
 }
 

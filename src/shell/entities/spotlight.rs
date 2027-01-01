@@ -1106,8 +1106,13 @@ mod tests {
         let found = || {
             let offered = listed(&[], Tongue::ENGLISH, false, None, None);
             let titles: Vec<String> = offered.rows().map(|row| row.title.to_string()).collect();
-            ["Networks", "Add a network…", "Manage networks…", "Help"]
-                .map(|title| titles.iter().any(|listed| listed == title))
+            [
+                "Workspaces",
+                "Add a workspace…",
+                "Manage workspaces…",
+                "Help",
+            ]
+            .map(|title| titles.iter().any(|listed| listed == title))
         };
         assert_eq!(found(), [true; 4]);
         ducktape_host::contract::testing::reads_only_for_test(true);
@@ -1225,7 +1230,7 @@ mod tests {
             row("Reset layout", "", link("a")),
             row("Help", "keys and the desk", link("b")),
             row("Lock", "set up the key", link("c")),
-            row("Ducktape settings", "theme, networks", link("d")),
+            row("Ducktape settings", "theme, workspaces", link("d")),
             row("Settings › Model accounts", "", link("e")),
         ];
         assert_eq!(

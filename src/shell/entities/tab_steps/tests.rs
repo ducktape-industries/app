@@ -146,6 +146,38 @@ fn a_tabs_back_presses_the_launchers_and_hears_nothing_while_the_app_connects(
     assert_eq!(tab.told.stood.lock().unwrap().len(), told);
 }
 
+#[gpui_kit::test]
+fn the_browser_leaves_the_profile_before_it_leaves_setup(cx: &mut TestAppContext) {
+    use ducktape_host::session::{FoundingState, Stage};
+    let tab = Tab::on_chat("tab-workspace#45454545", cx);
+    let setup = &tab.app.net.founding;
+    setup.update(cx, |setup, cx| {
+        setup.seed(
+            FoundingState {
+                stage: Stage::Names,
+                ..FoundingState::default()
+            },
+            cx,
+        )
+    });
+    show(&tab.app, Screen::Founding, cx);
+    assert_eq!(tab.stands(), Some(steps(1, 0)));
+    setup.update(cx, |setup, cx| {
+        setup.ask_profile(["pond", "", ""].map(str::to_owned), cx)
+    });
+    assert_eq!(tab.stands(), Some(steps(2, 0)));
+    assert_eq!(tab.walks(-1, cx), steps(1, 0));
+    setup.read_with(cx, |setup, _| {
+        assert_eq!(setup.get().stage, Stage::Names);
+        assert!(!setup.get().profile);
+    });
+    assert_eq!(tab.walks(-1, cx), steps(0, 0));
+    assert_eq!(
+        tab.app.screen.read_with(cx, |screen, _| *screen.get()),
+        Screen::Connect
+    );
+}
+
 fn left_on_files(chain: &str, cx: &mut TestAppContext) {
     let tab = Tab::on_chat(chain, cx);
     tab.opens_a_program("files", cx);

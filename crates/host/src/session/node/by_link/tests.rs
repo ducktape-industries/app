@@ -194,7 +194,7 @@ fn an_invite_brought_after_the_name_lets_the_account_ask_the_network(cx: &mut Te
 #[gpui_kit::test]
 fn a_network_link_turned_down_is_said_by_what_it_brought(cx: &mut TestAppContext) {
     let invited = (link(Lets::Invited([5; 32])), "That invite didn't let this");
-    let alone = (typed(), "This computer isn't signed in to this network.");
+    let alone = (typed(), "This computer isn't signed in to this workspace.");
     for (pasted, starts) in [invited, alone] {
         let brought = backend::brought(&pasted.to_string()).expect("a network's link");
         let url = brought.and_then(backend::Brought::opened).unwrap();

@@ -9,7 +9,9 @@ pub(in crate::runtime::kernel) fn told(node: Node, ask: Vec<u8>) -> Answered {
         let methods::Call { target, body } = wire::decode_asked(&ask).map_err(malformed)?;
         let told = node.client.told(&target, body).await;
         told.map_err(|error| {
-            let older = format!("This node does not tell `{target}`. Update the node.");
+            let older = format!(
+                "This computer does not tell `{target}`. Update Ducktape on that computer."
+            );
             untold(&older, error)
         })
     })

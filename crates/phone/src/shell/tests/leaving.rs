@@ -63,7 +63,7 @@ fn a_sheet_an_alert_and_the_drawer_are_met_no_more_once_they_go(cx: &mut TestApp
     hides("sheet", cx);
     at_rest(cx);
     root.update(cx, |root, cx| {
-        root.alert(Phrase::as_is("Another network"), Phrase::as_is("x"), cx)
+        root.alert(Phrase::as_is("Another workspace"), Phrase::as_is("x"), cx)
     });
     at_rest(cx);
     root.update(cx, |root, cx| root.back(cx));

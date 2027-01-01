@@ -32,12 +32,12 @@
     "추가, 나가기, 순서"
   ],
   "add_network": [
-    "Add a network",
-    "네트워크 추가"
+    "Add a workspace",
+    "워크스페이스 추가"
   ],
   "add_network_dots": [
-    "Add a network…",
-    "네트워크 추가…"
+    "Add a workspace…",
+    "워크스페이스 추가…"
   ],
   "add_this_device": [
     "Add this device",
@@ -60,24 +60,24 @@
     "{network}에 이미 계정이 있나요?"
   ],
   "already_have_account_there_approve": [
-    "Already have an account there? Approve this phone next from a device that is signed in. If not, some networks let you make one, and others need an invite.",
-    "이미 계정이 있다면 로그인한 다른 기기로 다음 단계에서 이 휴대폰을 승인하세요. 계정이 없다면 네트워크에 따라 바로 만들 수도 있고 초대가 필요할 수도 있습니다."
+    "Already have an account there? Approve this phone next from a device that is signed in. If not, some workspaces let you make one, and others need an invite.",
+    "이미 계정이 있다면 로그인한 다른 기기로 다음 단계에서 이 휴대폰을 승인하세요. 계정이 없다면 워크스페이스에 따라 바로 만들 수도 있고 초대가 필요할 수도 있습니다."
   ],
   "another_app_or_call_is": [
     "Another app or a call is using it.",
     "다른 앱이나 통화가 쓰고 있습니다."
   ],
   "another_network": [
-    "Another network",
-    "다른 네트워크의 링크"
+    "Another workspace",
+    "다른 워크스페이스의 링크"
   ],
   "another_network_in_text": [
-    "another network",
-    "다른 네트워크"
+    "another workspace",
+    "다른 워크스페이스"
   ],
   "another_router_stands_before_nodes": [
-    "Another router stands before the node's",
-    "노드의 공유기 앞에 공유기가 하나 더 있습니다"
+    "Another router sits in front of the computer’s router",
+    "컴퓨터의 공유기 앞에 공유기가 하나 더 있습니다"
   ],
   "app_icon": [
     "App icon",
@@ -188,12 +188,12 @@
     "권한"
   ],
   "card_was_taken_down_before": [
-    "the card was taken down before its network could move it",
-    "네트워크에서 카드를 업데이트하기 전에 카드가 닫혔습니다"
+    "the card was taken down before its workspace could move it",
+    "워크스페이스에서 카드를 업데이트하기 전에 카드가 닫혔습니다"
   ],
   "chain_is_not_network_this": [
-    "{chain} is not a network this device keeps.",
-    "{chain, particle, 은/는} 이 기기에 있는 네트워크가 아닙니다."
+    "{chain} is not a workspace this device keeps.",
+    "{chain, particle, 은/는} 이 기기에 있는 워크스페이스가 아닙니다."
   ],
   "close": [
     "Close",
@@ -204,8 +204,8 @@
     "찾기 닫기"
   ],
   "close_networks": [
-    "Close networks",
-    "네트워크 닫기"
+    "Close workspaces",
+    "워크스페이스 닫기"
   ],
   "code": [
     "Code",
@@ -340,8 +340,8 @@
     "기본"
   ],
   "device_on_network_shows_one": [
-    "A device on the network shows one: press the network's name there.",
-    "이미 참여 중인 기기에서 네트워크 이름을 누르면 표시됩니다."
+    "A device on the workspace shows one: press the workspace's name there.",
+    "이미 참여 중인 기기에서 워크스페이스 이름을 누르면 표시됩니다."
   ],
   "disconnected_why": [
     "Disconnected: {why}",
@@ -392,12 +392,12 @@
     "{network} 잊기"
   ],
   "forget_this_network": [
-    "Forget this network…",
-    "이 네트워크 잊기…"
+    "Forget this workspace…",
+    "이 워크스페이스 잊기…"
   ],
   "forget_this_node": [
-    "Forget this node",
-    "이 노드 잊기"
+    "Forget this computer",
+    "이 컴퓨터 잊기"
   ],
   "founded_day": [
     "Founded {day}",
@@ -448,8 +448,8 @@
     "호스트 그리기 {renders}번 · 입력 {inputs}번"
   ],
   "if_phone_is_on_nodes_wi_fi": [
-    "If this phone is on the node's own Wi-Fi, the last line below says why. Anywhere else, try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
-    "휴대폰과 노드가 같은 Wi-Fi에 연결돼 있다면 아래 마지막 줄에서 원인을 확인하세요. 아니라면 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
+    "If this phone is on the computer's own Wi-Fi, the last line below says why. Anywhere else, try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "휴대폰과 컴퓨터가 같은 Wi-Fi에 연결돼 있다면 아래 마지막 줄에서 원인을 확인하세요. 아니라면 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
   ],
   "images_source_source_decoded_decoded": [
     "Images {source} source · {decoded} decoded",
@@ -504,8 +504,8 @@
     "보관 수준을 읽지 못했습니다: {why}"
   ],
   "join_network": [
-    "Join a network",
-    "네트워크 참여"
+    "Join a workspace",
+    "워크스페이스 참여"
   ],
   "join_with_invite": [
     "Join with an invite",
@@ -573,15 +573,15 @@
   ],
   "link_is_for_another_network": [
     "This link is for {chain}, you're on {here}.",
-    "{chain}의 링크입니다. 지금 연결된 네트워크: {here}."
+    "{chain}의 링크입니다. 지금 연결된 워크스페이스: {here}."
   ],
   "linked_straight_to_node": [
-    "Linked straight to the node",
-    "노드에 바로 연결돼 있습니다"
+    "Linked straight to the computer",
+    "컴퓨터에 바로 연결돼 있습니다"
   ],
   "linking_to_node": [
-    "Linking to the node…",
-    "노드에 연결하는 중…"
+    "Linking to the computer…",
+    "컴퓨터에 연결하는 중…"
   ],
   "loading": [
     "Loading",
@@ -596,8 +596,8 @@
     "로그를 공유하지 못했습니다: {error}"
   ],
   "manage_networks": [
-    "Manage networks…",
-    "네트워크 관리…"
+    "Manage workspaces…",
+    "워크스페이스 관리…"
   ],
   "medium": [
     "Medium",
@@ -644,8 +644,8 @@
     "새 계정의 이름"
   ],
   "network": [
-    "Network",
-    "네트워크"
+    "Workspace",
+    "워크스페이스"
   ],
   "network_disconnected": [
     "{network} · disconnected",
@@ -656,16 +656,16 @@
     "워크스페이스에는 대화, 파일, 할 일이 함께 모입니다. 어디에 보관할지는 직접 컴퓨터를 골라 정합니다."
   ],
   "network_gave_call_no_link": [
-    "the network gave the call no link to open",
-    "네트워크에서 통화를 열 수 있는 링크를 제공하지 않았습니다"
+    "the workspace gave the call no link to open",
+    "워크스페이스에서 통화를 열 수 있는 링크를 제공하지 않았습니다"
   ],
   "network_reconnecting": [
     "{network} · reconnecting",
     "{network} · 다시 연결하는 중"
   ],
   "networks": [
-    "Networks",
-    "네트워크"
+    "Workspaces",
+    "워크스페이스"
   ],
   "neutral": [
     "Neutral",
@@ -688,8 +688,8 @@
     "아직 계정이 없습니다"
   ],
   "no_link_to_node": [
-    "No link to the node",
-    "노드에 연결하지 못했습니다"
+    "No link to the computer",
+    "컴퓨터에 연결하지 못했습니다"
   ],
   "no_program_matches_sought": [
     "No program matches “{sought}”",
@@ -716,52 +716,52 @@
     "알아보지 못했습니다"
   ],
   "node_asks_its_router_for": [
-    "The node asks its router for nothing",
-    "노드가 공유기에 외부 접속 허용을 요청하지 않습니다"
+    "The computer asks its router for nothing",
+    "컴퓨터가 공유기에 외부 접속 허용을 요청하지 않습니다"
   ],
   "node_found_by_networks_link": [
-    "Node found by the network's link",
-    "네트워크 링크로 찾은 노드"
+    "Computer found by the workspace's link",
+    "워크스페이스 링크로 찾은 컴퓨터"
   ],
   "node_had_way_in_open": [
-    "The node had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
-    "노드 쪽 공유기에서 외부 접속을 허용했지만 휴대폰이 연결된 네트워크에서 차단하는 것 같습니다. 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
+    "The computer had a way in open, so the network this phone is on now most likely blocks it. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "컴퓨터 쪽 공유기에서 외부 접속을 허용했지만 휴대폰이 연결된 네트워크에서 차단하는 것 같습니다. 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
   ],
   "node_is_open_to_outside": [
-    "The node is open to the outside by itself",
-    "외부에서 노드에 직접 접속할 수 있습니다"
+    "The computer is open to the outside by itself",
+    "외부에서 컴퓨터에 직접 접속할 수 있습니다"
   ],
   "node_isnt_linked_to_server": [
-    "The node isn't linked to the server that tells where it is, so nothing links straight to it.",
-    "노드가 주소를 알려 주는 서버에 연결돼 있지 않아 직접 접속할 수 없습니다."
+    "The computer isn't linked to the server that tells where it is, so nothing links straight to it.",
+    "컴퓨터가 주소를 알려 주는 서버에 연결돼 있지 않아 직접 접속할 수 없습니다."
   ],
   "node_reached_by_access_info": [
-    "Node reached by access info",
-    "접속 정보로 연결하는 노드"
+    "Computer reached by access info",
+    "접속 정보로 연결하는 컴퓨터"
   ],
   "node_toml_there_says_router_port": [
     "node.toml there says router_port = false. {by_hand}",
     "그 컴퓨터의 node.toml에 router_port = false로 적혀 있습니다. {by_hand}"
   ],
   "nodes": [
-    "Nodes",
-    "노드"
+    "Computers",
+    "컴퓨터"
   ],
   "nodes_mac_is_blocking_devices": [
-    "The node's Mac is blocking devices at home",
-    "노드를 실행하는 Mac에서 같은 네트워크에 있는 다른 기기의 접속을 차단하고 있습니다"
+    "The Mac running this workspace is blocking devices at home",
+    "워크스페이스를 실행하는 Mac에서 같은 네트워크에 있는 다른 기기의 접속을 차단하고 있습니다"
   ],
   "nodes_router_opened_no_way": [
-    "The node's router opened no way in, and no link got through from the network this phone is on now. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
-    "노드 쪽 공유기에서 외부 접속을 허용하지 않았고 휴대폰이 사용 중인 네트워크에서도 직접 연결하지 못했습니다. 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
+    "The computer's router opened no way in, and no link got through from the network this phone is on now. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "컴퓨터 쪽 공유기에서 외부 접속을 허용하지 않았고 휴대폰이 사용 중인 네트워크에서도 직접 연결하지 못했습니다. 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
   ],
   "nodes_router_opened_no_way_in": [
-    "The node's router opened no way in",
-    "노드 쪽 공유기에서 외부 접속을 허용하지 않았습니다"
+    "The computer's router opened no way in",
+    "컴퓨터 쪽 공유기에서 외부 접속을 허용하지 않았습니다"
   ],
   "nodes_router_opened_way_in": [
-    "The node's router opened a way in",
-    "노드 쪽 공유기에서 외부 접속을 허용했습니다"
+    "The computer's router opened a way in",
+    "컴퓨터 쪽 공유기에서 외부 접속을 허용했습니다"
   ],
   "not_answering_trying_again": [
     "Not answering, trying again",
@@ -804,16 +804,16 @@
     "해당 Mac의 {page}에서 Ducktape node를 켜세요."
   ],
   "on_this_phone_checks_everything": [
-    "On: this phone checks everything itself. Off: it trusts this node.",
-    "켜면 이 휴대폰에서 모두 직접 검증합니다. 끄면 이 노드를 신뢰합니다."
+    "On: this phone checks everything itself. Off: it trusts this computer.",
+    "켜면 이 휴대폰에서 모두 직접 검증합니다. 끄면 이 컴퓨터를 신뢰합니다."
   ],
   "on_this_phone_checks_everything_itself": [
-    "On: this phone checks everything itself, and downloads more. Off: it trusts this node.",
-    "켜면 이 휴대폰에서 모두 직접 검증하므로 다운로드 용량이 늘어납니다. 끄면 이 노드를 신뢰합니다."
+    "On: this phone checks everything itself, and downloads more. Off: it trusts this computer.",
+    "켜면 이 휴대폰에서 모두 직접 검증하므로 다운로드 용량이 늘어납니다. 끄면 이 컴퓨터를 신뢰합니다."
   ],
   "only_on_this_phone_network": [
-    "Only on this phone. The network and your account stay.",
-    "이 휴대폰에서만 지웁니다. 네트워크와 내 계정은 그대로입니다."
+    "Only on this phone. The workspace and your account stay.",
+    "이 휴대폰에서만 지웁니다. 워크스페이스와 내 계정은 그대로입니다."
   ],
   "open": [
     "Open",
@@ -912,8 +912,8 @@
     "별도 화면이 없는 프로그램입니다."
   ],
   "programs_on_this_network": [
-    "Programs on this network",
-    "이 네트워크의 프로그램"
+    "Programs on this workspace",
+    "이 워크스페이스의 프로그램"
   ],
   "programs_you_allowed": [
     "programs you allowed",
@@ -1040,8 +1040,8 @@
     "보내기"
   ],
   "server_that_tells_where_node": [
-    "The server that tells where the node is doesn't answer. This phone's network may block it, or it is down.",
-    "노드 위치를 알려 주는 서버가 응답하지 않습니다. 휴대폰이 연결된 네트워크에서 차단했거나 서버가 중단됐을 수 있습니다."
+    "The server that tells where the computer is doesn't answer. This phone's network may block it, or it is down.",
+    "컴퓨터 위치를 알려 주는 서버가 응답하지 않습니다. 휴대폰이 연결된 네트워크에서 차단했거나 서버가 중단됐을 수 있습니다."
   ],
   "setting_up": [
     "Setting up…",
@@ -1088,24 +1088,24 @@
     "컴퓨터에서 워크스페이스 만들기"
   ],
   "still_where_one_doesnt_forward": [
-    "{still} Where one doesn't, forward UDP {port} to the node's computer in that router's settings.",
-    "{still} 연결되지 않으면 해당 공유기에서 UDP {port}번 포트를 노드가 실행 중인 컴퓨터로 전달하도록 설정하세요."
+    "{still} Where one doesn't, forward UDP {port} to the computer in that router's settings.",
+    "{still} 연결되지 않으면 해당 공유기에서 UDP {port}번 포트를 워크스페이스를 실행하는 컴퓨터로 전달하도록 설정하세요."
   ],
   "storage_and_keyring": [
     "{storage} · keyring {keyring}",
     "{storage} · 키체인 {keyring}"
   ],
   "switch_network": [
-    "Switch network",
-    "네트워크 전환"
+    "Switch workspace",
+    "워크스페이스 전환"
   ],
   "switch_to_this_network": [
-    "Switch to this network",
-    "이 네트워크로 전환"
+    "Switch to this workspace",
+    "이 워크스페이스로 전환"
   ],
   "switch_to_this_node": [
-    "Switch to this node",
-    "이 노드로 전환"
+    "Switch to this computer",
+    "이 컴퓨터로 전환"
   ],
   "system": [
     "System",
@@ -1149,7 +1149,7 @@
   ],
   "this_link_is_for_chain": [
     "This link is for {chain}, you're on {here}. Add {chain} to open it.",
-    "{chain}의 링크입니다. 지금 연결된 네트워크: {here}. 열려면 {chain} 네트워크를 추가하세요."
+    "{chain}의 링크입니다. 지금 연결된 워크스페이스: {here}. 열려면 {chain} 워크스페이스를 추가하세요."
   ],
   "this_pages_fence_did_not_compile": [
     "This page's fence did not compile.",
@@ -1160,8 +1160,8 @@
     "이 휴대폰"
   ],
   "this_phone_could_not_ask": [
-    "this phone could not ask that network: {error}",
-    "휴대폰에서 해당 네트워크에 요청을 보내지 못했습니다: {error}"
+    "this phone could not ask that workspace: {error}",
+    "휴대폰에서 해당 워크스페이스에 요청을 보내지 못했습니다: {error}"
   ],
   "this_phone_did_not_put": [
     "this phone did not put the card up: {why}",
@@ -1172,12 +1172,12 @@
     "이 휴대폰에는 열 수 있는 카메라가 없습니다."
   ],
   "this_phone_no_longer_knows": [
-    "this phone no longer knows the network that rang",
-    "휴대폰에 등록되지 않은 네트워크에서 걸려 온 전화입니다"
+    "this phone no longer knows the workspace that rang",
+    "휴대폰에 등록되지 않은 워크스페이스에서 걸려 온 전화입니다"
   ],
   "this_phone_stays_on_network": [
-    "This phone stays on {network} until the switch is done. If you have an account on the other network, approve this phone next from a device that is signed in. If not, some networks let you make one, and others need an invite.",
-    "전환이 끝날 때까지 이 휴대폰은 {network}에 연결된 상태로 유지됩니다. 다른 네트워크에 이미 계정이 있다면 로그인한 기기로 다음 단계에서 이 휴대폰을 승인하세요. 계정이 없다면 네트워크에 따라 바로 만들 수도 있고 초대가 필요할 수도 있습니다."
+    "This phone stays on {network} until the switch is done. If you have an account on the other workspace, approve this phone next from a device that is signed in. If not, some workspaces let you make one, and others need an invite.",
+    "전환이 끝날 때까지 이 휴대폰은 {network}에 연결된 상태로 유지됩니다. 다른 워크스페이스에 이미 계정이 있다면 로그인한 기기로 다음 단계에서 이 휴대폰을 승인하세요. 계정이 없다면 워크스페이스에 따라 바로 만들 수도 있고 초대가 필요할 수도 있습니다."
   ],
   "this_phones_code": [
     "THIS PHONE’S CODE",
@@ -1192,12 +1192,12 @@
     "이 휴대폰의 최대치"
   ],
   "this_phones_network_or_firewall": [
-    "This phone's network or a firewall at the node may block a direct link. Try another Wi-Fi or mobile data, turn off the VPN if one is on, or let UDP {port} in through that firewall.",
-    "휴대폰이 사용하는 네트워크나 노드 쪽 방화벽에서 직접 연결을 차단했을 수 있습니다. 다른 Wi-Fi나 모바일 데이터로 전환하거나 사용 중인 VPN을 끄거나 방화벽에서 UDP {port}번 포트를 열어 보세요."
+    "This phone's network or a firewall at the computer may block a direct link. Try another Wi-Fi or mobile data, turn off the VPN if one is on, or let UDP {port} in through that firewall.",
+    "휴대폰이 사용하는 네트워크나 컴퓨터 쪽 방화벽에서 직접 연결을 차단했을 수 있습니다. 다른 Wi-Fi나 모바일 데이터로 전환하거나 사용 중인 VPN을 끄거나 방화벽에서 UDP {port}번 포트를 열어 보세요."
   ],
   "this_phones_network_or_nodes": [
-    "This phone's network or the node's may block a direct link. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
-    "휴대폰이 사용하는 네트워크나 노드 쪽 네트워크에서 직접 연결을 차단했을 수 있습니다. 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
+    "This phone's network or the computer's may block a direct link. Try another Wi-Fi or mobile data, or turn off the VPN if one is on.",
+    "휴대폰이 사용하는 네트워크나 컴퓨터 쪽 네트워크에서 직접 연결을 차단했을 수 있습니다. 다른 Wi-Fi나 모바일 데이터로 전환해 보세요. VPN을 사용 중이라면 꺼 보세요."
   ],
   "this_qr_is_not_ducktape": [
     "This QR is not a Ducktape invite",
@@ -1232,8 +1232,8 @@
     "Touch ID 다시 시도"
   ],
   "trying_to_link_straight_to": [
-    "Trying to link straight to the node…",
-    "노드에 직접 연결하는 중…"
+    "Trying to link straight to the computer…",
+    "컴퓨터에 직접 연결하는 중…"
   ],
   "turn_it_on_in_settings": [
     "Turn it on in Settings to scan.",

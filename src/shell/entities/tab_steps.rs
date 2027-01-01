@@ -48,7 +48,7 @@ fn steps(windows: &Entity<Windows>, reads: &Reads) -> Option<Steps> {
     let under = match screen {
         Screen::Desk => reads.read(&own.desk).steps(),
         _ => Steps {
-            back: usize::from(WayBack::from(&own.net, reads).is_some()),
+            back: WayBack::from(&own.net, reads).map_or(0, WayBack::steps),
             forward: 0,
         },
     };

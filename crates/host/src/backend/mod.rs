@@ -400,9 +400,9 @@ mod tests {
             sentence: sentence.into(),
         };
         let unread = abi::Refusal::new(abi::reason::ANCHOR, "Unexpected length of input");
-        let nothing = "This network can't be reached right now.";
-        let lost = "This network's answer did not come back.";
-        let amiss = "This network didn't answer properly.";
+        let nothing = "This workspace can't be reached right now.";
+        let lost = "This workspace's answer did not come back.";
+        let amiss = "This workspace didn't answer properly.";
         for (error, code, says) in [
             (Error::Unreachable(its_own()), refusal::RPC_CLIENT, nothing),
             (Error::Offline(its_own()), refusal::RPC_CLIENT, nothing),

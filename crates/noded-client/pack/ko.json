@@ -4,8 +4,8 @@
     "계정 {account}번에 이 기기를 추가하지 못했습니다: {why} 해당 계정에서 다시 승인하세요."
   ],
   "another_networks_keys_are_in": [
-    "Another network's keys are in {dir} on this device.",
-    "이 기기의 {dir} 폴더에 다른 네트워크의 키가 있습니다."
+    "Another workspace's keys are in {dir} on this device.",
+    "이 기기의 {dir} 폴더에 다른 워크스페이스의 키가 있습니다."
   ],
   "answer_came_in_coding_coding": [
     "the answer came in {coding}, a coding nobody asked for",
@@ -52,28 +52,28 @@
     "응답이 없습니다"
   ],
   "keys_folder_is_damaged": [
-    "This device can't tell which network the keys in this folder belong to: {mark} is damaged ({why}).",
-    "이 폴더의 키가 어느 네트워크의 것인지 알 수 없습니다. {mark} 파일이 손상됐습니다({why})."
+    "This device can't tell which workspace the keys in this folder belong to: {mark} is damaged ({why}).",
+    "이 폴더의 키가 어느 워크스페이스의 것인지 알 수 없습니다. {mark} 파일이 손상됐습니다({why})."
   ],
   "mark_is_not_there": [
     "{mark} is not there.",
     "{mark} 파일이 없습니다."
   ],
   "network_refused_why": [
-    "The network refused: {why}",
-    "네트워크가 거절했습니다: {why}"
+    "The workspace refused: {why}",
+    "워크스페이스가 거절했습니다: {why}"
   ],
   "network_runs_no_program": [
-    "The network runs no {program}.",
-    "네트워크에 {program, particle, 이/가} 없습니다."
+    "The workspace runs no {program}.",
+    "워크스페이스에 {program, particle, 이/가} 없습니다."
   ],
   "network_took_it_but_its": [
-    "The network took it, but its node keeps no record of what came of it.",
-    "네트워크에서 요청을 받았지만 노드에 처리 결과가 남아 있지 않습니다."
+    "The workspace took it, but its computer keeps no record of what came of it.",
+    "워크스페이스에서 요청을 받았지만 컴퓨터에 처리 결과가 남아 있지 않습니다."
   ],
   "networks_answer_went_missing_so": [
-    "The network's answer went missing, so this may already be done. Look before you try it again.",
-    "네트워크 응답이 누락됐습니다. 이미 처리됐을 수 있으니 다시 시도하기 전에 결과를 확인하세요."
+    "The workspace's answer went missing, so this may already be done. Look before you try it again.",
+    "워크스페이스 응답이 누락됐습니다. 이미 처리됐을 수 있으니 다시 시도하기 전에 결과를 확인하세요."
   ],
   "new_device_joined_account_account": [
     "The new device joined account {account}, not yours.",
@@ -96,12 +96,12 @@
     "파일 이름이 없습니다"
   ],
   "no_node_is_connected": [
-    "no node is connected",
-    "연결된 노드가 없습니다"
+    "no computer is connected",
+    "연결된 컴퓨터가 없습니다"
   ],
   "no_status_was_asked": [
     "no status was asked",
-    "노드의 상태를 묻지 않았습니다"
+    "컴퓨터의 상태를 묻지 않았습니다"
   ],
   "node": [
     "the computer",
@@ -116,12 +116,12 @@
     "컴퓨터가 {status}로 응답했습니다: {sentence}"
   ],
   "node_closed_connection_before_it": [
-    "the node closed the connection before it said where the network stands",
-    "네트워크의 지금 상태를 알리기 전에 노드가 연결을 닫았습니다."
+    "the computer closed the connection before it said where the workspace stands",
+    "워크스페이스의 지금 상태를 알리기 전에 컴퓨터가 연결을 닫았습니다."
   ],
   "node_closed_session": [
-    "the node closed the session",
-    "노드가 연결을 닫았습니다"
+    "the computer closed the session",
+    "컴퓨터가 연결을 닫았습니다"
   ],
   "node_could_not_be_reached": [
     "Couldn’t reach the computer: {why}",
@@ -132,12 +132,12 @@
     "{within} 안에 응답이 없습니다"
   ],
   "node_did_not_take_changes": [
-    "the node did not take the changes socket",
-    "변경 사항을 받을 수 있도록 노드에 연결하지 못했습니다"
+    "the computer did not take the changes socket",
+    "변경 사항을 받을 수 있도록 컴퓨터에 연결하지 못했습니다"
   ],
   "node_ended_follow": [
-    "the node ended the follow",
-    "노드에서 변경 사항 전송을 종료했습니다"
+    "the computer ended the follow",
+    "컴퓨터에서 변경 사항 전송을 종료했습니다"
   ],
   "node_named_no_network": [
     "The computer did not say which workspace it runs.",
@@ -156,8 +156,8 @@
     "{host}에서 응답이 없습니다. 주소가 맞는지, 그 컴퓨터에서 Ducktape가 실행 중이고 이 {device}에서 접속할 수 있는지 확인하세요."
   ],
   "nothing_came_from_node_for": [
-    "nothing came from the node for {idle}",
-    "{idle} 동안 노드에서 데이터를 받지 못했습니다"
+    "nothing came from the computer for {idle}",
+    "{idle} 동안 컴퓨터에서 데이터를 받지 못했습니다"
   ],
   "phone": [
     "phone",
@@ -172,20 +172,20 @@
     "보냈지만 반영됐는지 확인하지 못했습니다."
   ],
   "session_goes_on_elsewhere": [
-    "the session goes on over another way to the node",
-    "다른 경로로 노드에 연결해 세션을 계속합니다"
+    "the session goes on over another way to the computer",
+    "다른 경로로 컴퓨터에 연결해 세션을 계속합니다"
   ],
   "something_answered_at_host_but": [
     "Something other than Ducktape answered at {host}. Check the address.",
     "{host}에서 Ducktape가 아닌 다른 프로그램이 응답했습니다. 주소를 확인하세요."
   ],
   "this_app_is_older_than": [
-    "This app is older than the network, so no device would find its code. Update this app, then try again.",
-    "이 앱이 네트워크보다 오래되어 다른 기기가 이 코드를 찾지 못합니다. 이 앱을 업데이트한 뒤 다시 시도하세요."
+    "This app is older than the workspace, so no device would find its code. Update this app, then try again.",
+    "이 앱이 워크스페이스보다 오래되어 다른 기기가 이 코드를 찾지 못합니다. 이 앱을 업데이트한 뒤 다시 시도하세요."
   ],
   "this_code_no_longer_stands": [
-    "This code no longer stands on the network. Make a new one.",
-    "이 코드는 이제 네트워크에 없습니다. 새 코드를 만드세요."
+    "This code no longer stands on the workspace. Make a new one.",
+    "이 코드는 이제 워크스페이스에 없습니다. 새 코드를 만드세요."
   ],
   "this_device_is_offline": [
     "this device is offline",
@@ -196,20 +196,20 @@
     "이 기기의 키는 이미 계정에 속해 있습니다. 대신 잠금을 해제하세요."
   ],
   "this_isnt_network_this_device": [
-    "This isn't the network this device knows, so nothing was signed. If all of its computers were replaced, forget the network on this device, then open a new invite link from someone on it.",
-    "이 기기에 등록된 네트워크와 달라 아무것도 서명하지 않았습니다. 운영 컴퓨터가 모두 교체됐다면 이 기기의 목록에서 네트워크를 지운 뒤 구성원에게 새 초대 링크를 받아 여세요."
+    "This isn't the workspace this device knows, so nothing was signed. If all of its computers were replaced, forget the workspace on this device, then open a new invite link from someone on it.",
+    "이 기기에 등록된 워크스페이스와 달라 아무것도 서명하지 않았습니다. 운영 컴퓨터가 모두 교체됐다면 이 기기의 목록에서 워크스페이스를 지운 뒤 구성원에게 새 초대 링크를 받아 여세요."
   ],
   "this_names_account_network_does": [
     "This names an account {network} does not have.",
     "{network}에 없는 계정입니다."
   ],
   "this_network_has_to_update": [
-    "This network has to update before a device can be added to an account by a code.",
-    "코드로 계정에 기기를 추가하려면 먼저 네트워크를 업데이트해야 합니다."
+    "This workspace has to update before a device can be added to an account by a code.",
+    "코드로 계정에 기기를 추가하려면 먼저 워크스페이스를 업데이트해야 합니다."
   ],
   "this_node_hasnt_caught_up": [
-    "This node hasn't caught up with the network yet. Try again in a moment.",
-    "노드가 아직 네트워크와 동기화되지 않았습니다. 잠시 후 다시 시도하세요."
+    "This computer hasn't caught up with the workspace yet. Try again in a moment.",
+    "컴퓨터가 아직 워크스페이스와 동기화되지 않았습니다. 잠시 후 다시 시도하세요."
   ],
   "too_many_wrong_approvals_came": [
     "Too many wrong approvals came for this code. Make a new one.",
@@ -228,7 +228,7 @@
     "이 주소에서는 Ducktape가 실행되고 있지 않습니다. 주소를 확인하세요."
   ],
   "what_answers_at_base_is": [
-    "what answers at {base} is not the node, and no other way to the node opened",
-    "{base}에서 응답한 서버가 해당 노드가 아니며 다른 경로로도 연결하지 못했습니다"
+    "what answers at {base} is not the computer, and no other way to the computer opened",
+    "{base}에서 응답한 서버가 해당 컴퓨터가 아니며 다른 경로로도 연결하지 못했습니다"
   ]
 }

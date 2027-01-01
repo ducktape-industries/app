@@ -762,7 +762,7 @@ mod tests {
         let says = |rail: &[RailRow], list| {
             empty_panes_message(rail, list, Tongue::ENGLISH).map(String::from)
         };
-        let nothing = Some("This network has no program with a screen.".to_owned());
+        let nothing = Some("This workspace has no program with a screen.".to_owned());
         let (empty, viewless) = (&[][..], [row("chat", "Chat", true)]);
         assert_eq!(says(empty, ProgramList::Read), nothing);
         assert_eq!(

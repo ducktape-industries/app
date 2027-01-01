@@ -540,7 +540,7 @@ async fn a_ring_names_its_caller_and_an_end_what_it_ends_with_no_network_asked()
     let notice = opened(&items, &carried(43, What::Notice), "fr,ko-KR").await;
     assert_eq!(
         notice.body,
-        "새 알림에 내용이 빠져 있고 네트워크에서도 아직 내용을 받지 못했습니다."
+        "새 알림에 내용이 빠져 있고 워크스페이스에서도 아직 내용을 받지 못했습니다."
     );
 }
 
@@ -561,11 +561,11 @@ async fn a_notice_that_stands_without_its_words_says_which_reason_left_it_so() {
     let grown = carried_to([19; 32], &Letter::Told(grown).written());
     let locked = OneByOne::new(Locked);
     let awaited =
-        "Something new, but it came without its words and the network hasn't given them yet.";
+        "Something new, but it came without its words and the workspace hasn't given them yet.";
     let unanswered =
-        "Something new, but this device got no answer from the network when it asked what.";
-    let behind = "Something new, but its words could not be read: the network's node has not come to this notice yet";
-    let refused = "Something new, but its words could not be read: The network refused: no reader has this key";
+        "Something new, but this device got no answer from the workspace when it asked what.";
+    let behind = "Something new, but its words could not be read: the computer running the workspace hasn’t received this notice yet";
+    let refused = "Something new, but its words could not be read: The workspace refused: no reader has this key";
     let unknown =
         "Something new, in a form this version of Ducktape can't show. Update the app to read it.";
     let nobodys = "A notice came that this device could not open. Open Ducktape to see it.";
@@ -953,7 +953,7 @@ async fn a_notice_not_read_as_it_came_leads_where_its_network_says_once_it_answe
     let why = async |id: &str| leads(&items, id).await.unwrap_err().english().to_string();
     assert_eq!(
         why(&shown.id).await,
-        "the network's node has not come to this notice yet"
+        "the computer running the workspace hasn’t received this notice yet"
     );
 
     node.says(43, told(true, Some(words())));
@@ -963,7 +963,7 @@ async fn a_notice_not_read_as_it_came_leads_where_its_network_says_once_it_answe
     node.says(43, told(false, None));
     assert_eq!(
         why(&shown.id).await,
-        "its network has nothing of it any more"
+        "its workspace has nothing of it any more"
     );
     let of_no_number = woken(&items, &carried_to([19; 32], &[250, 1]), "en").await;
     let of_no_network = woken(&items, "not a letter", "en").await;

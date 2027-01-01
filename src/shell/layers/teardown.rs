@@ -817,7 +817,7 @@ mod tests {
         assert!(
             named(
                 &confirming,
-                "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes."
+                "Everything below is removed from this computer, in this order. Nothing changes in the workspace. It keeps running on its other computers."
             ),
             "{confirming:?}"
         );
@@ -1030,7 +1030,7 @@ mod tests {
             teardown.seed(home_net(), walk, cx)
         });
         let waiting = drawn(&mut native);
-        let risk = "Stopping it now can stop the network for everyone.";
+        let risk = "Stopping it now can stop the workspace for everyone.";
         assert!(named(&waiting, risk), "{waiting:?}");
         assert!(
             computer.removed().is_empty(),
@@ -1158,7 +1158,7 @@ mod tests {
             teardown.seed(home_net(), walk, cx)
         });
         let shown = drawn(&mut native);
-        let risk = "The others may be left without this node, and their network may stop.";
+        let risk = "The others may be left without this computer, and their workspace may stop.";
         assert!(named(&shown, risk), "{shown:?}");
         assert!(named(&shown, told), "{shown:?}");
         assert!(computer.removed().is_empty(), "deleted before the press");
@@ -1184,27 +1184,27 @@ mod tests {
             drawn(&mut native)
         };
         let leaving = shown(under_way(only_a_halo));
-        let listed = "The network may go on listing this computer.";
+        let listed = "The workspace may go on listing this computer.";
         assert!(named(&leaving, listed), "{leaving:?}");
         let unread = shown(Walk::new(unread));
-        let ticks = "Delete it anyway; the network may go on listing this computer";
+        let ticks = "Delete it anyway; the workspace may go on listing this computer";
         assert!(named(&unread, ticks), "{unread:?}");
-        let away = "This computer's halo can't connect to this network right now. If this computer is still in it, the network goes on listing it.";
+        let away = "This computer's halo can't connect to this workspace right now. If this computer is still in it, the workspace goes on listing it.";
         assert!(named(&unread, away), "{unread:?}");
-        let node = "Whether the network still counts on this computer's node could not be read.";
+        let node = "Couldn’t tell whether the workspace still needs this computer.";
         assert!(!named(&unread, node), "{unread:?}");
     }
 
     #[gpui_kit::test]
     fn a_leave_no_block_ever_answers_is_left_by_deleting_it_here_anyway(cx: &mut TestAppContext) {
-        let silent = "No answer comes while the network's other nodes are off.";
+        let silent = "No answer comes while the workspace's other computers are off.";
         deletes_it_here_anyway(None, silent, cx);
     }
 
     #[gpui_kit::test]
     fn a_refused_leave_is_left_by_deleting_it_here_anyway(cx: &mut TestAppContext) {
         let refused = Some(Ended::Refused(Why::Logged));
-        let told = "This computer could not leave the network. The app's log says why. Settings, About shows where it is.";
+        let told = "This computer could not leave the workspace. The app's log says why. Settings, About shows where it is.";
         deletes_it_here_anyway(refused, told, cx);
     }
 
@@ -1274,14 +1274,14 @@ mod tests {
             "{shown:?}"
         );
         assert!(!named(&shown, STOPS), "{shown:?}");
-        let unchanged = "Everything below goes from this computer, in this order. Nothing on the network changes, and it keeps running on its own nodes.";
+        let unchanged = "Everything below is removed from this computer, in this order. Nothing changes in the workspace. It keeps running on its other computers.";
         assert!(named(&shown, unchanged), "{shown:?}");
-        let risk = "Delete /nodes/9c0d1e2f too. The network this node ran may stop for everyone, for good.";
+        let risk = "Delete /nodes/9c0d1e2f too. The workspace running there may stop for everyone, for good.";
         press(risk, &mut native);
         let ticked = drawn(&mut native);
         assert!(named(&ticked, STOPS), "{ticked:?}");
         assert!(!named(&ticked, unchanged), "{ticked:?}");
-        let untold = "Everything below goes, in this order. The node you ticked goes without telling its network first.";
+        let untold = "Everything below goes, in this order. The selected copy is deleted without notifying the workspace first.";
         assert!(named(&ticked, untold), "{ticked:?}");
         assert!(!named(&ticked, "Remove key"), "{ticked:?}");
         press("Remove", &mut native);

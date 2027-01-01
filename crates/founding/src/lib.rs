@@ -9,7 +9,10 @@ mod next;
 pub mod opening;
 mod setup;
 
-pub use next::{Consent, FOUNDED_ALREADY, Next, Press, Unnamed, keyed, moved, named, next, signed};
+pub use next::{
+    Consent, FOUNDED_ALREADY, Next, Press, Unnamed, keyed, moved, named, next, signed,
+    workspace_name,
+};
 pub use setup::{Heard, Said, asking, tell, watch};
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

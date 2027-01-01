@@ -29,6 +29,6 @@
     "wallet_password": "Wallet password for your account key:",
     "workspace_name": "Workspace name:",
     "workspace_ready": "Your workspace {network} is ready at {address}.",
-    "your_name": "Your name:"
+    "your_name": "What should people call you?"
   }
 }

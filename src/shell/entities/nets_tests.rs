@@ -1253,7 +1253,7 @@ fn a_network_is_added_at_the_address_typed_for_it_alone(cx: &mut TestAppContext)
     assert_eq!(
         address(cx).1,
         TYPED,
-        "Add a network… took back what was typed"
+        "Add a workspace… took back what was typed"
     );
 }
 

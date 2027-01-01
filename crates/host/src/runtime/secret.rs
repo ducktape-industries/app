@@ -76,7 +76,7 @@ fn name_of(
     if connection.chain.is_empty() {
         return Err(wire::Error::new(
             refusal::NOT_CONNECTED,
-            "not connected to a network",
+            "not connected to a workspace",
         ));
     }
     let signer = props

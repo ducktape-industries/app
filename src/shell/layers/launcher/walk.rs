@@ -6,7 +6,8 @@ use ducktape_host::session::{FoundingState, Progress, Stage, Step, Waiting};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {
-    Names,
+    Workspace,
+    Profile,
     Making,
     Desk,
 }
@@ -14,7 +15,8 @@ pub(super) enum Phase {
 impl Phase {
     pub(super) fn name(self, t: Tongue) -> Words {
         match self {
-            Self::Names => say!(t, names),
+            Self::Workspace => say!(t, workspace),
+            Self::Profile => say!(t, profile),
             Self::Making => say!(t, making),
             Self::Desk => say!(t, desk),
         }
@@ -22,7 +24,8 @@ impl Phase {
 
     pub(super) fn id(self) -> &'static str {
         match self {
-            Self::Names => "founding-names",
+            Self::Workspace => "founding-names",
+            Self::Profile => "founding-profile",
             Self::Making => "founding-making",
             Self::Desk => "founding-desk",
         }
@@ -35,22 +38,11 @@ pub(super) struct Walk<'a> {
     pub(super) network: Option<&'a str>,
 }
 
-pub(super) fn asks_names(state: &FoundingState) -> bool {
-    match &state.stage {
-        Stage::Closed | Stage::Names => true,
-        Stage::Attached(attached) => {
-            let asked = matches!(state.stage.waiting(), Some(Waiting::Details { .. }));
-            let available = attached.stopped.is_none() && attached.refused.is_none();
-            asked && available && !state.busy
-        }
-        Stage::Installing(_) | Stage::Opening(_) => false,
-    }
-}
-
 pub(super) fn shown(state: &FoundingState) -> Walk<'_> {
-    let at = match asks_names(state) {
-        true => Phase::Names,
-        false => Phase::Making,
+    let at = match (state.asks_names(), state.profile) {
+        (true, false) => Phase::Workspace,
+        (true, true) => Phase::Profile,
+        (false, _) => Phase::Making,
     };
     let network = match &state.stage {
         Stage::Closed | Stage::Names | Stage::Installing(_) => None,
@@ -58,7 +50,7 @@ pub(super) fn shown(state: &FoundingState) -> Walk<'_> {
         Stage::Opening(opening) => Some(opening.network.as_str()),
     };
     let named = Some(state.network.as_str()).filter(|network| !network.is_empty());
-    let network = named.or(network).filter(|_| at != Phase::Names);
+    let network = named.or(network).filter(|_| at == Phase::Making);
     Walk { at, network }
 }
 
@@ -247,8 +239,8 @@ pub(super) fn made(state: &FoundingState, t: Tongue) -> Vec<Made> {
 
 #[cfg(test)]
 mod tests {
+    use super::in_the_last_stage;
     use super::{Kind, Phase, Said, Wait, made, shown, unmade, wait};
-    use super::{asks_names, in_the_last_stage};
     use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
     use ducktape_host::session::{
         Attached, Founded, FoundingState, Heard, Input, InputKind, Part, Progress, Stage, Step,
@@ -336,10 +328,10 @@ mod tests {
             node: vec![3; 32],
         };
         let mut state = on(attached(Vec::new(), waiting));
-        assert!(asks_names(&state));
+        assert!(state.asks_names());
         assert_eq!(shown(&state).network, None);
         state.busy = true;
-        assert!(!asks_names(&state));
+        assert!(!state.asks_names());
         assert_eq!(shown(&state).at, Phase::Making);
     }
 

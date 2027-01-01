@@ -211,7 +211,7 @@ fn a_tapped_switch_that_does_not_land_leaves_nothing_behind(cx: &mut TestAppCont
     assert!(!switching(cx), "a switch the session never started waits");
     assert_eq!(
         alert(cx).map(|(title, _)| english(title)),
-        Some("Another network".to_owned()),
+        Some("Another workspace".to_owned()),
         "the tap was not said"
     );
     root.update(cx, |root, _| root.alert = None);

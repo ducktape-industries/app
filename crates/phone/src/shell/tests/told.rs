@@ -58,7 +58,7 @@ fn a_sheet_takes_the_keys_as_it_comes_and_gives_them_back_as_it_goes(cx: &mut Te
     click("tab/account", cx);
     cx.simulate_keystrokes("tab");
     frames(cx);
-    tab_to("Button Add a network…", cx);
+    tab_to("Button Add a workspace…", cx);
     press("enter", cx);
     run_out(cx);
     assert_eq!(sheet_up(&root, cx).0, Some(Sheet::Switch));
@@ -69,7 +69,7 @@ fn a_sheet_takes_the_keys_as_it_comes_and_gives_them_back_as_it_goes(cx: &mut Te
     );
     let behind = told(cx)
         .iter()
-        .any(|node| said(node) == "Button Add a network…");
+        .any(|node| said(node) == "Button Add a workspace…");
     assert!(!behind, "the page is still read under the sheet");
     for _ in 0..12 {
         cx.simulate_keystrokes("tab");
@@ -79,7 +79,7 @@ fn a_sheet_takes_the_keys_as_it_comes_and_gives_them_back_as_it_goes(cx: &mut Te
     cx.simulate_keystrokes("escape");
     run_out(cx);
     assert_eq!(sheet_up(&root, cx).0, None);
-    assert_eq!(with_the_keys(cx), "Button Add a network…");
+    assert_eq!(with_the_keys(cx), "Button Add a workspace…");
 }
 
 /// The room shows a sheet while an alert stands over it, the alert goes, then the sheet.

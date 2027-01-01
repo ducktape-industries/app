@@ -329,7 +329,7 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
         (
             "valset",
             RoleAsk::Network,
-            "chat asks to change this network in your name",
+            "chat asks to change this workspace in your name",
         ),
         (
             identity_contract::PROGRAM,

@@ -48,7 +48,7 @@ fn the_current_row_still_tells_namesakes_apart_when_it_opens_settings(cx: &mut T
     cx.update(ducktape_host::render::draw_frame);
     let rows: Vec<_> = told::told(cx).iter().map(told::said).collect();
     for row in [
-        "Button lab#01010101, Manage networks…, current",
+        "Button lab#01010101, Manage workspaces…, current",
         "Button lab, lab#02020202 · south.example",
     ] {
         assert!(

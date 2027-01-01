@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(state.status, wire::MediaStatus::Failed);
         assert_eq!(
             state.detail,
-            "이 소리를 재생할 수 없습니다: 연결된 노드가 없습니다"
+            "이 소리를 재생할 수 없습니다: 연결된 컴퓨터가 없습니다"
         );
     }
 }
