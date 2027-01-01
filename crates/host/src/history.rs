@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 /// A visit still drawn is one the window stepped away from while its seat's view shows it yet: where
 /// it stood is told as the view leaves it. One the person `arrived` in was led to by a link or an icon,
-/// and not by a step its view took from the visit before.
+/// and not by a step its view took from the visit before. One its view `stepped_out_of` was closed for the one before it,
+/// the page that holds it or the very page its link turned out to lead to, and nobody went back from it.
 #[derive(Clone, Debug, PartialEq)]
 struct Visit {
     seat: u64,
@@ -29,6 +30,7 @@ struct Visit {
     is_still_drawn: bool,
     followed: bool,
     arrived: bool,
+    stepped_out_of: bool,
 }
 
 /// What a stacked window shows in a visit: a page of a program, by the first of its seats, or what a seat has yet to
@@ -54,6 +56,7 @@ impl Visit {
             is_still_drawn: false,
             followed: false,
             arrived: false,
+            stepped_out_of: false,
         }
     }
 
@@ -449,7 +452,8 @@ impl History {
             self.visits[top].shown = named;
             return None;
         };
-        for left in self.visits.split_off(top - back).into_iter().rev() {
+        for mut left in self.visits.split_off(top - back).into_iter().rev() {
+            left.stepped_out_of = true;
             self.lies_ahead(left);
         }
         Some(self.stood())
@@ -503,13 +507,15 @@ impl History {
         latest.map(|at| at > 0 || self.is_from_beneath() || self.was_led_back_to(seat))
     }
 
-    /// Whether the person came back to `seat` in a stacked window from a page of its program a link had led them on
-    /// to. That page may be one its view would leave this one by, so Back is the window's.
+    /// Whether the person went back to `seat` in a stacked window from a page of its program a link had led them on
+    /// to. That page may be one its view would leave this one by, so Back is the window's. One the view stepped out of
+    /// to come here is none of those.
     fn was_led_back_to(&self, seat: u64) -> bool {
         let program = self.first_seat_like(seat);
-        let is_its_own =
-            |visit: &Visit| visit.arrived && self.first_seat_like(visit.seat) == program;
-        self.stacked && self.forward.iter().any(is_its_own)
+        let is_its_own = |visit: &Visit| self.first_seat_like(visit.seat) == program;
+        let was_gone_back_from = |visit: &Visit| visit.arrived && !visit.stepped_out_of;
+        let led_on = |visit: &Visit| is_its_own(visit) && was_gone_back_from(visit);
+        self.stacked && self.forward.iter().any(led_on)
     }
 
     pub fn before_in(&self, seat: u64) -> bool {
@@ -634,8 +640,9 @@ impl History {
     }
 
     /// A screen come to again is where the person is now, and no longer where they were before: each stands once, where
-    /// it was come to last, and none that stands here lies ahead. Where that takes the first visit, the window is left
-    /// as it was to be: by the root beneath that visit, or to what it stood over.
+    /// it was come to last, and none that stands here lies ahead. Where that takes the first visit from under others, the
+    /// window is left as it was to be: by the root beneath that visit, or to what it stood over. With no other screen
+    /// here it is the first visit still, which its view leaves by the pages over its root.
     fn has_each_screen_once(&mut self) {
         if !self.stacked {
             return;
@@ -644,7 +651,8 @@ impl History {
             .map(|visit| self.screen_of(visit))
             .collect();
         let comes_again = |at: usize| screens[at + 1..].contains(&screens[at]);
-        let goes = (self.visits.first()).filter(|_| comes_again(0));
+        let others_stand_here = screens.iter().any(|screen| *screen != screens[0]);
+        let goes = (self.visits.first()).filter(|_| comes_again(0) && others_stand_here);
         let beneath = (goes.filter(|first| self.has_its_root_beneath(first)))
             .map(|first| Visit::new(first.seat, Shown::Named(root())));
         self.is_from_beneath |= goes.is_some() && beneath.is_none();

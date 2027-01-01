@@ -393,6 +393,20 @@ fn a_link_from_a_thread_to_its_room_goes_back_to_the_thread_and_from_there_to_th
 }
 
 #[test]
+fn a_second_link_to_the_only_screen_leaves_it_to_its_view_which_goes_out_to_the_room() {
+    for again_in in [1, 3] {
+        let mut window = phone();
+        linked(&mut window, 1, b"thread");
+        linked(&mut window, again_in, b"message in the thread");
+        window.replace(again_in, b"thread".to_vec());
+        assert_eq!(window.before(again_in), Some(false), "in {again_in}");
+        steps_out(&mut window, b"room");
+        let back = [("chat", "room"), ("chat", "")];
+        assert_eq!(seen_going_back(&mut window), seen(&back), "in {again_in}");
+    }
+}
+
+#[test]
 fn what_was_opened_over_a_list_come_to_again_is_left_to_where_the_list_was_left_to() {
     let mut window = phone();
     window.arrive(1, Arrival::Front);

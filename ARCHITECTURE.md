@@ -283,8 +283,9 @@ programs and then moves the pin here.
   to return to, and the view leaves its pages one by one down to its root.
   On the phone each screen stands in the history once, where the person last came
   to it, as a window does in the list of Alt+Tab (`History::has_each_screen_once`).
-  A link into the page shown moves within it. A page opened again that stands
-  beneath goes from there and comes on top, so Back leads to where it was opened
+  A link into the page shown moves within it and leaves the way back as it was,
+  also where the view finds only later that it is that page. A page opened again
+  that stands beneath goes from there and comes on top, so Back leads to where it was opened
   now, and never to the same screen twice. A screen is a page of a program,
   whichever of its seats shows it (`History::shows`), and the shell's own pages
   keep the same rule (`Root::push_page`). That page is the name a view gives
