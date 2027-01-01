@@ -793,7 +793,7 @@ impl ViewTree {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn line_for_test(&self, name: &str) -> Option<Entity<InputState>> {
         let id = wire::ElementIdWire::Name(name.to_owned().into());
         let field = self

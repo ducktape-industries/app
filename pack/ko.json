@@ -955,10 +955,6 @@
     "Emphasis",
     "강조"
   ],
-  "empty_tab": [
-    "Empty tab",
-    "빈 탭"
-  ],
   "empty_window": [
     "empty window",
     "빈 창"
@@ -2415,13 +2411,13 @@
     "Open",
     "열기"
   ],
-  "open_another_empty_tab": [
-    "Open another empty tab",
-    "빈 탭 하나 더 열기"
-  ],
   "open_another_in_a_new_tab": [
     "Open another {label} in a new tab",
     "새 탭에 {label} 하나 더 열기"
+  ],
+  "open_another_new_tab": [
+    "Open another new tab",
+    "새 탭 하나 더 열기"
   ],
   "open_at_login": [
     "Open at login",
@@ -2568,8 +2564,8 @@
     "로그인하면 창을 띄우지 않고 Ducktape를 실행합니다. 앱이 닫혀 있는 동안 중지된 노드가 다시 시작됩니다."
   ],
   "opens_new_tab_next_to": [
-    "{n} opens a new tab next to the one you are in: type part of a program's name, pick it with ↑↓ and open it with ↵.",
-    "{n, particle, 은/는} 지금 탭 옆에 새 탭을 엽니다. 프로그램 이름 일부를 입력하고 ↑↓로 고른 뒤 ↵로 여세요."
+    "{n} opens a new tab next to the one you are in: type part of a name, pick it with ↑↓ and open it with ↵.",
+    "{n, particle, 은/는} 지금 탭 옆에 새 탭을 엽니다. 이름 일부를 입력하고 ↑↓로 고른 뒤 ↵로 여세요."
   ],
   "or": [
     "or",

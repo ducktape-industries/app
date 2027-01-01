@@ -79,7 +79,7 @@ pub use roster::{
     valid_route,
 };
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SaysAway, SidebarSays,
+    EmptyTab, Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, SaysAway, SidebarSays,
     SidebarSeats, SpotlightOffer, chain_named, chain_of, changes_channel, forget_writes,
     name_as_read, named, open_network, slug, visit,
 };
@@ -586,6 +586,7 @@ pub struct Listing {
     pub menus: Vec<menus::Row>,
     pub help: Vec<menus::Help>,
     pub over_all: Option<String>,
+    pub new_tab: Option<String>,
     pub description: Phrase,
     /// What a network knows the pack these names are in by.
     pub pack: Option<String>,
@@ -659,6 +660,7 @@ fn said_by(chain: &str, text: &str) -> Listing {
             menus: manifest::menus(text).into_iter().map(row).collect(),
             help: manifest::help(text).into_iter().map(section).collect(),
             over_all: manifest::over_all(text),
+            new_tab: manifest::spot(text, manifest::Spot::NewTab),
             shortcuts: manifest::shortcuts(text),
             shared_lanes: manifest::shared_lanes(text),
             wire: manifest.wire_id,
@@ -1025,6 +1027,29 @@ pub fn seat_ticking_on_for_test(
     min_width: u32,
     frames: &[wire::Frame],
 ) {
+    let code = view::prepared_on_for_test(runner, ticking_wat("", frames));
+    seat_code_on_for_test(runner, network, program, min_width, code);
+}
+
+/// [`seat_started_for_test`] on `runner`, its view answering `frames` as [`seat_ticking_for_test`]'s does.
+/// Its code is the one [`Roster::listing`] lists, so every other pane of `program` starts of it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_started_on_for_test(
+    runner: &Arc<dyn ViewRunner>,
+    network: &Network,
+    program: &'static str,
+    lines: &[(&str, &str)],
+    frames: &[wire::Frame],
+) {
+    let code = ticking_wat(&view::manifest_section_for_test(lines), frames);
+    let code = wat::parse_str(code).expect("the test's view parses");
+    let listed = Some(roster::LISTED_FOR_TEST);
+    let started = View::started_on_for_test(runner, listed, network, program, &code);
+    seat_slot_for_test(network, program, Slot::Ready(Box::new(started)));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn ticking_wat(manifest: &str, frames: &[wire::Frame]) -> String {
     assert!(!frames.is_empty(), "a view answers at least one frame");
     let mut data = String::new();
     let mut arms = String::new();
@@ -1044,10 +1069,9 @@ pub fn seat_ticking_on_for_test(
             arms += &format!("i64.const {tick}{}", " end".repeat(nth));
         }
     }
-    let code = view::prepared_on_for_test(
-        runner,
-        format!(
-            r#"(module
+    format!(
+        r#"(module
+            {manifest}
             (memory (export "memory") 2)
             (global $n (mut i32) (i32.const 0))
             {data}
@@ -1058,9 +1082,7 @@ pub fn seat_ticking_on_for_test(
                 {arms})
             (func (export "snapshot") (result i64) unreachable)
             (func (export "restore") (param i32 i32) (result i64) unreachable))"#
-        ),
-    );
-    seat_code_on_for_test(runner, network, program, min_width, code);
+    )
 }
 
 /// The places `program`'s seated views name, as their manifest would.

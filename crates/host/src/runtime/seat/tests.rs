@@ -2814,6 +2814,42 @@ fn a_test_seat_compiled_as_listed_starts_in_the_call_that_claims_it() {
     assert_eq!(landed(&lock(&seat)), "ready");
 }
 
+/// Another pane of a program that runs in one starts of the code that one runs, in the call that opens
+/// it, also where it claims the seat a closed pane gave back, which holds its code no longer.
+#[test]
+fn another_pane_of_a_program_starts_of_the_code_it_runs() {
+    const PROGRAM: &str = "compiled-runs-already";
+    let network = crate::runtime::Network::for_test(crate::runtime::Roster::listing(&[PROGRAM]));
+    crate::runtime::seat_compiled_for_test(&network, PROGRAM, "Compiled", "");
+    let first = mounted(&network, PROGRAM, 7111);
+    futures::executor::block_on(start_in(first.clone(), PROGRAM));
+    assert_eq!(landed(&lock(&first)), "ready");
+    let second = mounted(&network, PROGRAM, 7112);
+    assert!(lock(&second).to_start.is_some(), "a loader has its load");
+
+    let given_back = Mounted::seat();
+    let mut code = ViewCode::listed_for_test("Compiled", "", 320);
+    code.held = None;
+    lock(&given_back).slot = Slot::Compiled(code);
+    lock(&network.seats).insert((PROGRAM, 0), given_back);
+    let third = mounted(&network, PROGRAM, 7113);
+    assert!(lock(&third).to_start.is_some(), "a loader has its load");
+
+    // panes nobody looked at since the program changed run what was there before
+    for instance in 7114..7122 {
+        let left = mounted(&network, PROGRAM, instance);
+        futures::executor::block_on(start_in(left.clone(), PROGRAM));
+        let mut left = lock(&left);
+        let Slot::Ready(view) = &mut left.slot else {
+            panic!("it starts of the code that is listed");
+        };
+        let code = view.code.as_mut().expect("its code");
+        code.blob = Some(blob_id(b"the code before"));
+    }
+    let last = mounted(&network, PROGRAM, 7122);
+    assert!(lock(&last).to_start.is_some(), "a loader has its load");
+}
+
 /// A pane that claims a seat while its preload is on the way: the preload
 /// lands compiled, and the pane's own load starts the view.
 #[test]

@@ -217,10 +217,16 @@ impl PaneLayer {
             let seat = self.seats.read(cx).seat(pane.instance);
             if let Some(seat) = &seat {
                 let keys_free = desk_keys && layout.front() == Some(index);
-                seat.update(cx, |seat, cx| seat.set_keys_free(keys_free, cx));
+                let comes_to_the_front = keys_free && self.front != Some(pane.instance);
+                seat.update(cx, |seat, cx| {
+                    seat.set_keys_free(keys_free, cx);
+                    if comes_to_the_front {
+                        seat.keep_keys_for_its_start(window, cx);
+                    }
+                });
             }
             match self.views.get(&pane.instance) {
-                Some(view) if seat.is_some() && view.read(cx).body.awaits_seat() => {
+                Some(view) if view.read(cx).body.gives_way_to(seat.as_ref(), pane) => {
                     self.views.remove(&pane.instance);
                 }
                 Some(_) => continue,
@@ -606,7 +612,7 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
 }
 
 /// What a pane shows: its seat's tree or standin, the app's own Help, Settings,
-/// or an empty window's finder, each a cached view of its own; or debug mode's
+/// or an empty window's finder where no view has a page for it, each a cached view of its own; or debug mode's
 /// Memory window, uncached, so it reads on every frame the window draws.
 enum Body {
     Seat(Observed<Seat>),
@@ -620,8 +626,13 @@ enum Body {
 }
 
 impl Body {
-    fn awaits_seat(&self) -> bool {
-        matches!(self, Body::Missing)
+    /// A seat came where none was, or an empty tab lost the one whose page it showed.
+    fn gives_way_to(&self, seat: Option<&Entity<Seat>>, pane: &layout::Pane) -> bool {
+        match self {
+            Body::Missing | Body::Empty(_) => seat.is_some(),
+            Body::Seat(_) => seat.is_none() && pane.is_empty(),
+            _ => false,
+        }
     }
 }
 
@@ -914,7 +925,7 @@ impl PaneAction {
             Self::Another => (
                 "another",
                 match content {
-                    Content::Empty => say!(t, open_another_empty_tab),
+                    Content::Empty => say!(t, open_another_new_tab),
                     _ => say!(t, open_another_in_a_new_tab, label),
                 },
                 IconName::Plus,

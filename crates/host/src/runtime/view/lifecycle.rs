@@ -1135,9 +1135,20 @@ impl View {
     /// thread ([`Self::seated_from`]).
     #[cfg(any(test, feature = "test-support"))]
     pub fn started_for_test(network: &Network, program: &'static str, bytes: &[u8]) -> Self {
+        Self::started_on_for_test(crate::contract::runner(), None, network, program, bytes)
+    }
+
+    /// [`Self::started_for_test`] on `runner`, its code being `blob`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn started_on_for_test(
+        runner: &Arc<dyn ViewRunner>,
+        blob: Option<::abi::BlobId>,
+        network: &Network,
+        program: &'static str,
+        bytes: &[u8],
+    ) -> Self {
         let connection = lock(&network.connection).clone();
         let started = async {
-            let runner = crate::contract::runner();
             let hash = {
                 use sha2::Digest as _;
                 sha2::Sha256::digest(bytes).into()
@@ -1145,7 +1156,7 @@ impl View {
             let prepared = Self::prepare(&**runner, hash, Code::of(bytes), program).await?;
             let code = view_code(
                 runner,
-                None,
+                blob,
                 (hash, prepared.hold),
                 (&connection.chain, bytes),
             );

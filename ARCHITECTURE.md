@@ -45,6 +45,10 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   answer that has a place measured before it gives a field the keys, as a list
   does that opens over its control, goes on until the view has answered the
   measure (`render::MeasuredFirst`). A key it only hears keeps nothing.
+  Opening a pane keeps them too: what is typed before its view drew what it
+  opens with waits for that, its first two ticks at most, and only where its
+  code is at hand, as another pane's that runs the program is
+  (`Seat::keep_keys_for_its_start`).
   What one touch of the keyboard writes reaches the view in one
   tick, however many edits the system makes of it: iOS takes a Hangul
   syllable out and puts a fuller one in, and a view told of each would draw
@@ -220,6 +224,16 @@ programs and then moves the pin here.
   (`Nets::asked`).
   On a web page and on the iPhone, a page of the web that a view shows lies over all
   the app draws, and so over this.
+- **The page of an empty tab.** What stands in an empty tab is a page of the view in the network's `sidebar`
+  role, which names it by a route of its own (`spots` in its manifest). `Rail::empty_tab` says which page that
+  is, and `DeskSeats` seats the view once more in each empty tab and sends the route there once. That seat is
+  answered as the sidebar is, as no window's sidebar (`slot::Seated::Tab`), and is not kept current while its tab is
+  out of sight. The pane itself stays `Content::Empty`: what the page says of its title or its place never lands
+  on it, so the tab is called New tab, stands in no list, and a program opened in the panel takes it. A link the
+  page opens with no place named opens in its tab (`Windows::slot_window`), and where what it names stands in
+  another pane already, that one comes forward and the empty tab closes (`close_the_empty_tab_of`). What the page
+  shows and how it fits its pane are the view's. The app draws a list of the programs there (`EmptyPane`) only on a network
+  whose sidebar names no page, and nothing until it knows which of the two it is.
 - **Coloured code.** The app carries the grammars that colour code on every network
   and on none (`crates/host/src/code.rs`). The program in the network's `languages`
   role adds languages of the network's own, and more names for those the app
@@ -321,7 +335,7 @@ programs and then moves the pin here.
   Pressing in a panel gives it the keys; pressing in search, the sidebar or a view over the desk
   leaves that choice alone. `pane_drag::raise` listens above the panes but below what covers
   them, so a press inside a field counts and one on a floating window does not. `Layout::open`
-  fills a focused empty tab, takes a free root of the program in that panel or opens a tab there.
+  fills a focused empty tab, whatever page stands in it, takes a free root of the program in that panel or opens a tab there.
   A root in another panel or a pop-out stays put. `Beside` opens a new tab next to the asker.
   The pane holds the item until its view reports what it shows. If no view has started or the
   view does not follow `host.items`, the route itself stands for the item. Once the view reports

@@ -5181,6 +5181,7 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
 
 mod arriving;
 mod busy_view;
+mod new_tab;
 mod scenarios;
 
 #[gpui_kit::test]

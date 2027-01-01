@@ -141,7 +141,12 @@ fn what_is_held_is_told_to_the_list_the_shell_seats_and_not_to_the_slots_view() 
     assert!(tells(&view));
     unseat_list(view.program, 61);
     assert!(!tells(&view), "its list was closed");
-    slot::seat("held-tests-told", view.program, 61, 1);
+    slot::seat(
+        "held-tests-told",
+        view.program,
+        61,
+        slot::Seated::Sidebar(1),
+    );
     assert!(!tells(&view), "the sidebar's own view");
     slot::unseat(view.program, 61);
 }

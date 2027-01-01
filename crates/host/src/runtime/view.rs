@@ -580,23 +580,30 @@ pub fn manifest_for_test(lines: &[(&str, &str)]) -> String {
     wire::manifest::LINES.map(said).join("\n")
 }
 
-/// A view whose manifest says `lines` ([`manifest_for_test`]), and whose exports do nothing.
+/// [`manifest_for_test`] as the section of a view's text that holds it.
 #[cfg(any(test, feature = "test-support"))]
-pub fn declaring_for_test(lines: &[(&str, &str)]) -> Vec<u8> {
+pub fn manifest_section_for_test(lines: &[(&str, &str)]) -> String {
     let manifest: String = manifest_for_test(lines)
         .bytes()
         .map(|byte| format!("\\{byte:02x}"))
         .collect();
+    let section = wire::manifest::MANIFEST_SECTION;
+    format!(r#"(@custom "{section}" "{manifest}")"#)
+}
+
+/// A view whose manifest says `lines` ([`manifest_for_test`]), and whose exports do nothing.
+#[cfg(any(test, feature = "test-support"))]
+pub fn declaring_for_test(lines: &[(&str, &str)]) -> Vec<u8> {
+    let manifest = manifest_section_for_test(lines);
     wat::parse_str(format!(
         r#"(module
-            (@custom "{}" "{manifest}")
+            {manifest}
             (memory (export "memory") 1)
             (func (export "alloc") (param i32) (result i32) i32.const 64)
             (func (export "init"))
             (func (export "tick") (param i32 i32) (result i64) unreachable)
             (func (export "snapshot") (result i64) unreachable)
-            (func (export "restore") (param i32 i32) (result i64) unreachable))"#,
-        wire::manifest::MANIFEST_SECTION
+            (func (export "restore") (param i32 i32) (result i64) unreachable))"#
     ))
     .expect("the test's view parses")
 }

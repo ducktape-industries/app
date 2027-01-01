@@ -652,6 +652,17 @@ impl Network {
         }
     }
 
+    /// What stands in an empty tab here: the page the view in `roster`'s `sidebar` role names for one
+    /// among its own, else the app's list of the programs.
+    pub fn empty_tab(&self, roster: &Roster) -> EmptyTab {
+        let says = self.sidebar_names(roster, |listing| listing.new_tab.clone());
+        match (says, roster.slotted()) {
+            (SidebarSays::Unread, _) => EmptyTab::Coming,
+            (SidebarSays::At(route), Some(program)) => EmptyTab::Page { program, route },
+            (SidebarSays::At(_) | SidebarSays::Nothing, _) => EmptyTab::Programs,
+        }
+    }
+
     fn sidebar_seats(
         &self,
         roster: &Roster,
@@ -1723,8 +1734,31 @@ pub enum SidebarSays {
     /// The view that says so is still on its way.
     Unread,
     Nothing,
-    /// A link path (`view_wire::manifest::starts`).
+    /// A link path (`view_wire::manifest::starts`), or a route of its own (`manifest::spot`).
     At(String),
+}
+
+/// What stands in an empty tab ([`Network::empty_tab`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmptyTab {
+    /// The view that says so is still on its way.
+    Coming,
+    /// The app's own list of the network's programs.
+    Programs,
+    /// The view in the `sidebar` role, at the page it names for this.
+    Page {
+        program: &'static str,
+        route: String,
+    },
+}
+
+impl EmptyTab {
+    pub fn page(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Page { program, route } => Some((program, route)),
+            Self::Coming | Self::Programs => None,
+        }
+    }
 }
 
 fn knows_the_place(listing: &Listing) -> bool {
@@ -2801,6 +2835,26 @@ mod rail_tests {
             SidebarSeats::Nobody,
             "a sidebar from before the line"
         );
+    }
+
+    #[test]
+    fn an_empty_tab_shows_the_page_the_sidebar_names_or_the_programs() {
+        const SIDEBAR: &str = "rail-tests-new-tab-sidebar";
+        let network = Network::new();
+        let roster = Roster::listing(&[SIDEBAR]);
+        let empty_tab = || network.empty_tab(&roster);
+        assert_eq!(empty_tab(), EmptyTab::Programs, "no sidebar");
+        roster.bind(Some(abi::Roles::from_iter([(slot::ROLE, SIDEBAR)])));
+        assert_eq!(empty_tab(), EmptyTab::Coming);
+        let says = |new_tab: Option<&str>| Listing {
+            new_tab: new_tab.map(str::to_owned),
+            ..Default::default()
+        };
+        (network.faces).wear_for_test(SIDEBAR, Some(says(Some("start"))));
+        assert_eq!(empty_tab().page(), Some((SIDEBAR, "start")));
+        network.faces.wear_for_test(SIDEBAR, Some(says(None)));
+        let before_the_line = empty_tab();
+        assert_eq!(before_the_line, EmptyTab::Programs);
     }
 
     #[test]

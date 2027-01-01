@@ -12,7 +12,7 @@ use gpui_kit::{Context, Window};
 
 pub(in crate::shell) fn label(rail: &[crate::runtime::RailRow], content: Content) -> Phrase {
     match content {
-        Content::Empty => phrase!(empty_tab),
+        Content::Empty => phrase!(new_tab),
         Content::Help => phrase!(help),
         Content::Memory => phrase!(memory),
         Content::Settings => phrase!(settings),
@@ -30,7 +30,7 @@ pub(in crate::shell) fn icon(
     content: Content,
 ) -> Option<gpui_kit::SharedString> {
     let own = match content {
-        Content::Empty => "icons/search.svg",
+        Content::Empty => "icons/plus.svg",
         Content::Help => "icons/book-open.svg",
         Content::Memory => "icons/memory-stick.svg",
         Content::Settings => "icons/settings.svg",

@@ -176,6 +176,87 @@ fn what_is_typed_straight_after_enter_goes_to_the_line_enter_opens(cx: &mut Test
     assert!(!is_waiting(&mut native));
 }
 
+/// A pane just opened has the keys before its view drew anything. The first tick of such a view only
+/// asks where it was opened, and the second draws the line it gives them to.
+#[gpui_kit::test]
+fn what_is_typed_while_a_view_starts_goes_to_the_line_it_opens_with(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let asks_on = wire::Frame {
+        busy: true,
+        ..page(vec![button()])
+    };
+    let network = crate::runtime::Network::new();
+    let pump = answers_in_order(&network, "keyboard-tab", &[asks_on, two_lines("")]);
+    pump.hold();
+    let (seat, _, mut native) = another(&network, cx, "keyboard-tab", false);
+    opens_with_the_keys(&seat, &mut native);
+    native.simulate_input("ask Bo");
+    assert!(is_waiting(&mut native));
+    assert!(pump.release_next());
+    native.run_until_parked();
+    next_frame(&mut native);
+    draw_now(&mut native);
+    assert!(is_waiting(&mut native), "the line is still to come");
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
+    assert!(!is_waiting(&mut native));
+}
+
+/// A view that asks nothing on and takes no keys as it opens leaves them where they were.
+#[gpui_kit::test]
+fn a_view_that_starts_keeps_the_keys_no_longer_than_its_first_frames(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let pump = answers_in_order(&network, "keyboard-tab-quiet", &[two_lines("")]);
+    pump.hold();
+    let (seat, _, mut native) = another(&network, cx, "keyboard-tab-quiet", false);
+    opens_with_the_keys(&seat, &mut native);
+    native.simulate_input("ask Bo");
+    assert!(is_waiting(&mut native));
+    everything_lands(&pump, &mut native);
+    assert!(!is_waiting(&mut native));
+    assert_eq!(reads(&seat, &mut native), ["", ""]);
+    // it is told what its first draw found in a tick of its own
+    everything_lands(&pump, &mut native);
+    opens_with_the_keys(&seat, &mut native);
+    assert!(
+        !is_waiting(&mut native),
+        "it is drawn: there is nothing to wait for"
+    );
+}
+
+/// The first call may never end. Under the standin of a view that was sent somewhere as it opened too.
+#[gpui_kit::test]
+fn a_view_whose_first_call_is_past_a_slice_keeps_the_keys_no_longer(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let pump = answers_in_order(&network, "keyboard-tab-loops", &[two_lines("")]);
+    pump.hold();
+    let (seat, _, mut native) = another(&network, cx, "keyboard-tab-loops", false);
+    opens_with_the_keys(&seat, &mut native);
+    seat.update(&mut native, |seat, cx| {
+        seat.show_standin(Standin::from(&Slot::Loading), cx)
+    });
+    assert!(is_waiting(&mut native));
+    pump.past(1);
+    native.run_until_parked();
+    assert!(!is_waiting(&mut native));
+    opens_with_the_keys(&seat, &mut native);
+    assert!(!is_waiting(&mut native), "its pane came to the front again");
+    everything_lands(&pump, &mut native);
+}
+
+fn opens_with_the_keys(seat: &Entity<Seat>, native: &mut VisualTestContext) {
+    native.update(|window, cx| {
+        window.activate_window();
+        seat.update(cx, |seat, cx| {
+            seat.set_keys_free(true, cx);
+            seat.keep_keys_for_its_start(window, cx);
+        });
+    });
+}
+
 /// A phone writes a letter without a key, in the field of the last frame it was shown.
 #[gpui_kit::test]
 fn the_line_enter_was_pressed_in_takes_letters_until_its_answer_is_drawn(cx: &mut TestAppContext) {

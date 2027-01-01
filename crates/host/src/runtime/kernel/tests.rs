@@ -372,7 +372,12 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             view.program = "acl-programs";
             view.listing.capabilities = vec![family];
             let chain = view.connection.chain.clone();
-            slot::seat(&chain, view.program, view.instance, 1);
+            slot::seat(
+                &chain,
+                view.program,
+                view.instance,
+                slot::Seated::Sidebar(1),
+            );
             let request = wire::Request {
                 id: 1,
                 kind: (*kind).into(),
@@ -1381,7 +1386,7 @@ fn the_sidebar_opens_a_page_of_its_network_with_no_press_only_while_the_app_gree
     slot::publish_greeting(&chain, true);
     let (refused, _) = asks(1, room, methods::LinkPlace::Here);
     assert_eq!(refused.as_deref(), needs_a_press, "it is no sidebar");
-    slot::seat(&chain, program, instance, 1);
+    slot::seat(&chain, program, instance, slot::Seated::Sidebar(1));
     for (id, page) in [(2, room), (3, "duck://chat/room/7")] {
         let opened = asks(id, page, methods::LinkPlace::Here);
         assert_eq!(opened, (None, vec![Intent::OpenLink(page.into())]));

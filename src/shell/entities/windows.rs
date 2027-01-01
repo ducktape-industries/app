@@ -239,7 +239,7 @@ impl Opens {
     }
 }
 
-/// Where a pressed link opens, and the window whose sidebar held it when it was a row of one.
+/// Where a pressed link opens, and the window whose sidebar or empty tab held it when it was a row of one.
 #[derive(Clone, Copy)]
 struct Pressed {
     opens: Opens,
@@ -4516,7 +4516,8 @@ impl Windows {
         let pressed = Pressed { opens, row };
         let live = self.pane_in_a_live_room(on, program, cx);
         if let Some((pane, route)) = live.zip(route.clone()) {
-            return self.raise_pane(on, program, pane, route, cx);
+            self.raise_pane(on, program, pane, route, cx);
+            return self.close_the_empty_tab_of(opens, cx);
         }
         let by_item = match opens {
             Opens::Desk(from) | Opens::Tagged(from, _) => {
@@ -4533,7 +4534,7 @@ impl Windows {
             }
         };
         if self.raise_item(on, program, &route, &route, opens, cx) {
-            return;
+            return self.close_the_empty_tab_of(opens, cx);
         }
         let Some(ItemAsk {
             ask,
@@ -4688,7 +4689,10 @@ impl Windows {
         let asks_for_no_place = matches!(opens, Opens::Desk(_) | Opens::Tagged(..));
         let shown = raised || (asks_for_no_place && self.opens_over_all(on, program, &route, cx));
         match (shown, row) {
-            (true, _) => None,
+            (true, _) => {
+                self.close_the_empty_tab_of(opens, cx);
+                None
+            }
             (false, Some(key)) => self.open_row_pane(key, program, item, route, origin, cx),
             (false, None) if pending && asks_for_no_place => {
                 self.open_pane_seat(on, (program, item, route), None, cx)
@@ -4704,6 +4708,22 @@ impl Windows {
             }
             _ => None,
         }
+    }
+
+    /// What was picked in an empty tab came forward where it stood already, and the tab is done.
+    fn close_the_empty_tab_of(&mut self, opens: Opens, cx: &mut Context<Self>) {
+        let tab = opens.source().and_then(|tab| self.empty_tab(tab, cx));
+        if let Some((key, index)) = tab {
+            self.close_pane(key, index, cx);
+        }
+    }
+
+    fn empty_tab(&self, instance: u64, cx: &App) -> Option<(WindowKey, usize)> {
+        let is_it = |pane: &Pane| pane.instance == instance && pane.is_empty();
+        self.by_window.iter().find_map(|(key, own)| {
+            let panes = &own.desk.read(cx).get().panes;
+            Some((*key, panes.iter().position(is_it)?))
+        })
     }
 
     /// `route` opened in the view of `program` that stays over every screen of `on`'s console, brought
@@ -4742,11 +4762,13 @@ impl Windows {
         true
     }
 
+    /// The window whose sidebar the view `instance` is, or one of whose tabs it fills while that is empty.
     fn slot_window(&self, instance: u64, cx: &App) -> Option<WindowKey> {
-        self.by_window.iter().find_map(|(key, own)| {
+        let of_a_sidebar = self.by_window.iter().find_map(|(key, own)| {
             let hosted = own.sidebar.read(cx).hosted()?;
             (hosted.instance == instance).then_some(*key)
-        })
+        });
+        of_a_sidebar.or_else(|| self.empty_tab(instance, cx).map(|(key, _)| key))
     }
 
     fn open_row_pane(

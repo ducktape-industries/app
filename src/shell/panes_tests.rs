@@ -585,10 +585,13 @@ fn tabs_with_no_room_are_listed_by_the_button_that_counts_them(cx: &mut TestAppC
     );
 }
 
+/// A key once all that was on its way is here: until the view of a pane just opened has started, a key
+/// waits for it (`Seat::keep_keys_for_its_start`).
 pub(super) fn key(native: &mut VisualTestContext, stroke: &str) {
     native.update(|window, cx| {
         draw(window, cx);
     });
+    native.run_until_parked();
     native.update(|window, cx| {
         let keystroke =
             gpui_kit::Keystroke::parse_with_os(stroke, crate::shell::keys::os()).unwrap();

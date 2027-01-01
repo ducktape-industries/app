@@ -15,7 +15,7 @@ pub const ROLE: &str = "sidebar";
 
 #[derive(Default)]
 struct Slot {
-    seats: BTreeMap<(&'static str, u64), (String, u32)>,
+    seats: BTreeMap<(&'static str, u64), (String, Seated)>,
     windows: HashMap<String, Watch<Windows>>,
     rails: HashMap<String, Watch<methods::SlotRail>>,
     readers: HashMap<String, Tongue>,
@@ -96,10 +96,25 @@ fn slot() -> std::sync::MutexGuard<'static, Slot> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub fn seat(chain: &str, program: &'static str, instance: u64, window: u32) {
+/// Where a seat of the `sidebar` role's view stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seated {
+    /// In the sidebar slot of a window, by the window's number.
+    Sidebar(u32),
+    /// In an empty tab, with the page it has for one: no window's sidebar.
+    Tab,
+}
+
+pub(in crate::runtime) fn stands_in_a_tab(program: &'static str, instance: u64) -> bool {
+    let slot = slot();
+    let seat = slot.seats.get(&(program, instance));
+    seat.is_some_and(|(_, seated)| *seated == Seated::Tab)
+}
+
+pub fn seat(chain: &str, program: &'static str, instance: u64, seated: Seated) {
     let mut slot = slot();
     let seat = (program, instance);
-    let was = slot.seats.insert(seat, (chain.to_owned(), window));
+    let was = slot.seats.insert(seat, (chain.to_owned(), seated));
     let was = was.map(|(on, _)| on);
     if (was.as_deref() != Some(chain)) & slot.findable.contains_key(&seat) {
         for moved in was.as_deref().into_iter().chain([chain]) {
@@ -383,10 +398,12 @@ pub fn asks_for_test() -> Vec<methods::SlotAsk> {
     slot().typed.borrow().asks.clone()
 }
 
+/// The window whose sidebar a seat is, 0 where it is none's.
 fn here_of(slot: &Slot, program: &'static str, instance: u64) -> u32 {
-    slot.seats
-        .get(&(program, instance))
-        .map_or(0, |(_, window)| *window)
+    match slot.seats.get(&(program, instance)) {
+        Some((_, Seated::Sidebar(window))) => *window,
+        Some((_, Seated::Tab)) | None => 0,
+    }
 }
 
 fn told(here: u32, (front, windows): &Windows) -> methods::SlotWindows {
@@ -514,9 +531,9 @@ mod tests {
         view.instance = 41;
         view.connection.chain = "slot-net".into();
         assert!(!seated(&view));
-        seat("other-net", view.program, 41, 1);
+        seat("other-net", view.program, 41, Seated::Sidebar(1));
         assert!(!seated(&view), "seated for another network");
-        seat("slot-net", view.program, 41, 1);
+        seat("slot-net", view.program, 41, Seated::Sidebar(1));
         assert!(seated(&view));
         unseat(view.program, 41);
         assert!(!seated(&view));
@@ -608,8 +625,8 @@ mod tests {
         let mut view = crate::runtime::kernel::tests::view();
         view.program = "slot-tests-find";
         view.connection.chain = "find-net".into();
-        seat("find-net", view.program, 51, 1);
-        seat("find-net", view.program, 52, 2);
+        seat("find-net", view.program, 51, Seated::Sidebar(1));
+        seat("find-net", view.program, 52, Seated::Sidebar(2));
         let offered = |links: &[&str]| {
             let rows = links
                 .iter()
@@ -634,7 +651,7 @@ mod tests {
         unseat(view.program, 51);
         assert!(moved.has_changed().unwrap(), "a seat took its rows away");
         moved.mark_unchanged();
-        seat("find-net-too", view.program, 52, 1);
+        seat("find-net-too", view.program, 52, Seated::Sidebar(1));
         assert!(
             moved.has_changed().unwrap(),
             "a seat went to another network"

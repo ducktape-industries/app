@@ -1,7 +1,7 @@
 //! The programs a window offers to open, derived at the top: the rail's rows and badges, why they
 //! were not read, and how they are drawn. The empty desk and an empty window draw them.
 use super::{Known, Prefs, Rail, Session, Slice};
-use crate::runtime::{ProgramList, RailRow};
+use crate::runtime::{EmptyTab, ProgramList, RailRow};
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::Worn;
 use ducktape_host::session::{Derived, Link, Reads};
@@ -14,6 +14,7 @@ pub(crate) struct ProgramsDrawn {
     pub(crate) dark: bool,
     pub(crate) rows: Vec<RailRow>,
     pub(crate) list: ProgramList,
+    pub(crate) tab_is_coming: bool,
     pub(crate) badges: BTreeMap<&'static str, i64>,
     pub(crate) network: String,
     pub(crate) worn: Worn,
@@ -48,6 +49,7 @@ impl ProgramsSources {
             dark: prefs.dark(),
             rows: rail.rows().to_vec(),
             list: rail.list(),
+            tab_is_coming: *rail.empty_tab() == EmptyTab::Coming,
             badges: rail.badges().clone(),
             network: session.network.clone(),
             worn: reads.read(&self.known).get().worn_in(session),

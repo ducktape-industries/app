@@ -4,8 +4,9 @@
 //! draws over the well laid out here, and either why
 //! the network has nothing to open or the ways to open something; until its
 //! programs are read, its logo or the app's mark alone, over why and the press that brings
-//! the network back once they could not be), and an empty window on the desk (one field that finds
-//! a program to open in it, and hands what it doesn't find on to Search).
+//! the network back once they could not be), and an empty window on the desk, where the network's
+//! sidebar names no page of its own for it (`Rail::empty_tab`): one field that finds a program to open
+//! in it, and hands what it doesn't find on to Search.
 
 use super::super::entities::{
     Derived, Desk, Entities, Observed, Overlay, Overlays, Prefs, ProgramsDrawn, Rail, Session,
@@ -605,6 +606,9 @@ impl Render for EmptyPane {
                 return self.mark_body(&programs, &ink, cx);
             }
             return Self::desk_body(spin, &programs, &ink, cx);
+        }
+        if programs.tab_is_coming {
+            return div().into_any_element();
         }
         let at = (self.pane.as_ref())
             .map(|pane| pane.read(cx).get())

@@ -250,6 +250,8 @@ pub struct Seat {
     asked_before_it_was_sent: BTreeSet<u64>,
     has_come: bool,
     has_marked_a_part_busy: bool,
+    /// Its code was at hand as the pane claimed it: nothing is fetched or compiled before its first tick.
+    starts_at_once: bool,
     keys_wait: super::keys_wait::KeysWait,
     /// A turn asked for while holding or while a tick is in flight; it runs
     /// once the tree has drawn, or the frame has landed.
@@ -402,6 +404,10 @@ impl Seat {
         let program = crate::runtime::current_id(&network, program);
         let mounted = mounted(&network, program, instance);
         // a seat claimed with its code compiled starts here and now
+        let starts_at_once = {
+            let locked = lock(&mounted);
+            locked.to_start.is_some() || matches!(locked.slot, Slot::Ready(_))
+        };
         start_here(&mounted, program, cx);
         let mut woken = lock(&mounted).wake.subscribe();
         let wake = cx.spawn(async move |this, cx| {
@@ -443,6 +449,7 @@ impl Seat {
             asked_before_it_was_sent: BTreeSet::new(),
             has_come: false,
             has_marked_a_part_busy: false,
+            starts_at_once,
             keys_wait: Default::default(),
             owed: false,
             unheard_since: None,
@@ -840,7 +847,9 @@ impl Seat {
     }
 
     fn is_to_be_current(&self, cx: &App) -> bool {
-        let is_the_sidebar = || self.network.roster().slotted() == Some(self.program());
+        let in_a_tab = || super::super::slot::stands_in_a_tab(self.program(), self.instance);
+        let is_the_sidebar =
+            || self.network.roster().slotted() == Some(self.program()) && !in_a_tab();
         let tells_of_others = || self.placed.stays_over_all() || is_the_sidebar();
         let reads_no_network = self.stands_apart;
         self.in_sight() || reads_no_network || self.goes_on_unseen(cx) || tells_of_others()
@@ -2005,8 +2014,37 @@ impl Seat {
         self.watch_what_keys_wait_for(cx);
     }
 
+    /// The pane comes to the front and the keys with it: what is typed from here on waits for the first
+    /// this view draws, which says where in it they go. Only where its code is at hand, so that it starts
+    /// at once: for what has to be fetched or compiled first nothing waits.
+    pub fn keep_keys_for_its_start(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_coming = self.starts_at_once && self.standin.as_ref().is_none_or(Standin::loads);
+        let ticks = match &lock(&self.mounted).slot {
+            Slot::Ready(view) => view.ticks,
+            _ => 0,
+        };
+        let is_in_its_first = self.revision == 0;
+        // the first may have landed as it began, and the next is about to begin
+        let goes_on_to_its_second = ticks == 1 && self.turns_again;
+        let comes_soon = is_coming && !super::past_a_slice::is_past(self.instance);
+        if !comes_soon || !(is_in_its_first || goes_on_to_its_second) {
+            return;
+        }
+        let hold = window.hold_keyboard(cx);
+        match is_in_its_first {
+            true => self.keys_wait.starts(hold, self.in_flight()),
+            false => self.keys_wait.ask(hold),
+        }
+        self.watch_what_keys_wait_for(cx);
+    }
+
     fn watch_what_keys_wait_for(&mut self, cx: &mut Context<Self>) {
-        let waits = self.keys_wait.is_for_an_answer() && self.in_flight();
+        let for_an_answer = self.keys_wait.is_for_an_answer() && self.in_flight();
+        let waits = for_an_answer || self.keys_wait.is_for_a_start();
         let past = waits
             .then(|| super::past_a_slice::told(self.instance))
             .flatten();
@@ -2659,6 +2697,7 @@ impl Seat {
         self.comes_once_it_is_whole(cx);
         self.arm_clock(next_tick, cx);
         let has_more_to_hear = again || done > 0;
+        self.keys_wait.tick_landed(has_more_to_hear);
         if has_more_to_hear {
             self.turn_after_the_frame(cx);
         }
@@ -2745,7 +2784,7 @@ impl Seat {
     pub(super) fn show_standin(&mut self, standin: Standin, cx: &mut Context<Self>) {
         // the standin goes over the tree, whose draw would release the hold
         self.holding = false;
-        self.keys_wait = Default::default();
+        self.keys_wait.stood_in_for(standin.loads());
         // a view that stopped (a fault, a failed load, none to show) keeps
         // no camera or microphone open under its standin, and no page held
         // for a Back it will not answer; a load's leaves the tree as it is

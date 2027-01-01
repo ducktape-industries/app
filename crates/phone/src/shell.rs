@@ -2081,7 +2081,8 @@ impl Root {
         }
         let chain = self.chain(cx);
         if let Some((program, instance)) = now {
-            runtime::slot::seat(&chain, program, instance, slot::WINDOW);
+            let seated = runtime::slot::Seated::Sidebar(slot::WINDOW);
+            runtime::slot::seat(&chain, program, instance, seated);
         }
         wake_main(&self.stack, &self.shared.net.network, cx);
         self.places_moved(cx);

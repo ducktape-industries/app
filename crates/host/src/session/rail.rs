@@ -7,7 +7,8 @@
 use super::{Session, SessionEvent};
 use crate::runtime::menus::Placed;
 use crate::runtime::{
-    Link, Names, Network, ProgramList, RailRow, Roster, SidebarSays, SidebarSeats, SpotlightOffer,
+    EmptyTab, Link, Names, Network, ProgramList, RailRow, Roster, SidebarSays, SidebarSeats,
+    SpotlightOffer,
 };
 use crate::shortcuts::Hears;
 use ducktape_locale::{Phrase, Tongue, Words};
@@ -71,6 +72,7 @@ pub struct Rail {
     notices: Option<&'static str>,
     placed: Placed,
     over_all: SidebarSeats,
+    empty_tab: EmptyTab,
     shortcuts: Vec<Hears>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
@@ -146,6 +148,7 @@ impl Rail {
             start: network.start(&roster),
             notices: network.notices(&roster),
             over_all: network.over_all(&roster),
+            empty_tab: network.empty_tab(&roster),
             shortcuts: network.shortcuts(&roster),
             badges: BTreeMap::new(),
             list: roster.list(),
@@ -312,6 +315,12 @@ impl Rail {
         }
     }
 
+    /// What stands in an empty tab ([`Network::empty_tab`]). A page that stood there stays while the
+    /// network's programs are on their way.
+    pub fn empty_tab(&self) -> &EmptyTab {
+        &self.empty_tab
+    }
+
     pub fn shortcuts(&self) -> &[Hears] {
         &self.shortcuts
     }
@@ -369,6 +378,11 @@ impl Rail {
         let start = self.network.start(&self.roster);
         let notices = self.network.notices(&self.roster);
         let over_all = self.network.over_all(&self.roster);
+        let empty_tab = match self.network.empty_tab(&self.roster) {
+            _ if self.roster.list() == ProgramList::Coming => self.empty_tab.clone(),
+            EmptyTab::Coming => self.empty_tab.clone(),
+            read => read,
+        };
         let shortcuts = self.network.shortcuts(&self.roster);
         let (list, recalls) = (self.roster.list(), self.roster.recalls());
         let names = self.roster.names();
@@ -382,6 +396,7 @@ impl Rail {
                 &self.placed,
             )
             && (notices, over_all) == (self.notices, self.over_all)
+            && empty_tab == self.empty_tab
             && (list, recalls) == (self.list, self.recalls);
         if unmoved {
             return false;
@@ -389,6 +404,7 @@ impl Rail {
         (self.rows, self.spotlights) = (rows, spotlights);
         (self.start, self.shortcuts) = (start, shortcuts);
         (self.notices, self.placed, self.over_all) = (notices, placed, over_all);
+        self.empty_tab = empty_tab;
         (self.list, self.recalls) = (list, recalls);
         self.names = Arc::new(names);
         cx.notify();

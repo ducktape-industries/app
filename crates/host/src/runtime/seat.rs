@@ -779,10 +779,14 @@ pub(super) fn mounted(
     let session = network.props.borrow().clone();
     let a_state_waits = super::left::waits(&snapshot, program, instance, &session);
     let mut registry = lock(&network.seats);
-    let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
-    registry.insert((program, instance), seat.clone());
     let listing = network.roster.program_listing(program);
     let code = listing.code();
+    let components = snapshot.components.clone();
+    let running = code_running(&registry, program, |running| {
+        running.startable(code, &components)
+    });
+    let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
+    registry.insert((program, instance), seat.clone());
     let mut locked = lock(&seat);
     if a_state_waits && locked.step.is_none() {
         locked.starts_again();
@@ -804,8 +808,12 @@ pub(super) fn mounted(
         locked.slot = Slot::Loading;
         locked.retry = None;
     }
+    let waits_for_code =
+        locked.slot.loading() || matches!(locked.slot, Slot::Compiled(_) | Slot::Faced);
+    if let Some(running) = running.filter(|_| waits_for_code && roster_answered) {
+        locked.slot = running;
+    }
     let ready_to_load = matches!(locked.slot, Slot::Compiled(_) | Slot::Faced);
-    let components = snapshot.components.clone();
     let reading = !first
         && matches!(
             locked.slot,
@@ -836,6 +844,26 @@ pub(super) fn mounted(
     }
     rail_moved();
     seat
+}
+
+/// The code that `is_wanted` of all that panes of `program` run now: one nobody looked at since the
+/// program changed runs what was there before. It is held in memory, so another pane starts of it here
+/// and now, with nothing read or compiled, and no loader's thread has to take it up again.
+fn code_running(
+    registry: &HashMap<(&'static str, u64), Arc<Mutex<Mounted>>>,
+    program: &'static str,
+    is_wanted: impl Fn(&Slot) -> bool,
+) -> Option<Slot> {
+    let mut panes = registry.iter().filter(|((of, _), _)| *of == program);
+    panes.find_map(|(_, seat)| {
+        // one whose turn this is asked in waits for nobody
+        let locked = seat.try_lock().ok()?;
+        let code = match &locked.slot {
+            Slot::Ready(view) if view.fault.is_none() => view.code.clone()?,
+            _ => return None,
+        };
+        Some(Slot::Compiled(code)).filter(&is_wanted)
+    })
 }
 
 /// Whether `program`'s code is this device's own to hand over, asked of no node.

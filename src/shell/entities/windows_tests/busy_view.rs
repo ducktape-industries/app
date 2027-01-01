@@ -87,7 +87,7 @@ impl Console {
         self.app.windows.update(&mut self.native, |windows, cx| {
             windows.open_link(&windows.home().clone(), &link, Some(view), cx)
         });
-        turn(&self.app, &mut self.native);
+        self.turns();
     }
 
     fn beside(&mut self, route: &str) {
@@ -96,7 +96,7 @@ impl Console {
         self.app.windows.update(&mut self.native, |windows, cx| {
             windows.open_link_pane(&windows.home().clone(), &link, from, cx)
         });
-        turn(&self.app, &mut self.native);
+        self.turns();
     }
 
     fn pop_out(&mut self, pane: u64) {
@@ -109,7 +109,7 @@ impl Console {
         self.app.windows.update(&mut self.native, |windows, cx| {
             windows.pop_out(key, index, None, None, cx)
         });
-        turn(&self.app, &mut self.native);
+        self.turns();
     }
 
     fn window_in_front(&self) -> Option<WindowKey> {
@@ -154,7 +154,13 @@ impl Console {
         self.app
             .seats
             .update(&mut self.native, |_, cx| cx.emit(said));
+        self.turns();
+    }
+
+    /// An answer held back here never comes, so its call is one that goes on past its slice.
+    fn turns(&mut self) {
         turn(&self.app, &mut self.native);
+        self.pump.past(1);
     }
 }
 

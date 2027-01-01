@@ -9,13 +9,15 @@
 //! covered network's view asks to have opened is not opened: nothing of its
 //! comes over the network in front. What the view under a window's bell opens closes the bell.
 //! It tells each view of the program that stays over every screen whether it is the one that does.
+//! An empty tab is the seat of the page the network's sidebar names for one (`Rail::empty_tab`): that
+//! view hears what the sidebar does, in no window's slot, and the pane stays empty to its desk.
 use super::slot_feed::bell_is_open;
 use super::windows::Seating;
 use super::{Desk, Hosted, Nets, Overlay, Seats, Windows};
 use crate::runtime::{ItemAsked, Placed, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
-use crate::ui::layout::Layout;
+use crate::ui::layout::{Layout, Pane};
 use ducktape_host::session::slot_feed::{Named, opening};
 use ducktape_host::session::{Place, SeatsEvent};
 use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
@@ -26,7 +28,7 @@ pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
     nets: Entity<Nets>,
     followed: HashMap<EntityId, Subscription>,
-    slotted: BTreeMap<(&'static str, u64), (String, u32)>,
+    slotted: BTreeMap<(&'static str, u64), (String, slot::Seated)>,
     asked: BTreeMap<u64, u64>,
     turning: BTreeMap<u64, Named>,
     heard: Vec<(Entity<Seats>, Subscription)>,
@@ -70,6 +72,7 @@ impl DeskSeats {
             self.follow(&seating.bell, &mut followed, cx);
             self.follow(&seating.over_all, &mut followed, cx);
             self.follow(&seating.overlays, &mut followed, cx);
+            self.follow(&seating.net.rail, &mut followed, cx);
         }
         self.followed = followed;
         let held = self.nets.read(cx).held();
@@ -145,6 +148,7 @@ impl DeskSeats {
             (layouts, windows.handles().clone(), windows.front(), nets)
         };
         let mut slotted = BTreeMap::new();
+        let mut came_empty = Vec::new();
         let mut under_an_overlay: Vec<(Entity<Seats>, u64, bool)> = Vec::new();
         let mut wanted: Vec<(Entity<Seats>, BTreeMap<u64, Place>)> = nets
             .into_iter()
@@ -163,11 +167,13 @@ impl DeskSeats {
             let window = handles.get(&key).copied();
             let in_front = front == Some(key) && !seating.covered;
             let is_under = seating.overlays.read(cx).get().is_some();
-            let views = layout
-                .panes
-                .iter()
-                .enumerate()
-                .filter_map(|(index, pane)| Some((index, pane, pane.program()?)));
+            let empty_tab = seating.net.rail.read(cx).empty_tab().page();
+            let program_of = |pane: &Pane| match pane.is_empty() {
+                true => empty_tab.map(|(named, _)| self.stood_empty(pane).unwrap_or(named)),
+                false => pane.program(),
+            };
+            let views = (layout.panes.iter().enumerate())
+                .filter_map(|(index, pane)| Some((index, pane, program_of(pane)?)));
             for (index, pane, program) in views {
                 let body = view_body(on_desk, layout, index);
                 let covered = layout.covered(index);
@@ -185,6 +191,13 @@ impl DeskSeats {
                 };
                 places.insert(pane.instance, (program, window, placed));
                 under_an_overlay.push((seats.clone(), pane.instance, is_under));
+                if let Some((_, route)) = empty_tab.filter(|_| pane.is_empty()) {
+                    let seat = (program, pane.instance);
+                    if self.stood_empty(pane).is_none() {
+                        came_empty.push((seating.net.network.clone(), seat, route.to_owned()));
+                    }
+                    slotted.insert(seat, (chain.clone(), slot::Seated::Tab));
+                }
             }
             if let Some(sidebar) = sidebar {
                 let window = window.map(|window| (window, sidebar.body, in_front));
@@ -194,7 +207,8 @@ impl DeskSeats {
                 };
                 places.insert(sidebar.instance, (sidebar.program, window, placed));
                 let number = u32::try_from(key.0).unwrap_or(u32::MAX);
-                slotted.insert((sidebar.program, sidebar.instance), (chain.clone(), number));
+                let seated = slot::Seated::Sidebar(number);
+                slotted.insert((sidebar.program, sidebar.instance), (chain.clone(), seated));
             }
             let overlays = seating.overlays.read(cx);
             if let Some(card) = overlays.card() {
@@ -238,10 +252,13 @@ impl DeskSeats {
                 slot::unseat(program, *instance);
             }
         }
-        for ((program, instance), (chain, window)) in &slotted {
-            slot::seat(chain, program, *instance, *window);
+        for ((program, instance), (chain, seated)) in &slotted {
+            slot::seat(chain, program, *instance, *seated);
         }
         self.slotted = slotted;
+        for (network, (program, instance), route) in came_empty {
+            crate::runtime::route_to(&network, program, instance, route);
+        }
         for (seats, places) in wanted {
             seats.update(cx, |seats, cx| seats.place(places, cx));
         }
@@ -253,6 +270,13 @@ impl DeskSeats {
                 }
             }
         }
+    }
+
+    /// Whose view filled the empty `pane` before, which stays there whatever the sidebar is by now.
+    fn stood_empty(&self, pane: &Pane) -> Option<&'static str> {
+        let mut held = self.slotted.keys();
+        let seat = held.find(|(_, instance)| *instance == pane.instance);
+        seat.map(|(program, _)| *program)
     }
 
     fn turning_from(&mut self, windows: &Entity<Windows>, instance: u64, cx: &App) {
@@ -460,9 +484,9 @@ impl DeskSeats {
     }
 }
 
-type Pane = (u32, String, &'static str, Named);
+type Shown = (u32, String, &'static str, Named);
 
-fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Pane> {
+fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Shown> {
     (windows.read(cx).seatings().iter()).find_map(|seating| {
         let layout = seating.desk.read(cx).get();
         let pane = layout.panes.iter().find(|pane| pane.instance == instance)?;
@@ -514,6 +538,7 @@ fn pages_lie_over_the_window() -> bool {
     ducktape_host::contract::os().artifact_frames().is_some()
 }
 
+/// The desk of the pane that the view `instance` is, which a page in an empty tab is not.
 fn holding(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Entity<Desk>> {
     (windows.read(cx).seatings().into_iter())
         .map(|seating| seating.desk)
@@ -522,6 +547,6 @@ fn holding(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Entity<
                 .get()
                 .panes
                 .iter()
-                .any(|pane| pane.instance == instance)
+                .any(|pane| pane.instance == instance && !pane.is_empty())
         })
 }
