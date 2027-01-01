@@ -2647,6 +2647,43 @@ fn hidden(seat: &Entity<Seat>, hidden: bool, native: &mut VisualTestContext) {
     native.run_until_parked();
 }
 
+/// A phone opens on the place a press led to with its own lock still over it: whoever waited for the lock finds what they
+/// came for there, and it counts as seen from then on alone. A pane the shell hides reads nothing yet.
+#[gpui_kit::test]
+fn a_pane_shown_under_the_phones_lock_begins_to_follow_there(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "under-the-lock";
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = in_a_window(&network, cx, PROGRAM, false, false);
+    let mounted = mounted_of(&seat, &native);
+    let follows_and_is_seen = || match &lock(&mounted).slot {
+        Slot::Ready(view) => (*view.was_shown.borrow(), view.visible),
+        _ => panic!("not seated"),
+    };
+    assert_eq!(follows_and_is_seen(), (true, false), "under the lock");
+
+    hidden(&seat, true, &mut native);
+    match &lock(&mounted).slot {
+        Slot::Ready(view) => view.was_shown.send_replace(false),
+        _ => panic!("not seated"),
+    };
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+    assert_eq!(follows_and_is_seen(), (false, false), "not shown yet");
+    hidden(&seat, false, &mut native);
+    assert_eq!(follows_and_is_seen(), (true, false));
+
+    native.update(|window, cx| {
+        let window = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.place(window, Some((400., 300.)), true, cx)
+        });
+    });
+    native.run_until_parked();
+    assert_eq!(follows_and_is_seen(), (true, true), "the lock opens");
+}
+
 /// The view listens for its props, so moved props are a tick's worth.
 fn subscribe_props(seat: &Entity<Seat>, cx: &TestAppContext) {
     let mounted = mounted_of(seat, cx);

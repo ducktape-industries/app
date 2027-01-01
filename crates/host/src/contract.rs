@@ -1277,10 +1277,11 @@ pub struct OsFacts {
     /// (`notify::Settings::in_front`): a desktop's windows stand beside others,
     /// where a phone's one screen, or a page's, is the app's alone.
     pub notices_show_in_front: bool,
-    /// A view's node feeds (`program.changes`, `chain.heads`) begin once it is first on screen: a
-    /// phone's, which seats every program ahead of its opening (`Preload::Seat`). Begun, they go on
-    /// while it is covered. A notifier, on no screen, begins at once.
-    pub feeds_wait_for_screen: bool,
+    /// A view's node feeds (`program.changes`, `chain.heads`) begin once its pane is first shown: a
+    /// phone's, which seats every program ahead of its opening (`Preload::Seat`). The phone's own lock
+    /// over it delays none of them, so what somebody came for is there as it opens. Begun, they go on
+    /// while the pane is covered. A notifier, on no screen, begins at once.
+    pub feeds_wait_to_be_shown: bool,
 }
 
 /// Values that differ by device and have a measured owner (SPEC §4.5).
@@ -2948,7 +2949,7 @@ pub mod testing {
                 os_asks_notices: false,
                 notices_show_in_front: true,
                 // the phone's, which the screen tests play
-                feeds_wait_for_screen: true,
+                feeds_wait_to_be_shown: true,
             }
         }
 

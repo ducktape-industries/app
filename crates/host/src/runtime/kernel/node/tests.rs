@@ -1852,10 +1852,10 @@ fn change_item(height: Option<u64>) -> wire::Event {
     }
 }
 
-/// A view that was never on screen.
+/// A view whose pane was never shown.
 fn unseen() -> View {
     let view = view();
-    view.was_on_screen.send_replace(false);
+    view.was_shown.send_replace(false);
     view
 }
 
@@ -1867,10 +1867,11 @@ fn a_phones_view_opens_its_feed_once_it_shows_and_keeps_it_until_its_app_is_behi
     view.in_front = in_front;
     follow_changes(&mut view, 1, watched.node.clone(), "chat".into());
     assert_eq!(drained(&view, 0), []);
-    view.set_visible(true);
+    view.begins_to_follow();
     let from_the_start = [change_item(None), change_item(Some(5))];
     assert_eq!(drained(&view, 2), from_the_start, "shown first");
     assert_eq!(counted(&watched.opened, 1), 1);
+    view.set_visible(true);
     view.set_visible(false);
     front.send_replace(false);
     assert_eq!(counted(&watched.closed, 1), 1, "behind another app");
@@ -1914,9 +1915,10 @@ fn heads_begin_once_a_view_shows_and_go_on_while_it_is_covered() {
     let mut view = unseen();
     follow_heads(&mut view, 1, fake.node.clone());
     assert_eq!(fake.sockets.try_recv().ok(), None, "a socket for no one");
-    view.set_visible(true);
+    view.begins_to_follow();
     assert_eq!(fake.sockets.recv().unwrap(), Socket::Opened);
     assert_eq!(heard(&view, 1), [head_item(5)]);
+    view.set_visible(true);
     view.set_visible(false);
     fake.tip.send_replace(8);
     assert_eq!(heard(&view, 1), [head_item(8)], "covered");

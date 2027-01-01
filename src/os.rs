@@ -349,7 +349,7 @@ impl OsServices for DesktopOs {
             motion: ducktape_host::motion::POINTER,
             os_asks_notices: cfg!(target_os = "macos"),
             notices_show_in_front: true,
-            feeds_wait_for_screen: false,
+            feeds_wait_to_be_shown: false,
         }
     }
 

@@ -935,7 +935,13 @@ impl Seat {
     }
 
     fn on_screen(&self, cx: &App) -> bool {
-        self.in_front && self.in_sight() && !backgrounded(cx)
+        self.in_front && self.is_shown(cx)
+    }
+
+    /// Whether the shell shows the pane, were it behind another window or under the phone's own lock: what it reads comes
+    /// meanwhile, and only what counts as seen waits until it is [`Self::on_screen`].
+    fn is_shown(&self, cx: &App) -> bool {
+        self.window.is_some() && self.in_sight() && !backgrounded(cx)
     }
 
     pub fn set_opener(&mut self, opener: super::frames::Opener) {
@@ -1265,7 +1271,6 @@ impl Seat {
         if self.pane != Pane::Open {
             return;
         }
-        let on_screen = self.on_screen(cx);
         let rests = !self.is_to_be_current(cx);
         let mut locked = lock(&self.mounted);
         let Slot::Ready(view) = &mut locked.slot else {
@@ -1274,8 +1279,15 @@ impl Seat {
         if rests {
             view.set_stays_current(false);
         }
-        view.set_visible(on_screen);
+        self.tell_its_sight(view, cx);
         view.sync_visibility();
+    }
+
+    fn tell_its_sight(&self, view: &mut View, cx: &App) {
+        if self.is_shown(cx) {
+            view.begins_to_follow();
+        }
+        view.set_visible(self.on_screen(cx));
     }
 
     /// The shell says where the pane sits beyond its window ([`Placed`]).
@@ -2249,7 +2261,7 @@ impl Seat {
         view.set_key(self.key.clone());
         let ticks = view.ticks;
         view.set_stays_current(is_to_be_current);
-        view.set_visible(self.on_screen(cx));
+        self.tell_its_sight(view, cx);
         view.keeps_above = self.placed.keeps_above;
         view.sync_framed(&self.framed);
         view.sync_spotlight(self.spotlight.as_ref());

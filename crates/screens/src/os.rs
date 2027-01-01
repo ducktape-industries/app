@@ -101,7 +101,7 @@ impl OsServices for Still {
             motion: if touch { motion::IOS } else { motion::POINTER },
             os_asks_notices: true,
             notices_show_in_front: false,
-            feeds_wait_for_screen: false,
+            feeds_wait_to_be_shown: false,
         }
     }
 

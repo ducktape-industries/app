@@ -757,7 +757,7 @@ impl View {
             key_followed: _,
             visible: _,
             visibility_change: _,
-            was_on_screen: _,
+            was_shown: _,
             stays_current: _,
             was_drawn: _,
             in_front: _,
@@ -1315,7 +1315,7 @@ impl View {
             key_followed: None,
             visible: false,
             visibility_change: None,
-            was_on_screen: tokio::sync::watch::channel(false).0,
+            was_shown: tokio::sync::watch::channel(false).0,
             stays_current: tokio::sync::watch::channel(true).0,
             was_drawn: false,
             in_front: kernel::in_front(),
@@ -1400,9 +1400,14 @@ impl View {
         }
     }
 
+    /// Its pane is shown: what it follows at the node begins where that waited for it
+    /// (`OsFacts::feeds_wait_to_be_shown`).
+    pub fn begins_to_follow(&self) {
+        self.was_shown
+            .send_if_modified(|was| !std::mem::replace(was, true));
+    }
+
     pub fn set_visible(&mut self, visible: bool) {
-        self.was_on_screen
-            .send_if_modified(|was| visible && !std::mem::replace(was, true));
         if self.visible == visible {
             return;
         }

@@ -288,7 +288,7 @@ impl OsServices for WebOs {
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,
             notices_show_in_front: false,
-            feeds_wait_for_screen: false,
+            feeds_wait_to_be_shown: false,
         }
     }
 

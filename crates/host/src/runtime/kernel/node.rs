@@ -568,7 +568,7 @@ fn reread() -> Vec<u8> {
 /// When a view's node subscriptions begin (opened, on a phone first shown) and end (behind another app, or lost at rest).
 struct Wanted {
     front: tokio::sync::watch::Receiver<bool>,
-    was_on_screen: Option<tokio::sync::watch::Receiver<bool>>,
+    was_shown: Option<tokio::sync::watch::Receiver<bool>>,
     stays_current: Option<tokio::sync::watch::Receiver<bool>>,
     begins_again: bool,
 }
@@ -576,17 +576,17 @@ struct Wanted {
 impl Wanted {
     fn of(view: &View, begins_again: bool) -> Self {
         let is_seen = !view.runs_alone();
-        let waits = crate::contract::os().facts().feeds_wait_for_screen && is_seen;
+        let waits = crate::contract::os().facts().feeds_wait_to_be_shown && is_seen;
         Self {
             front: view.in_front.clone(),
-            was_on_screen: waits.then(|| view.was_on_screen.subscribe()),
+            was_shown: waits.then(|| view.was_shown.subscribe()),
             stays_current: is_seen.then(|| view.stays_current.subscribe()),
             begins_again,
         }
     }
 
     fn may_begin(&self) -> bool {
-        let shown = self.was_on_screen.as_ref().is_none_or(|was| *was.borrow());
+        let shown = self.was_shown.as_ref().is_none_or(|was| *was.borrow());
         shown && *self.front.borrow()
     }
 
@@ -601,13 +601,13 @@ impl Wanted {
     async fn moves(&mut self) {
         let Self {
             front,
-            was_on_screen,
+            was_shown,
             stays_current,
             ..
         } = self;
         tokio::select! {
             () = moved(Some(front)) => {}
-            () = moved(was_on_screen.as_mut()) => {}
+            () = moved(was_shown.as_mut()) => {}
             () = moved(stays_current.as_mut()) => {}
         }
     }

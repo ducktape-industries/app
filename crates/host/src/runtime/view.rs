@@ -314,9 +314,9 @@ pub(super) struct View {
     pub key_followed: Option<Vec<u8>>,
     pub visible: bool,
     pub visibility_change: Option<bool>,
-    /// Whether it has been `visible`, for the kernel's tasks: on a phone a node
-    /// subscription begins once its view was on screen (`kernel::node::Wanted`).
-    pub(crate) was_on_screen: tokio::sync::watch::Sender<bool>,
+    /// Whether the shell has shown its pane, `visible` to its person or under the phone's own lock, for the kernel's tasks:
+    /// on a phone a node subscription begins then (`kernel::node::Wanted`).
+    pub(crate) was_shown: tokio::sync::watch::Sender<bool>,
     pub(crate) stays_current: tokio::sync::watch::Sender<bool>,
     /// Whether a frame of it was drawn (`render::Drawn`), in whichever window.
     pub(crate) was_drawn: bool,

@@ -833,7 +833,7 @@ impl PhoneOs {
             motion: motion::IOS,
             os_asks_notices: true,
             notices_show_in_front: false,
-            feeds_wait_for_screen: true,
+            feeds_wait_to_be_shown: true,
         }
     }
 

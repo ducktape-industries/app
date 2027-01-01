@@ -104,9 +104,11 @@ on unless somebody turned it off, and whom iOS found here once is asked for befo
   device key: the app signs a reply on a notice, a press on a widget and an answered call with no screen, and those would
   wait for the owner to open the app.
 - **What goes on beneath.** Everything: a link, a notice or a call that opens the app loads there and shows once it is
-  unlocked. Nobody sees it meanwhile, so no program counts as in front and a message that loads there stays unread. The key
-  window is the lock's while it is closed, so whatever the launcher, gpui or the views' page puts in a window goes in one at
-  the normal level (`UIWindow.ofTheApp`), and the launcher's swipes and pinch go on such a one alone (`isOfTheApp`).
+  unlocked, and what its view reads comes meanwhile too (`Seat::is_shown` in `crates/host`), so nobody waits for the
+  lock and then again for the words. Nobody sees it yet, so no program counts as in front (`Seat::on_screen`) and a
+  message that loads there stays unread. The key window is the lock's while it is closed, so whatever the launcher, gpui
+  or the views' page puts in a window goes in one at the normal level (`UIWindow.ofTheApp`), and the launcher's swipes
+  and pinch go on such a one alone (`isOfTheApp`).
 - **When it asks.** At a return to the front and at nothing else: a pulled-down notice, Control Center, the switcher, a
   sheet of the phone's own and iOS's question itself only make the app inactive. Refused or cancelled, it asks again at a
   press: one button opens with the passcode, the other looks at the face or the finger again.
