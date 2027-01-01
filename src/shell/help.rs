@@ -250,7 +250,11 @@ mod tests {
         assert!(headless.line.contains(sidebar.line.as_str()));
         assert!(headless.line.contains("Open Ducktape"));
         assert_eq!(headless.names_in, None);
-        assert!(!headless.buttons.contains('⋯'));
+        assert!(
+            headless
+                .buttons
+                .contains("⋯ makes the text of this window alone")
+        );
         assert!(bar.buttons.contains("⋯ copies the window's link"));
         assert!(!bar.line.contains("network's name"));
         assert!(!sidebar.line.contains("to switch networks;"));

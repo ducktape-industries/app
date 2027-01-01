@@ -1,9 +1,9 @@
 //! The two menus of a pane's strip: every window the pane can turn to, and what else is done with the one it
-//! shows (`PaneAction::listed`). Each hangs from its button, and one press on a row does it and closes the menu.
+//! shows (`PaneAction::listed`). Text size steps leave the menu open for the next press.
 
-use super::super::super::PaneMessage;
 use super::super::super::entities::{Overlay, Popover, StripDrawn};
 use super::super::super::ink::{BODY, Copies, Ink, SECONDARY, sans};
+use super::super::super::{PaneMessage, WindowKind};
 use super::super::hung;
 use super::tabs::{chord_of, drawn_icon, icon};
 use super::{PaneAction, Strip};
@@ -17,7 +17,7 @@ use gpui_kit::*;
 const WIDTH: f32 = 292.;
 const ROW: f32 = 32.;
 
-/// `picked` says whether it is the picked one of its menu, where one is.
+/// One choice in the list of tabs or the window menu.
 struct Row {
     menu: Popover,
     known_as: String,
@@ -26,11 +26,12 @@ struct Row {
     name: Words,
     chord: Option<String>,
     picked: Option<bool>,
+    is_off: bool,
+    is_a_step: bool,
 }
 
-/// `button`, and the menu that hangs from it while it is open.
-pub(super) fn opener(button: Stateful<Div>, hung: Option<AnyElement>, ink: &Ink) -> AnyElement {
-    let is_open = hung.is_some();
+pub(super) fn opener(button: Stateful<Div>, hung: Vec<AnyElement>, ink: &Ink) -> AnyElement {
+    let is_open = !hung.is_empty();
     let button = button
         .aria_expanded(is_open)
         .when(is_open, |button| button.bg(ink.surface).text_color(ink.ink));
@@ -60,14 +61,15 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let menu = Popover::Window(shown.instance);
-        let button = self.pane_button(PaneAction::More, copies, ink, cx);
+        let says_it_copied = copies.filter(|_| shown.on_desk);
+        let button = self.pane_button(PaneAction::More, says_it_copied, ink, cx);
         let rows = (shown.open == Some(menu)).then(|| {
             let actions = PaneAction::listed(shown).into_iter();
             let rows = actions.map(|action| self.action(shown, action, copies, ink, cx));
             let rows = rows.collect();
             self.hung(menu, rows, ink, window, cx)
         });
-        opener(button, rows.flatten(), ink)
+        opener(button, rows.unwrap_or_default(), ink)
     }
 
     fn action(
@@ -87,6 +89,8 @@ impl Strip {
             words,
             chord: action.chord(cx).filter(|_| shown.focused),
             picked: None,
+            is_off: action.is_off(shown),
+            is_a_step: action.is_a_step(),
         };
         let copies = copies.cloned();
         self.row(row, ink, cx, move |strip, window, cx| {
@@ -111,6 +115,8 @@ impl Strip {
             name: tab.name(),
             chord: chord_of(shown, nth, cx),
             picked: Some(other == shown.index),
+            is_off: false,
+            is_a_step: false,
         };
         self.row(row, ink, cx, move |strip, window, cx| {
             strip.pane_message(PaneMessage::Focus(other), window, cx)
@@ -148,14 +154,21 @@ impl Strip {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
-            .hover(move |drawn| drawn.bg(surface))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.overlays
-                    .update(cx, |overlays, cx| overlays.close(menu, cx));
-                run(this, window, cx);
-            }))
+            .when(row.is_off, |drawn| drawn.opacity(0.3))
+            .when(!row.is_off, |drawn| {
+                let press = cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    if !row.is_a_step {
+                        this.overlays
+                            .update(cx, |overlays, cx| overlays.close(menu, cx));
+                    }
+                    run(this, window, cx);
+                });
+                drawn
+                    .cursor_pointer()
+                    .hover(move |drawn| drawn.bg(surface))
+                    .on_click(press)
+            })
             .children((row.icon).map(|icon| drawn_icon(icon).text_color(tone)))
             .child(div().flex_1().min_w_0().truncate().child(row.words))
             .children(is_picked.then(|| Icon::new(IconName::Check).size(px(15.))))
@@ -166,10 +179,14 @@ impl Strip {
                     .text_color(ink.muted)
                     .child(chord)
             }));
-        crate::a11y::keyboard(drawn, ink.ink).into_any_element()
+        crate::a11y::Patch {
+            disabled: row.is_off,
+            ..Default::default()
+        }
+        .on(crate::a11y::keyboard(drawn, ink.ink))
+        .into_any_element()
     }
 
-    /// `rows` in the card of `menu`, which holds the window's menu keys: none in a window with no menus.
     pub(super) fn hung(
         &self,
         menu: Popover,
@@ -177,8 +194,10 @@ impl Strip {
         ink: &Ink,
         window: &Window,
         cx: &App,
-    ) -> Option<AnyElement> {
-        let keys = self.menu.as_ref()?;
+    ) -> Vec<AnyElement> {
+        let Some(keys) = &self.menu else {
+            return Vec::new();
+        };
         let room = f32::from(window.viewport_size().height) - 2. * (hung::MARGIN + hung::EDGE);
         let rows = div()
             .id("rows")
@@ -197,6 +216,15 @@ impl Strip {
         };
         let corner = hung::corner(keys, arrows, |_, _| {});
         let corner = corner.bottom(px(-4.)).right_0();
-        Some(hung::hang(corner, Anchor::TopRight, card))
+        let has_a_window_of_its_own = self.kind != WindowKind::Console;
+        let under = has_a_window_of_its_own.then(|| {
+            let overlays = self.overlays.clone();
+            let close = move |cx: &mut App| {
+                overlays.update(cx, |overlays, cx| overlays.close(Overlay::Menu(menu), cx));
+            };
+            hung::backdrop(menu.id(), Point::default(), close, window)
+        });
+        let hung = hung::hang(corner, Anchor::TopRight, card);
+        under.into_iter().chain([hung]).collect()
     }
 }

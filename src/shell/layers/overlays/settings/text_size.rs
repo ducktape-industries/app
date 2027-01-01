@@ -4,6 +4,8 @@ use super::super::super::fields::TextField;
 use super::super::OverlayLayer;
 use super::abreast;
 use crate::shell::ink::{self, BODY, Ink, SECONDARY, sans, words};
+use crate::shell::keys::{TextLarger, TextSmaller};
+use crate::shell::text_size;
 use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::Tongue;
 use ducktape_host::session::{DYNAMIC_TYPE_BODY, TextSize, text_size_typed};
@@ -19,10 +21,8 @@ impl OverlayLayer {
     }
 
     fn choose_text_size(&self, size: TextSize, cx: &mut App) {
-        if size != self.drawn_text_size(cx) {
-            self.prefs
-                .update(cx, |prefs, cx| prefs.set_text_size(Some(size), cx));
-        }
+        self.prefs
+            .update(cx, |prefs, cx| prefs.choose_text_size(size, cx));
     }
 
     pub(in crate::shell::layers::overlays) fn set_text_size_typed(&mut self, cx: &mut App) {
@@ -51,6 +51,22 @@ impl OverlayLayer {
         let from = typed.unwrap_or_else(|_| self.drawn_text_size(cx));
         self.choose_text_size(step(from), cx);
         self.show_text_size(window, cx);
+    }
+
+    pub(in crate::shell::layers::overlays) fn hears_the_text_keys(
+        &self,
+        layer: Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        layer
+            .on_action(cx.listener(|this, _: &TextLarger, window, cx| {
+                this.step_text_size(TextSize::larger, window, cx);
+                text_size::tell(this.drawn_text_size(cx), cx);
+            }))
+            .on_action(cx.listener(|this, _: &TextSmaller, window, cx| {
+                this.step_text_size(TextSize::smaller, window, cx);
+                text_size::tell(this.drawn_text_size(cx), cx);
+            }))
     }
 
     fn stepper(&self, ink: &Ink, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -273,7 +289,8 @@ mod tests {
     }
 
     fn hits(key: &'static str, native: &mut VisualTestContext) {
-        let keystroke = Keystroke::parse(key).unwrap();
+        let os = native.update(|_, cx| cx.platform_info().os);
+        let keystroke = Keystroke::parse_with_os(key, os).unwrap();
         native.simulate_keystrokes(key);
         native.simulate_event(KeyUpEvent { keystroke });
         settle(native);
@@ -426,6 +443,38 @@ mod tests {
         types("16", &mut native);
         hits("tab", &mut native);
         assert_eq!(drawn(&mut native), 16, "kept as the field is left");
+    }
+
+    fn the_keys_go_on_from_the_number(native: &mut VisualTestContext) {
+        let number = middle_of(NUMBER, native);
+        presses(number, native);
+        types("22", native);
+        assert_eq!(load_text_size(), None, "not before it is typed out");
+        for (key, number, chosen) in [
+            ("secondary-=", "23", Some(23)),
+            ("secondary--", "21", Some(21)),
+            ("secondary-0", "17", None),
+        ] {
+            hits(key, native);
+            assert_eq!((shown(native), load_text_size()), (number.into(), chosen));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_for_the_size_go_on_from_the_number_over_the_desk(cx: &mut TestAppContext) {
+        let (_, _, view, mut native) = console(cx);
+        native.update(|window, _| window.activate_window());
+        show(&view, APPEARANCE, &mut native);
+        settle(&mut native);
+        the_keys_go_on_from_the_number(&mut native);
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_for_the_size_go_on_from_the_number_in_settings_own_window(cx: &mut TestAppContext) {
+        let (app, _, _, mut console) = open_console(Seed::boot(), cx);
+        let (_, mut native) = settings_window(&app, SettingsPage::Appearance, &mut console);
+        settle(&mut native);
+        the_keys_go_on_from_the_number(&mut native);
     }
 
     #[gpui_kit::test]

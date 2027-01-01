@@ -2,7 +2,7 @@
 //! holds the keys, the ink, the chrome's side and width, what stands for the desk until the key is
 //! open, where its mark stands in it and which, and whether a network the app holds takes an ask.
 use super::nets::AskedNets;
-use super::{Account, Desk, Known, Overlay, Overlays, Prefs, Rail, Screen, Session, Slice};
+use super::{Account, Desk, Known, Overlays, Prefs, Rail, Screen, Session, Slice};
 use crate::backend::KeySeat;
 use crate::runtime::ProgramList;
 use crate::shell::WindowKind;
@@ -25,7 +25,6 @@ pub(crate) enum KeyStep {
 pub(crate) struct RootDrawn {
     pub(crate) on_desk: bool,
     pub(crate) overlaid: bool,
-    pub(crate) dialog: bool,
     pub(crate) layout: DrawnLayout,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
@@ -60,7 +59,6 @@ impl RootSources {
         RootDrawn {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
             overlaid: open.is_some(),
-            dialog: open.is_some_and(Overlay::covers),
             layout: *reads.read(&self.layout).get(),
             dark: prefs.dark(),
             motion: prefs.motion,

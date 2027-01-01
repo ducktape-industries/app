@@ -1,6 +1,5 @@
-//! What a menu hangs by, whichever layer draws its button: its card, the corner it hangs from, which holds
-//! its keys, and how the arrows and Tab go through its rows. A window has one handle for its menus' keys
-//! (`Chrome::menu`): `OverlayLayer` puts them in it as one opens, and `Chrome` closes the one they leave.
+//! The card, backdrop and keyboard navigation of a menu. A window shares one focus handle among
+//! its menus (`Chrome::menu`). `OverlayLayer` focuses it on open; `Chrome` closes the menu on blur.
 
 use super::super::ink::Ink;
 use super::super::keys;
@@ -85,6 +84,24 @@ fn step(down: bool, window: &mut Window, cx: &mut App) {
         true => window.focus_next(cx),
         false => window.focus_prev(cx),
     }
+}
+
+pub(super) fn backdrop(
+    id: &'static str,
+    at: Point<Pixels>,
+    close: impl Fn(&mut App) + 'static,
+    window: &Window,
+) -> AnyElement {
+    let viewport = window.viewport_size();
+    let cover = div()
+        .id(SharedString::from(format!("{id}-backdrop")))
+        .w((viewport.width - at.x).max(px(0.)))
+        .h((viewport.height - at.y).max(px(0.)))
+        .occlude()
+        .on_click(move |_, _, cx| close(cx));
+    deferred(anchored().position(at).child(cover))
+        .with_priority(crate::render::deferred::HOST_BAND + 1)
+        .into_any_element()
 }
 
 pub(super) fn hang(corner: Div, anchor: Anchor, card: impl IntoElement) -> AnyElement {

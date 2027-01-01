@@ -1328,12 +1328,12 @@
     "글 편집기에서 다음으로 넘어가기(Tab만 누르면 들여쓰기)"
   ],
   "in_title_bar_closes_window": [
-    "In a title bar, × closes the window.",
-    "제목 막대의 ×는 창을 닫습니다."
+    "In a title bar, ⋯ makes the text of this window alone larger or smaller, and × closes the window.",
+    "제목 막대의 ⋯ 메뉴에서 이 창만 글자 크기를 바꿀 수 있고, ×를 누르면 창이 닫힙니다."
   ],
   "in_title_bar_dots_copies_windows": [
-    "In a title bar, ⋯ copies the window's link, opens the same program once more in a new tab, shows the window alone, moves it out into one of its own (its arrow brings it back), or closes all of the bar's tabs at once, and × closes the window you see.",
-    "제목 막대의 ⋯ 메뉴에서 창 링크를 복사하거나 같은 프로그램을 새 탭으로 열 수 있습니다. 현재 창만 보기, 별도 창으로 분리하기, 탭 모두 닫기도 가능합니다. 분리한 창은 화살표를 눌러 되돌리세요. ×를 누르면 현재 창이 닫힙니다."
+    "In a title bar, ⋯ copies the window's link, opens the same program once more in a new tab, shows the window alone, moves it out into one of its own (its arrow brings it back), makes the text of this window alone larger or smaller, or closes all of the bar's tabs at once, and × closes the window you see.",
+    "제목 막대의 ⋯ 메뉴에서 창 링크를 복사하거나 같은 프로그램을 새 탭으로 열 수 있습니다. 현재 창만 보기, 별도 창으로 분리하기, 이 창만 글자 크기 바꾸기, 탭 모두 닫기도 가능합니다. 분리한 창은 화살표를 눌러 되돌리세요. ×를 누르면 현재 창이 닫힙니다."
   ],
   "in_use": [
     "In use",
@@ -1578,6 +1578,10 @@
   "larger_text_in_menu": [
     "Larger Text",
     "글자 크게"
+  ],
+  "larger_text_in_this_window": [
+    "Larger text in this window",
+    "이 창만 글자 크게"
   ],
   "last_check_refused_refusal": [
     "Last check refused: {refusal}",
@@ -3043,6 +3047,10 @@
     "Said",
     "말"
   ],
+  "same_text_size_as_other_windows": [
+    "Same text size as other windows",
+    "다른 창과 같은 글자 크기로"
+  ],
   "screen_layout": [
     "Screen layout",
     "화면 배치"
@@ -3232,8 +3240,8 @@
     "로그인하는 중"
   ],
   "size_of_text_in_every": [
-    "The size of text in every window, in points. The shortcuts Larger text and Smaller text change only the window in front, and Usual text size sets it back to this.",
-    "모든 창의 글자 크기(포인트)입니다. 단축키 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 원래 글자 크기는 이 값으로 되돌립니다."
+    "The size of text in every window, in points. The shortcuts Larger text and Smaller text change it too. A window given a size of its own in its ⋯ menu keeps that one.",
+    "모든 창의 글자 크기(포인트)입니다. 단축키 글자 크게와 글자 작게로도 바꿀 수 있습니다. ⋯ 메뉴에서 글자 크기를 따로 정한 창은 그 크기를 유지합니다."
   ],
   "smaller_text": [
     "Smaller text",
@@ -3242,6 +3250,10 @@
   "smaller_text_in_menu": [
     "Smaller Text",
     "글자 작게"
+  ],
+  "smaller_text_in_this_window": [
+    "Smaller text in this window",
+    "이 창만 글자 작게"
   ],
   "soft": [
     "Soft",

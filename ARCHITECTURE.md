@@ -876,7 +876,9 @@ showing one. The panes of a place keep their order (`Place`), and a strip shows
 them as tabs wherever there is more than one to turn to (`Layout::tabs`): what is
 opened in front stands after the one shown, and closing that one shows the one
 before it, or gives the place's room to its neighbours where it was the last. The
-strip's menu closes all of its tabs at once (`Layout::close_tabs`). A pane stays
+strip's menu closes all of its tabs at once (`Layout::close_tabs`), and gives a
+pane a text size of its own (`Pane::text_size`, `src/shell/text_size.rs`), which
+goes with it into a window of its own. A pane stays
 in its place until a person moves it, so no pane stands over another or moves
 about by itself, and a line between two is moved or pressed twice to make them
 even. A view says how narrow it can

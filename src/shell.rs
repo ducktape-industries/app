@@ -58,6 +58,7 @@ mod screens;
 mod screens_tests;
 pub(crate) mod shortcuts;
 mod status_bar;
+mod text_size;
 mod windows;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -236,7 +236,6 @@ impl WindowRoot {
         cx.notify();
     }
 
-    /// Whether this window has dialogs over it now: a view's own window only while one is open.
     fn has_dialogs(
         app: &Entities,
         key: WindowKey,
@@ -246,7 +245,7 @@ impl WindowRoot {
     ) -> bool {
         let is_of_a_view = matches!(kind, WindowKind::View(_));
         let stands_for_the_console = app.windows.read(cx).console() == Some(key);
-        !is_of_a_view | stands_for_the_console | drawn.read(cx).get().dialog
+        !is_of_a_view | stands_for_the_console | drawn.read(cx).get().overlaid
     }
 
     fn dialogs_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {

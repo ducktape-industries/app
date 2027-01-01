@@ -20,7 +20,9 @@ DUCKTAPE_VIEWS_DIR=/path/to/views cargo run -p ducktape-app     # a view develop
 
 ## App zoom
 
-The existing larger, smaller and reset actions retain the saved zoom preference.
+Cmd or Ctrl with +, - and 0 change the text size of Settings, for every window,
+and it is kept. A window's ⋯ menu gives that window a size of its own
+(`src/shell/text_size.rs`).
 The view host applies that scale to typography, line-height, absolute spacing
 and control dimensions together. Relative dimensions and auto layout keep their
 meaning. Changing zoom also remeasures retained variable-height list rows.

@@ -505,12 +505,16 @@ impl Render for OverlayLayer {
         };
         let may_be_covered = self.drawn.read(cx).get().question_may_be_covered;
         let shield = may_be_covered.then(|| self.over_a_covered_question(self.inset(window, cx)));
-        div()
+        let layer = div()
             .absolute()
             .inset_0()
             .size_full()
             .children(dialog)
-            .children(shield)
+            .children(shield);
+        match self.drawn.read(cx).get().open {
+            Some(Overlay::Settings(_)) => self.hears_the_text_keys(layer, cx),
+            _ => layer,
+        }
     }
 }
 

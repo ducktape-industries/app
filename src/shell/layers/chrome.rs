@@ -458,20 +458,8 @@ impl Chrome {
 
     fn backdrop(&self, id: &'static str, closes: Overlay, window: &Window, cx: &App) -> AnyElement {
         let close = self.overlaying(move |overlays, cx| overlays.close(closes, cx));
-        let viewport = window.viewport_size();
         let inset = self.inset(window, cx);
-        let cover = div()
-            .id(SharedString::from(format!("{id}-backdrop")))
-            .w((viewport.width - px(inset.left)).max(px(0.)))
-            .h((viewport.height - px(inset.top)).max(px(0.)))
-            .occlude()
-            .on_click(move |_, _, cx| close(cx));
-        let placed = anchored()
-            .position(point(px(inset.left), px(inset.top)))
-            .child(cover);
-        deferred(placed)
-            .with_priority(crate::render::deferred::HOST_BAND + 1)
-            .into_any_element()
+        hung::backdrop(id, point(px(inset.left), px(inset.top)), close, window)
     }
 
     fn arrows_walk_the_menu(
@@ -995,6 +983,7 @@ impl Chrome {
 
     fn menu_backdrop(&self, bar: &Bar, window: &Window, cx: &App) -> Option<AnyElement> {
         match bar.open {
+            Some(Overlay::Menu(which)) if self.in_a_view(cx) & which.pane().is_some() => None,
             Some(Overlay::Network) => {
                 Some(self.backdrop("network-menu", Overlay::Network, window, cx))
             }

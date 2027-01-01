@@ -694,11 +694,10 @@ fn stepper(
     let steps = |step: Step| {
         let prefs = shared.prefs.clone();
         move |cx: &mut gpui_kit::App| {
-            let from = prefs.read(cx).get().drawn_text_size();
-            let to = step(from);
-            if to != from {
-                prefs.update(cx, |prefs, cx| prefs.set_text_size(Some(to), cx));
-            }
+            prefs.update(cx, |prefs, cx| {
+                let size = step(prefs.get().drawn_text_size());
+                prefs.choose_text_size(size, cx)
+            });
         }
     };
     let cell = || {

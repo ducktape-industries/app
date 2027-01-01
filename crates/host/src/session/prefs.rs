@@ -434,6 +434,12 @@ impl Slice<Prefs> {
         self.draw_text_size(cx);
     }
 
+    pub fn choose_text_size(&mut self, size: TextSize, cx: &mut Context<Self>) {
+        if size != self.get().drawn_text_size() {
+            self.set_text_size(Some(size), cx);
+        }
+    }
+
     fn set_system_text_size(&mut self, asked: TextSize, cx: &mut Context<Self>) {
         self.edit(|prefs| prefs.system_text_size = asked, cx);
         self.draw_text_size(cx);

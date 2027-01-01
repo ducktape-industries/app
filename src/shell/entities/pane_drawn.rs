@@ -7,7 +7,7 @@ use crate::shell::layouts::DrawnLayout;
 use crate::shell::{WindowKey, WindowKind, layers, panes};
 use crate::ui::layout::{Content, Frame, Pane};
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Derived, Reads, Trails};
+use ducktape_host::session::{Derived, Reads, TextSize, Trails};
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Subscription, WeakEntity};
 use std::collections::BTreeMap;
 
@@ -79,6 +79,8 @@ pub(crate) struct StripDrawn {
     pub(crate) label: Words,
     pub(crate) is_view: bool,
     pub(crate) pops_in: bool,
+    pub(crate) text_size: TextSize,
+    pub(crate) has_a_text_size_of_its_own: bool,
     pub(crate) asking: bool,
     pub(crate) dark: bool,
     pub(crate) headless: bool,
@@ -89,7 +91,7 @@ impl StripDrawn {
     pub(crate) fn opens(&self, menu: Popover) -> bool {
         match menu {
             Popover::Tabs(_) => self.tabs.len() > self.fits,
-            Popover::Window(_) => self.on_desk,
+            Popover::Window(_) => self.on_desk | self.is_view,
             _ => false,
         }
     }
@@ -272,6 +274,8 @@ impl PaneSources {
             label: label.said(t),
             is_view: pane.is_view(),
             pops_in: pane.pops_in() && !headless,
+            text_size: pane.text_size.unwrap_or_else(|| prefs.drawn_text_size()),
+            has_a_text_size_of_its_own: pane.text_size.is_some(),
             asking: self.asks(pane, reads),
             dark: prefs.dark(),
             headless,

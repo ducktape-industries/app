@@ -85,6 +85,9 @@ gpui_kit::actions!(
         TextLarger,
         TextSmaller,
         TextReset,
+        WindowTextLarger,
+        WindowTextSmaller,
+        WindowTextReset,
     ]
 );
 
@@ -173,6 +176,9 @@ fn answers(does: Does) -> (Heard, Vec<Box<dyn Action>>) {
         Does::TextLarger => one(EVERYWHERE, TextLarger),
         Does::TextSmaller => one(EVERYWHERE, TextSmaller),
         Does::TextReset => one(EVERYWHERE, TextReset),
+        Does::WindowTextLarger => one(EVERY_WINDOW, WindowTextLarger),
+        Does::WindowTextSmaller => one(EVERY_WINDOW, WindowTextSmaller),
+        Does::WindowTextReset => one(EVERY_WINDOW, WindowTextReset),
         Does::Settings => one(EVERY_WINDOW, OpenSettings),
         Does::Help => one(DESK, OpenHelp),
         Does::Quit => one(EVERYWHERE, Quit),
@@ -314,34 +320,9 @@ fn menu_bar(on_top: bool, t: ducktape_host::locale::Tongue) -> Vec<Menu> {
 }
 
 impl WindowRoot {
-    fn text_size(&self, step: fn(TextSize) -> Option<TextSize>, cx: &mut Context<Self>) {
-        let overlaid = self.overlays.read(cx).get().is_some();
-        if overlaid {
-            return;
-        }
-        let layout = self.desk.read(cx).get();
-        let Some(pane) = layout.front_pane().filter(|pane| pane.is_view()) else {
-            return;
-        };
-        let every_window = self.app.prefs.read(cx).get().drawn_text_size();
-        let (instance, now) = (pane.instance, pane.text_size.unwrap_or(every_window));
-        let size = step(now);
-        self.desk
-            .update(cx, |desk, cx| desk.set_text_size(instance, size, cx));
-        let points = size.unwrap_or(every_window).points();
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let said = say!(t, text_size_points, points);
-        super::spoken::say(said, cx);
-    }
-
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
-        let drawn = self.drawn.read(cx).get();
-        let mut context = context_of(self.kind, self.on_desk(cx), drawn.overlaid);
-        let dialog_over_a_view = drawn.dialog && matches!(self.kind, WindowKind::View(_));
-        if dialog_over_a_view {
-            context.add("overlay");
-        }
-        context
+        let is_open = self.drawn.read(cx).get().overlaid;
+        context_of(self.kind, self.on_desk(cx), is_open)
     }
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
@@ -453,12 +434,21 @@ impl WindowRoot {
                 }),
             )
             .on_action(cx.listener(|this, _: &TextLarger, _, cx| {
-                this.text_size(|size| Some(size.larger()), cx)
+                this.size_every_window(Some(TextSize::larger), cx)
             }))
             .on_action(cx.listener(|this, _: &TextSmaller, _, cx| {
-                this.text_size(|size| Some(size.smaller()), cx)
+                this.size_every_window(Some(TextSize::smaller), cx)
             }))
-            .on_action(cx.listener(|this, _: &TextReset, _, cx| this.text_size(|_| None, cx)))
+            .on_action(cx.listener(|this, _: &TextReset, _, cx| this.size_every_window(None, cx)))
+            .on_action(cx.listener(|this, _: &WindowTextLarger, _, cx| {
+                this.size_front_window(Some(TextSize::larger), cx)
+            }))
+            .on_action(cx.listener(|this, _: &WindowTextSmaller, _, cx| {
+                this.size_front_window(Some(TextSize::smaller), cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &WindowTextReset, _, cx| this.size_front_window(None, cx)),
+            )
             .on_action(cx.listener(|this, _: &KeepOnTop, _, cx| {
                 let key = this.key;
                 this.app
@@ -531,17 +521,16 @@ impl WindowRoot {
 fn context_of(kind: WindowKind, on_desk: bool, open: bool) -> KeyContext {
     let mut context = KeyContext::new_with_defaults(os());
     context.add(CONTEXT);
-    let overlay = open && matches!(kind, WindowKind::Console | WindowKind::Dialog(_));
     if kind == WindowKind::Console {
         context.add("console");
     }
     if on_desk {
         context.add("on_desk");
     }
-    if overlay {
+    if open {
         context.add("overlay");
     }
-    if kind == WindowKind::Console && on_desk && !overlay {
+    if kind == WindowKind::Console && on_desk && !open {
         context.add("desk");
     }
     context
@@ -702,7 +691,11 @@ mod tests {
     #[gpui_kit::test]
     fn escape_closes_the_overlay_its_window_shows(cx: &mut gpui_kit::TestAppContext) {
         cx.update(comes);
-        for kind in [WindowKind::Console, WindowKind::Dialog(Overlay::Spotlight)] {
+        for kind in [
+            WindowKind::Console,
+            WindowKind::Dialog(Overlay::Spotlight),
+            WindowKind::View("chat".into()),
+        ] {
             assert_eq!(
                 resolve_in("escape", vec![context_of(kind, false, true)], cx).as_deref(),
                 Some("desk::CloseOverlay"),
@@ -714,11 +707,6 @@ mod tests {
                 "{kind:?}"
             );
         }
-        let view = WindowKind::View("chat".into());
-        assert_eq!(
-            resolve_in("escape", vec![context_of(view, false, true)], cx),
-            None
-        );
     }
 
     #[gpui_kit::test]

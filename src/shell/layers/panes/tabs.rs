@@ -367,7 +367,7 @@ impl Strip {
             self.hung(menu, rows, ink, window, cx)
         });
         let button = crate::a11y::keyboard(button, ink.ink);
-        opener(button, list.flatten(), ink)
+        opener(button, list.unwrap_or_default(), ink)
     }
 }
 

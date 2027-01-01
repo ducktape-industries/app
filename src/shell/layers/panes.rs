@@ -33,6 +33,7 @@ use super::super::entities::{
 };
 use super::super::ink::{self, Copies, Ink};
 use super::super::shortcuts::{self, Does};
+use super::super::text_size::Step;
 use super::super::{PaneMessage, WindowKey, WindowKind, WindowRoot, layout, pane_drag, theme};
 use super::carried::Page;
 use super::{EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
@@ -42,6 +43,7 @@ use crate::runtime::{Seat, Standin};
 use crate::ui::layout::Content;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::Wait;
+use ducktape_host::session::TextSize;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -825,37 +827,56 @@ enum PaneAction {
     Close,
     CloseTabs,
     CopyLink,
+    TextLarger,
+    TextSmaller,
+    TextAsTheOthers,
     Back,
     More,
 }
 
 impl PaneAction {
-    /// The buttons at the end of a strip. On the desk they are what brings the split back while one pane
-    /// covers it, the menu of the rest, and what closes the pane where no tab does.
     fn of(shown: &StripDrawn) -> Vec<Self> {
-        Self::those(match shown.on_desk {
-            true => [
+        match shown.on_desk {
+            true => Self::those([
                 (Self::Split, shown.alone == Some(true)),
                 (Self::More, true),
                 (Self::Close, shown.tabs.is_empty()),
-            ],
-            false => [
+            ]),
+            false => Self::those([
                 (Self::CopyLink, shown.is_view),
                 (Self::PopIn, shown.pops_in),
+                (Self::More, shown.is_view),
                 (Self::Close, true),
-            ],
-        })
+            ]),
+        }
     }
 
     /// The rows of `More`.
     fn listed(shown: &StripDrawn) -> Vec<Self> {
         Self::those([
-            (Self::CopyLink, shown.is_view),
-            (Self::Another, true),
+            (Self::CopyLink, shown.on_desk & shown.is_view),
+            (Self::Another, shown.on_desk),
             (Self::Alone, shown.alone == Some(false)),
-            (Self::PopOut, shown.is_view),
+            (Self::PopOut, shown.on_desk & shown.is_view),
+            (Self::TextLarger, shown.is_view),
+            (Self::TextSmaller, shown.is_view),
+            (Self::TextAsTheOthers, shown.is_view),
             (Self::CloseTabs, !shown.tabs.is_empty()),
         ])
+    }
+
+    fn is_off(self, shown: &StripDrawn) -> bool {
+        let size = shown.text_size;
+        match self {
+            Self::TextLarger => size.larger() == size,
+            Self::TextSmaller => size.smaller() == size,
+            Self::TextAsTheOthers => !shown.has_a_text_size_of_its_own,
+            _ => false,
+        }
+    }
+
+    fn is_a_step(self) -> bool {
+        matches!(self, Self::TextLarger | Self::TextSmaller)
     }
 
     fn those<const N: usize>(actions: [(Self, bool); N]) -> Vec<Self> {
@@ -874,6 +895,9 @@ impl PaneAction {
         match self {
             Self::Alone | Self::Split => shortcuts::label(Does::Alone, cx),
             Self::Back => shortcuts::label(Does::Back, cx),
+            Self::TextLarger => shortcuts::label(Does::WindowTextLarger, cx),
+            Self::TextSmaller => shortcuts::label(Does::WindowTextSmaller, cx),
+            Self::TextAsTheOthers => shortcuts::label(Does::WindowTextReset, cx),
             _ => None,
         }
     }
@@ -910,6 +934,21 @@ impl PaneAction {
             Self::Close => ("close", say!(t, close_window, window), IconName::X),
             Self::CloseTabs => ("close-tabs", say!(t, close_all_tabs), IconName::X),
             Self::CopyLink => ("copy-link", say!(t, copy_link), IconName::Link),
+            Self::TextLarger => (
+                "text-larger",
+                say!(t, larger_text_in_this_window),
+                IconName::AArrowUp,
+            ),
+            Self::TextSmaller => (
+                "text-smaller",
+                say!(t, smaller_text_in_this_window),
+                IconName::AArrowDown,
+            ),
+            Self::TextAsTheOthers => (
+                "text-reset",
+                say!(t, same_text_size_as_other_windows),
+                IconName::ALargeSmall,
+            ),
             Self::Back => ("back", say!(t, back), IconName::ArrowLeft),
             Self::More => ("more", say!(t, menu_of_window, window), IconName::Ellipsis),
         }
@@ -956,6 +995,12 @@ impl Strip {
             .update(cx, |desk, cx| desk.pane_message(message, window, cx));
     }
 
+    fn size_text(&self, instance: u64, step: Step, cx: &mut App) {
+        let _ = self
+            .window
+            .update(cx, |root, cx| root.size_window(instance, step, cx));
+    }
+
     fn link_of(&self, index: usize, cx: &App) -> Option<String> {
         let root = self.window.upgrade()?;
         let root = root.read(cx);
@@ -981,6 +1026,18 @@ impl Strip {
             PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
             PaneAction::PopIn => PaneMessage::PopIn,
             PaneAction::Back => PaneMessage::Back,
+            PaneAction::TextLarger => {
+                self.size_text(instance, Some(TextSize::larger), cx);
+                return;
+            }
+            PaneAction::TextSmaller => {
+                self.size_text(instance, Some(TextSize::smaller), cx);
+                return;
+            }
+            PaneAction::TextAsTheOthers => {
+                self.size_text(instance, None, cx);
+                return;
+            }
             PaneAction::More => {
                 self.toggle(Popover::Window(instance), cx);
                 return;
