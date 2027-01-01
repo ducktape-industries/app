@@ -737,7 +737,7 @@ artifact pieces then show links and HTTPS opens in the system browser.
 CI is `.forge/workflows/lint.toml`, run on each change opened or given a new head and on a push to `main` (the
 license every crate states, format, clippy with `-D warnings`, native and the wasm crates, what the
 release-notes and upstream-check scripts say of themselves, and no known hole in a library the change adds to a
-lock, by tools `known-holes.py`), and `gates.toml`, run once in `main`'s merge line
+lock, nor one a crate here newly takes that nobody maintains, by tools `known-holes.py`), and `gates.toml`, run once in `main`'s merge line
 on the squash commit a change lands: the tests of every library, binary and `tests/` folder, `cargo test
 --locked --workspace --tests`, so a test file runs from the day it is written (a manifest's `test = false`
 leaves out one that needs what no job has, by hand then with `--test <name>`). The rust toolchain's `beside`

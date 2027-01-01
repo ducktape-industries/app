@@ -22,8 +22,8 @@ trigger = false
 # (tools/check-vendored-lock.py), that each fork under vendor/ the change touches states what it changes
 # (tools/upstream-check --stated, README Keeping a fork) after its own test, the release jobs and the signer's
 # tools over stubs (ops/signer/signer-tools-test.py), a stable release's notes (ops/release-notes-test.py), the
-# format, and that OSV names no known hole in a library the change adds to a lock (tools' known-holes.py, placed
-# beside the checkout; tools `docs/known-holes.md`; the job names the tools commit, not main, since `stands` hands
+# format, and that OSV names no known hole in a library the change adds to a lock and calls none a crate here newly
+# takes unmaintained (tools' known-holes.py, placed beside the checkout; tools `docs/known-holes.md`; the job names the tools commit, not main, since `stands` hands
 # the head's word to the squash only while the job, its inputs' commits among it, is the same). Each runs beside
 # clippy and beside the others, so they take as long as the longest of them: what each said stands below clippy in
 # the log, whose last lines name every red. Last come gpui's own tests where
@@ -37,7 +37,7 @@ trigger = false
 id = "gates"
 runs-on = ["check"]
 image = "rust-1.96.1"
-inputs = [{ path = "tools", forge = { repo = "tools", rev = "ce930b7f023c1dad52a6916d9de62611874d356d" } }]
+inputs = [{ path = "tools", forge = { repo = "tools", rev = "3dec3c652ede8fd0e3af7d2211f1b88e774dc9c1" } }]
 steps = [
     """
 found=0
