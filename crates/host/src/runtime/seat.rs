@@ -1862,6 +1862,9 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
             && Arc::ptr_eq(&view.alive, &alive)
         {
             match landed {
+                Landed::Fault(death @ Fault::Runner(_)) if view.ran_on => {
+                    view.end(death.to_string())
+                }
                 death @ Landed::Fault(Fault::Runner(_)) => view.parked = Some(death),
                 landed => {
                     let state = view.kept_landed(landed);
@@ -1941,6 +1944,7 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
         let death = death.clone();
         let alive = view.alive.clone();
         let generation = view.installed_generation;
+        view.ran_on = false;
         locked.step = Some(Step::TakingUp);
         (alive, death, generation, pane)
     };
@@ -1948,7 +1952,15 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
         let same_view = matches!(&seat.slot, Slot::Ready(view) if Arc::ptr_eq(&view.alive, &alive));
         !same_view || seat.swap.is_some() || seat.instance != pane
     };
-    let revived = unless(&mounted, overtaken, View::revived(&mounted, &alive)).await;
+    let runs_on = |seat: &Mounted| matches!(&seat.slot, Slot::Ready(dead) if dead.ran_on);
+    let gone = |seat: &Mounted| overtaken(seat) || runs_on(seat);
+    let revived = unless(&mounted, gone, View::revived(&mounted, &alive)).await;
+    if revived.is_none()
+        && let Some(dead) = left_view(&mut lock(&mounted), &alive).filter(|dead| dead.ran_on)
+    {
+        dead.parked = None;
+        dead.end(death.clone());
+    }
     if let Some(revived) = revived {
         let mut locked = lock(&mounted);
         let Mounted { slot, instance, .. } = &mut *locked;

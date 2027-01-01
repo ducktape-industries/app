@@ -2187,6 +2187,10 @@
     "this screen is past the device's program memory setting",
     "이 화면의 메모리 사용량이 이 기기에 설정된 프로그램 한도를 초과했습니다"
   ],
+  "view_ran_on": [
+    "It went on working and did not answer what you pressed.",
+    "하던 일이 끝나지 않아 누르신 것에 답하지 못했습니다."
+  ],
   "voice": [
     "voice",
     "음성을"

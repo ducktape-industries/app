@@ -184,6 +184,7 @@
     "unsent_changes_stay_here": "Unsent changes stay on this device. Others won't see them until the app reconnects and sends them.",
     "until_this_is_fixed_what": "Until this is fixed, what you change may be gone the next time you open Ducktape: {why}",
     "view_passed_its_memory": "this screen is past the device's program memory setting",
+    "view_ran_on": "It went on working and did not answer what you pressed.",
     "voice": "voice",
     "voice_cant_be_played_why": "The voice can't be played: {why}",
     "what_arrived_is_not_what": "What arrived is not what this network lists",

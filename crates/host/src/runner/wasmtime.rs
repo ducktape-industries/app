@@ -671,16 +671,17 @@ fn until_stopped<T>(
     let mut call = std::pin::pin!(call);
     let mut context = Context::from_waker(Waker::noop());
     let mut a_slice_to_finish = false;
-    loop {
+    for slices in 1.. {
         if let Poll::Ready(answered) = call.as_mut().poll(&mut context) {
             return Some(answered);
         }
-        land.past_a_slice();
+        land.past(slices);
         if a_slice_to_finish {
             return None;
         }
         a_slice_to_finish = stopping.load(Ordering::Acquire);
     }
+    None
 }
 
 impl WasmtimeInstance {

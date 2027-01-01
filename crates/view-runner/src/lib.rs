@@ -168,7 +168,7 @@ impl Entries {
 }
 
 pub trait Watch: Send + Sync {
-    fn past_a_slice(&self);
+    fn past(&self, slices: u64);
     fn landed(&self);
 }
 
@@ -205,9 +205,10 @@ impl Landing {
         }
     }
 
-    pub fn past_a_slice(&self) {
+    /// The call in flight has used `slices` whole slices of fuel and goes on.
+    pub fn past(&self, slices: u64) {
         if let Some(watch) = &self.watch {
-            watch.past_a_slice();
+            watch.past(slices);
         }
     }
 

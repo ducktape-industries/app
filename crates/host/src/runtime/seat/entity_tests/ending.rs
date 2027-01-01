@@ -1,6 +1,8 @@
-//! A call that never returns ends with its view: when the pane closes, and when newer code comes for it.
+//! A call that never returns ends with its view: when the pane closes, when newer code comes for it, and when a person's
+//! press waits for it.
 //! The held answers stand for such calls (`Pump::looping`), so what the seat waits on is what ends it.
 use super::super::first_frame_tests::frames_wat;
+use super::super::past_a_slice::RUNS_ON;
 use super::*;
 
 fn press(mounted: &Arc<Mutex<Mounted>>) {
@@ -359,6 +361,106 @@ fn a_view_taken_up_again_that_never_returns_gives_way_to_newer_code(cx: &mut Tes
     runs(&mounted, new);
 }
 
+fn person_presses(seat: &Entity<Seat>, native: &mut VisualTestContext) {
+    let tree = seat.read_with(native, |seat, _| seat.tree().expect("mounted"));
+    tree.update(native, |_, cx| cx.emit(wire::Event::Message(1)));
+    native.run_until_parked();
+}
+
+fn runs_to(slices: u64, pump: &Pump, native: &VisualTestContext) {
+    pump.past(slices);
+    native.run_until_parked();
+}
+
+fn says_it_ran_on(seat: &Entity<Seat>, native: &VisualTestContext) {
+    let stop = seat.read_with(native, |seat, _| seat.stop_in_its_frame());
+    let why = stop.expect("its pane says nothing of a stop").why;
+    assert_eq!(why.words, phrase!(view_ran_on));
+    assert!(why.retry, "nothing brings it back");
+    let trace = why.stopped.expect("no stop to send").trace;
+    assert_eq!(trace.expect("a report without why").trap, "fuel");
+}
+
+/// A view in a tick that never returns, and a person's press that waits for it.
+fn pressed_in_a_tick(
+    network: &Arc<crate::runtime::Network>,
+    cx: &mut TestAppContext,
+    program: &'static str,
+) -> (Entity<Seat>, VisualTestContext, Pump) {
+    let (seat, mut native, mounted, pump, _, _) = swappable(network, cx, program);
+    pump.hold();
+    press(&mounted);
+    turn(&seat, &mut native);
+    stuck_in("Frame", &pump, &native);
+    (seat, native, pump)
+}
+
+#[gpui_kit::test]
+fn a_press_ends_the_tick_it_waits_for_once_that_runs_on(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let (seat, mut native, pump) = pressed_in_a_tick(&network, cx, "ending-press");
+    person_presses(&seat, &mut native);
+    runs_to(RUNS_ON - 1, &pump, &native);
+    assert_eq!(pump.held(), 1, "a view at work was ended");
+    runs_to(RUNS_ON, &pump, &native);
+    assert_eq!(pump.held(), 0, "it runs on, and the press waits for ever");
+    says_it_ran_on(&seat, &native);
+}
+
+#[gpui_kit::test]
+fn a_press_ends_a_tick_that_runs_on_already(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let (seat, mut native, pump) = pressed_in_a_tick(&network, cx, "ending-late-press");
+    runs_to(RUNS_ON, &pump, &native);
+    assert_eq!(pump.held(), 1, "a view that nobody waits for was ended");
+    person_presses(&seat, &mut native);
+    assert_eq!(pump.held(), 0, "it runs on, and the press waits for ever");
+    says_it_ran_on(&seat, &native);
+}
+
+#[gpui_kit::test]
+fn a_press_heard_before_the_next_tick_ends_nothing(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let (seat, mut native, pump) = pressed_in_a_tick(&network, cx, "ending-heard-press");
+    person_presses(&seat, &mut native);
+    assert!(pump.release_next());
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert_eq!(pump.held_kinds(), ["Frame"], "no tick has the press");
+    runs_to(RUNS_ON, &pump, &native);
+    assert_eq!(pump.held(), 1, "a view that nobody waits for was ended");
+}
+
+/// A phone begins a view anew whose page died. One that ran on would run on again, and nobody would hear of it.
+#[gpui_kit::test]
+fn a_phone_says_that_a_view_ran_on_and_does_not_begin_it_again(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    crate::contract::testing::revives_for_test(true);
+    let (seat, mut native, pump) = pressed_in_a_tick(&network, cx, "ending-phone-press");
+    person_presses(&seat, &mut native);
+    runs_to(RUNS_ON, &pump, &native);
+    crate::contract::testing::revives_for_test(false);
+    assert_eq!(pump.held(), 0, "it was begun again");
+    says_it_ran_on(&seat, &native);
+}
+
+#[gpui_kit::test]
+fn a_press_ends_a_view_taken_up_again_that_runs_on(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    crate::contract::testing::revives_for_test(true);
+    let (seat, mut native, pump) = pressed_in_a_tick(&network, cx, "ending-taken-up-press");
+    assert_eq!(pump.die(), 1);
+    pump.hold();
+    native.run_until_parked();
+    assert!(pump.release_next(), "the dead view is not taken up");
+    stuck_in("Inited", &pump, &native);
+    person_presses(&seat, &mut native);
+    runs_to(RUNS_ON, &pump, &native);
+    crate::contract::testing::revives_for_test(false);
+    assert_eq!(pump.held(), 0, "it runs on, and the press waits for ever");
+    says_it_ran_on(&seat, &native);
+}
+
 #[cfg(feature = "door")]
 #[gpui_kit::test]
 fn the_door_goes_on_without_a_call_past_a_slice(cx: &mut TestAppContext) {
@@ -388,7 +490,7 @@ fn the_door_goes_on_without_a_call_past_a_slice(cx: &mut TestAppContext) {
     read(&native);
     assert_eq!(reads.get(), 0, "a read went on before the frame landed");
     assert!(working(&native).is_empty());
-    pump.past_a_slice();
+    pump.past(1);
     native.run_until_parked();
     assert_eq!(
         reads.get(),

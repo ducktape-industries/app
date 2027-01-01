@@ -7,8 +7,10 @@ use base64::Engine as _;
 use ducktape_host::contract::{Fault, FrameBytes, Landed};
 use view_meter::Stop;
 
-/// What the page says of a call that has used a whole slice of fuel and goes on: `answer` asks for its answer.
-pub(crate) const WORKING: &str = "W";
+/// How many slices of fuel a call has used that the page says goes on: `answer` asks for its answer.
+pub(crate) fn working(text: &str) -> Option<u64> {
+    text.strip_prefix("W ")?.parse().ok()
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Answer {

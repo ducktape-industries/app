@@ -1,5 +1,6 @@
-//! Which seats have a call in flight that has used a whole slice of fuel (`view_runner::SLICE`), which a call never may.
-//! The accessibility door waits for no such call, nor does what is typed: it may never land.
+//! How many whole slices of fuel (`view_runner::SLICE`) the calls in flight have used, by the seat each is of. One past
+//! its first may never land: the accessibility door waits for no such call, nor does what is typed. A press that waits on
+//! one past [`RUNS_ON`] ends its view.
 
 use crate::contract::Watch;
 use futures::channel::oneshot;
@@ -7,20 +8,35 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-#[derive(Default)]
+/// Where a call runs on rather than works: nine times what the heaviest view seen used for a tick (28, a full canvas), and
+/// four to six seconds on an iPhone. It is counted in fuel, so a slow device ends no view that a fast one does not.
+pub(in crate::runtime) const RUNS_ON: u64 = 256;
+
+struct Used {
+    seat: u64,
+    slices: u64,
+}
+
+struct Waiting {
+    seat: u64,
+    past: u64,
+    tell: oneshot::Sender<()>,
+}
+
 struct Past {
-    seats: BTreeMap<u64, u64>,
-    waiting: Vec<(u64, oneshot::Sender<()>)>,
+    calls: BTreeMap<u64, Used>,
+    waiting: Vec<Waiting>,
 }
 
 impl Past {
-    fn holds(&self, seat: u64) -> bool {
-        self.seats.values().any(|past| *past == seat)
+    fn holds(&self, seat: u64, past: u64) -> bool {
+        let mut calls = self.calls.values();
+        calls.any(|call| call.seat == seat && call.slices >= past)
     }
 }
 
 static PAST: Mutex<Past> = Mutex::new(Past {
-    seats: BTreeMap::new(),
+    calls: BTreeMap::new(),
     waiting: Vec::new(),
 });
 
@@ -46,21 +62,27 @@ impl Call {
     pub(in crate::runtime) fn placed_in(&self, seat: u64) {
         let mut past = past();
         self.seat.store(seat, Ordering::Relaxed);
-        let goes_on = past.seats.contains_key(&self.id);
-        if goes_on {
-            past.seats.insert(self.id, seat);
+        if let Some(used) = past.calls.get_mut(&self.id) {
+            used.seat = seat;
         }
+    }
+
+    pub(in crate::runtime) fn runs_on(&self) -> bool {
+        let past = past();
+        let used = past.calls.get(&self.id);
+        used.is_some_and(|used| used.slices >= RUNS_ON)
     }
 }
 
 impl Watch for Call {
-    fn past_a_slice(&self) {
+    fn past(&self, slices: u64) {
         let told: Vec<oneshot::Sender<()>> = {
             let mut past = past();
             let seat = self.seat.load(Ordering::Relaxed);
-            past.seats.insert(self.id, seat);
-            let mine = past.waiting.extract_if(.., |(of, _)| *of == seat);
-            mine.map(|(_, tell)| tell).collect()
+            past.calls.insert(self.id, Used { seat, slices });
+            let is_told = |waits: &mut Waiting| waits.seat == seat && waits.past <= slices;
+            let told = past.waiting.extract_if(.., is_told);
+            told.map(|waits| waits.tell).collect()
         };
         for tell in told {
             let _ = tell.send(());
@@ -68,28 +90,45 @@ impl Watch for Call {
     }
 
     fn landed(&self) {
-        past().seats.remove(&self.id);
+        past().calls.remove(&self.id);
     }
 }
 
 impl Drop for Call {
     fn drop(&mut self) {
-        past().seats.remove(&self.id);
+        past().calls.remove(&self.id);
     }
 }
 
 pub(super) fn is_past(seat: u64) -> bool {
-    past().holds(seat)
+    past().holds(seat, 1)
 }
 
 /// Told when `seat`'s call has used a whole slice; none when it already has.
 pub(super) fn told(seat: u64) -> Option<oneshot::Receiver<()>> {
+    told_after(seat, 1)
+}
+
+pub(super) fn runs_on(seat: u64) -> bool {
+    past().holds(seat, RUNS_ON)
+}
+
+/// Told when a call of `seat`'s runs on; none when one already does.
+pub(super) fn told_as_it_runs_on(seat: u64) -> Option<oneshot::Receiver<()>> {
+    told_after(seat, RUNS_ON)
+}
+
+fn told_after(seat: u64, slices: u64) -> Option<oneshot::Receiver<()>> {
     let mut past = past();
-    if past.holds(seat) {
+    if past.holds(seat, slices) {
         return None;
     }
-    past.waiting.retain(|(_, tell)| !tell.is_canceled());
+    past.waiting.retain(|waits| !waits.tell.is_canceled());
     let (tell, told) = oneshot::channel();
-    past.waiting.push((seat, tell));
+    past.waiting.push(Waiting {
+        seat,
+        past: slices,
+        tell,
+    });
     Some(told)
 }

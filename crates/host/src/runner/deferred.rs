@@ -115,13 +115,13 @@ impl Pump {
         self.lock().dying = dying;
     }
 
-    /// Every held answer's call has used a whole slice of fuel and goes on.
-    pub fn past_a_slice(&self) {
+    /// Every held answer's call has used `slices` whole slices of fuel and goes on.
+    pub fn past(&self, slices: u64) {
         let held: Vec<_> = (self.lock().answers.iter())
             .map(|(land, _, _)| land.clone())
             .collect();
         for land in held {
-            land.past_a_slice();
+            land.past(slices);
         }
     }
 

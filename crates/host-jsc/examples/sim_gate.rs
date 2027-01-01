@@ -36,7 +36,7 @@ mod app {
         UIWindowScene, UIWindowSceneDelegate,
     };
     use std::cell::RefCell;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     thread_local! {
         static WINDOW: RefCell<Option<Retained<UIWindow>>> = const { RefCell::new(None) };
@@ -147,6 +147,17 @@ mod app {
         }
         futures::executor::block_on(view_runner::cases::all(runner));
         line("cases: a call that never returns ends with its view, and other views go on".into());
+        let busy = |long: Duration| {
+            dispatch2::run_on_main(move |_| {
+                let begun = Instant::now();
+                while begun.elapsed() < long {
+                    std::hint::spin_loop();
+                }
+            });
+        };
+        let told = view_runner::cases::a_call_is_told_of_as_soon_as_the_app_is_free(runner, &busy);
+        futures::executor::block_on(told);
+        line("busy: how far a call is was said as soon as the app was free".into());
         let chat = &sessions[0];
         let kill = |instance: &mut dyn ViewInstance, events: Vec<u8>| -> Result<(), String> {
             let pid = runner.content_process().ok_or("no content process")?;

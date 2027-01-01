@@ -1,6 +1,6 @@
 // One seated view in a worker of its own: `openSeat` is the page's side of it, and the worker it starts runs `serve`, which holds the view.
 // Its script is this same file, which the iOS app's page has at hand. A page a node serves asks the node each time a worker starts on a file, so it hands `carriedScript` instead: no view waits for a round trip there before it runs.
-// The metered code calls `pause` each time a slice of fuel is used (crates/view-meter/README.md). That tells the page the call is still running, so a stopped one ends once it has gone on for a whole slice more; and it is where a terminated worker dies, since WebKit never ends a loop inside wasm.
+// The metered code calls `pause` each time a slice of fuel is used (crates/view-meter/README.md). That tells the page how far the call has come, so a stopped one ends once it has gone on for a whole slice more; and it is where a terminated worker dies, since WebKit never ends a loop inside wasm.
 
 const SEAT = 'ducktape-seat';
 const PAUSED = 'paused';
@@ -11,11 +11,12 @@ export function carriedScript() {
     return URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
 }
 
-export function openSeat(pastASlice = () => {}, script = import.meta.url) {
+export function openSeat(past = () => {}, script = import.meta.url) {
     const worker = new Worker(script, { type: 'module', name: SEAT });
     let settle = null;
     let stopping = false;
     let lastSlice = false;
+    let slices = 0;
     let over = null;
     const answer = answered => {
         const settled = settle;
@@ -32,7 +33,8 @@ export function openSeat(pastASlice = () => {}, script = import.meta.url) {
     worker.onmessageerror = failed;
     worker.onmessage = ({ data }) => {
         if (data !== PAUSED) return answer(data);
-        pastASlice();
+        slices += 1;
+        past(slices);
         if (lastSlice) return end(STOPPED);
         lastSlice = stopping;
     };
@@ -41,6 +43,7 @@ export function openSeat(pastASlice = () => {}, script = import.meta.url) {
             if (over) return resolve(over);
             stopping = false;
             lastSlice = false;
+            slices = 0;
             settle = resolve;
             worker.postMessage(message);
         }),

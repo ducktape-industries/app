@@ -146,8 +146,8 @@ fn call(life: u64, op: &str, id: u64, name: &str, arg: &str, done: Done) {
 
 fn call_view(life: u64, op: &str, id: u64, arg: &str, land: Landing, done: Done) {
     let answered = move |answered: Answered| {
-        if answered.as_deref() == Ok(answer::WORKING) {
-            land.past_a_slice();
+        if let Some(slices) = answered.as_deref().ok().and_then(answer::working) {
+            land.past(slices);
             return call_view(life, "answer", id, "", land, done);
         }
         done(answered);

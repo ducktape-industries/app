@@ -54,11 +54,14 @@ process's memory limit where the OS sets a lower one
 as a fault. A frame nested deeper than the wire's `MAX_DEPTH` does not
 decode.
 
-Fuel is counted and never limits a call, and nothing interrupts a view by
-time: a view's call runs until it returns. The one thing that ends a call is
-the host no longer wanting the view, because its pane closed or newer code
-waits for it: the call may then go on for one more slice of fuel
-(`view_runner::SLICE`), and is ended if it has not returned by then
-([crates/view-runner/README.md](../../crates/view-runner/README.md), Ending).
+Nothing interrupts a view by time, and fuel ends no call that nobody waits
+for: a view's call runs until it returns. What ends a call is the host no
+longer wanting the view: its pane closed, newer code waits for it, or a
+person's press waits for a call that has used `RUNS_ON` slices of fuel
+(`crates/host/src/runtime/seat/past_a_slice.rs`). The call may then go on for
+one more slice (`view_runner::SLICE`), and is ended if it has not returned by
+then ([crates/view-runner/README.md](../../crates/view-runner/README.md),
+Ending). After a press the pane says that the screen stopped and offers Try
+again, and the app's log keeps `view_ran_on`.
 Each runner counts fuel in its own way, so `fuel.tick` compares ticks on one
 runner, never one runner with another.

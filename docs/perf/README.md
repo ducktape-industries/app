@@ -196,7 +196,8 @@ breach fails are qa's: its README, section "The perf gate".
 
 - Nothing is measured inside a view: every timing here is the host's,
   taken around the calls it makes into the view.
-- No time or fuel budget stops a view ([view-tick.md](view-tick.md)).
+- No budget of time or fuel stops a view that nobody waits for
+  ([view-tick.md](view-tick.md), Ceilings).
 - No tracy, puffin or `profiling` backend is built in. gpui's own profiler
   is the one dependency ([gpui-frames.md](gpui-frames.md)).
 - qa's per-step `ms` and per-run `wall_time_s` include its judge and the

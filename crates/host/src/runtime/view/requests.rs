@@ -557,6 +557,7 @@ impl View {
         self.tick_call = crate::perf::time(key, "tick.call");
         self.tick_began = Some(rt::time::Instant::now());
         self.ticking = true;
+        self.ran_on = false;
         self.running.begin_tick(bytes);
     }
 

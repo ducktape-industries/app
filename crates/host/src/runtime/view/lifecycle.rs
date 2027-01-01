@@ -440,6 +440,19 @@ impl View {
         self.running.stop();
     }
 
+    /// Ends this view where the call it has in flight goes on: a person's press waits for it, and nobody can tell a
+    /// call that runs on from one that never returns. It is not begun anew by itself, as a view whose page died is:
+    /// what it was given to do is there still, and the stop its pane says is how anybody hears of it.
+    pub(in crate::runtime) fn ends_as_it_runs_on(&mut self) {
+        self.ran_on = true;
+        self.stop();
+    }
+
+    #[cfg(feature = "ui")]
+    pub(in crate::runtime) fn runs_on(&self) -> bool {
+        self.call.runs_on()
+    }
+
     pub fn died_in_its_tick(&mut self, death: Landed) {
         self.tick_ended();
         self.parked = Some(death);
@@ -462,6 +475,7 @@ impl View {
     }
 
     pub fn begin_state(&mut self) -> async_channel::Receiver<Landed> {
+        self.ran_on = false;
         self.running.begin_snapshot();
         self.landing()
     }
@@ -780,6 +794,7 @@ impl View {
             clocks: _,
             fault: _,
             past_memory: _,
+            ran_on: _,
             alive: _,
             staged: _,
             entries,
@@ -826,14 +841,20 @@ impl View {
     /// only grows, so this app reads every earlier view.
     pub fn failure(&self, reason: Phrase) -> Failure {
         let vm_dump = self.debug_dump();
-        let trace = self.running.trace();
-        let trace = trace.map(|trace| Trace {
-            trap: match self.past_memory {
-                true => "memory",
-                false => trace.trap,
-            },
-            ..trace
-        });
+        let why = match () {
+            () if self.past_memory => Some("memory"),
+            () if self.ran_on => Some("fuel"),
+            () => None,
+        };
+        let trace = match (self.running.trace(), why) {
+            (Some(trace), Some(trap)) => Some(Trace { trap, ..trace }),
+            (None, Some(trap)) => Some(Trace {
+                trap,
+                place: None,
+                stack: Vec::new(),
+            }),
+            (trace, None) => trace,
+        };
         let stopped = |reason, code: Option<&ViewCode>| {
             Box::new(super::super::seat::Stopped {
                 reason,
@@ -848,6 +869,9 @@ impl View {
                 phrase!(view_passed_its_memory),
                 self.code.as_deref(),
             ));
+        }
+        if self.ran_on {
+            return Failure::Trapped(stopped(phrase!(view_ran_on), self.code.as_deref()));
         }
         let reason = match foreign_wire(&self.listing.wire) {
             Some(wire) => phrase!(reason_and_its_wire, reason, wire),
@@ -1328,6 +1352,7 @@ impl View {
             clocks: Vec::new(),
             fault: None,
             past_memory: false,
+            ran_on: false,
             hash: None,
             starts_over: false,
             alive: Arc::new(()),

@@ -762,7 +762,7 @@ fn a_call_past_a_slice_of_fuel_is_waited_for_no_longer(cx: &mut TestAppContext) 
     pump.hold();
     native.simulate_keystrokes("enter");
     native.simulate_input("as");
-    pump.past_a_slice();
+    pump.past(1);
     native.run_until_parked();
     assert_eq!(reads(&seat, &mut native), ["as", ""]);
     native.simulate_keystrokes("enter k");
@@ -783,7 +783,7 @@ fn a_state_asked_for_that_loops_is_waited_for_no_longer(cx: &mut TestAppContext)
     lands_and_is_kept(&pump, &mut native, "Enter");
     native.simulate_keystrokes("enter k");
     assert_eq!(reads(&seat, &mut native), ["", ""]);
-    pump.past_a_slice();
+    pump.past(1);
     native.run_until_parked();
     assert_eq!(reads(&seat, &mut native), ["k", ""]);
     crate::contract::testing::revives_for_test(false);

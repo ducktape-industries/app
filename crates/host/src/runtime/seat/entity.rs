@@ -118,7 +118,7 @@ fn parked_where_it_revives(
         return Some(landed);
     };
     let still_the_same_instance = Arc::ptr_eq(&view.alive, alive);
-    let revives = still_the_same_instance && view.kept.is_some();
+    let revives = still_the_same_instance && view.kept.is_some() && !view.ran_on;
     if !revives {
         return Some(landed);
     }
@@ -256,6 +256,8 @@ pub struct Seat {
     owed: bool,
     /// The first press in the tree since the turn is owed.
     unheard_since: Option<Instant>,
+    /// The wait, while a press waits, for the call it waits on to run on (`ends_a_view_that_runs_on`).
+    runs_on: Option<gpui_kit::Task<()>>,
     /// A tick begun whose frame has not landed: the view's tick count and
     /// the instant its turn began, which the turn's second half reads.
     in_flight: Option<(u64, Instant)>,
@@ -444,6 +446,7 @@ impl Seat {
             keys_wait: Default::default(),
             owed: false,
             unheard_since: None,
+            runs_on: None,
             in_flight: None,
             being_written: None,
             _landing: None,
@@ -2059,6 +2062,52 @@ impl Seat {
         );
     }
 
+    /// What is drawn answers a press, or says that it stopped. One that waits on a call of the view's waits until that
+    /// call runs on (`past_a_slice::RUNS_ON`), and then the view ends: its pane says so, and offers Try again. Nothing
+    /// ends that nobody waits for.
+    fn ends_a_view_that_runs_on(&mut self, cx: &mut Context<Self>) {
+        let waits = self.owed && self.in_flight();
+        if !waits || self.runs_on.is_some() {
+            return;
+        }
+        let told = super::past_a_slice::told_as_it_runs_on(self.instance);
+        self.runs_on = Some(cx.spawn(async move |this, cx| {
+            if let Some(told) = told
+                && told.await.is_err()
+            {
+                return;
+            }
+            let _ = this.update(cx, |this, _| {
+                this.runs_on = None;
+                this.end_the_view_that_runs_on();
+            });
+        }));
+    }
+
+    fn end_the_view_that_runs_on(&self) {
+        let mut locked = lock(&self.mounted);
+        let is_taken_up = locked.step == Some(Step::TakingUp);
+        let Slot::Ready(view) = &mut locked.slot else {
+            return;
+        };
+        // a replacement that runs on is let go by the press itself (`Mounted::is_acted_in`)
+        let its_next_runs_on = is_taken_up && super::past_a_slice::runs_on(self.instance);
+        if !view.runs_on() && !its_next_runs_on {
+            return;
+        }
+        view.ends_as_it_runs_on();
+        let hash = view.hash.as_ref();
+        tracing::error!(
+            target: "ducktape::app",
+            reason = "view_ran_on",
+            program = self.program(),
+            hash = %hash.map_or_else(|| "-".to_owned(), |hash| noded_client::hex::hex_encode(hash)),
+            ticks_for = ?self.in_flight.map(|(_, begun)| begun.elapsed()),
+            "a view did not hear the person, and was ended"
+        );
+        locked.hears_an_act();
+    }
+
     fn take_a_turn(&mut self, cx: &mut Context<Self>) {
         // a step that runs has the drawn view until it ends; it wakes the
         // seat then
@@ -2080,6 +2129,7 @@ impl Seat {
         }
         self.owed = false;
         self.unheard_since = None;
+        self.runs_on = None;
         #[cfg(any(test, feature = "test-support"))]
         {
             self.turns += 1;
@@ -2889,6 +2939,7 @@ impl Seat {
                 }
                 if matches!(event, wire::Event::Message(_) | wire::Event::Click { .. }) {
                     this.says_a_press_is_unheard(cx);
+                    this.ends_a_view_that_runs_on(cx);
                 }
             }),
         );

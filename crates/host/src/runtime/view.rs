@@ -380,6 +380,8 @@ pub(super) struct View {
     /// The trap that ended the view, if one did. A faulted view never ticks again.
     pub fault: Option<String>,
     pub(crate) past_memory: bool,
+    /// Its call in flight ran on past a press that waits for it, and was stopped for that (`ends_as_it_runs_on`).
+    pub(in crate::runtime) ran_on: bool,
     /// sha256 of the view bytes this instance was built from; none for a
     /// file the developer's override supplies.
     pub hash: Option<[u8; 32]>,

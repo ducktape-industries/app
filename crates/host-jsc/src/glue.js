@@ -20,8 +20,9 @@
 //                               answered outside its memory)
 //   E <words>                   the page's own failure (no such seat, the
 //                               module did not load), or a seat it ended
-//   W                           the call has used a whole slice of fuel and
-//                               goes on: "answer <id>" gives its answer
+//   W <slices>                  the call has used that many slices of fuel and
+//                               goes on: "answer <id>" gives its answer, or
+//                               this again once their number has doubled
 //
 // The page holds no meaning: answers are decoded in Rust, as the wasmtime
 // runner decodes them.
@@ -106,19 +107,34 @@ const dt = (() => {
 
     // a seat, and the answer its last call owes
     function openView(openSeat) {
+        let slices = 0;
+        let next = 1;
         let working = () => {};
-        const seat = openSeat(() => working());
+        const seat = openSeat(used => {
+            slices = used;
+            working();
+        });
         let answered = null;
+        // a word of each slice would have the app's main thread ask for the next, fifty times a second
+        const heard = () => Promise.race([answered, new Promise(resolve => {
+            working = () => {
+                if (slices < next) return;
+                next = slices * 2;
+                // what is counted until the app asks again is said then
+                working = () => {};
+                resolve(`W ${slices}`);
+            };
+            working();
+        })]);
         return {
             seat,
             begin(message) {
-                const pastASlice = new Promise(resolve => {
-                    working = () => resolve("W");
-                });
+                slices = 0;
+                next = 1;
                 answered = seat.call(message).then(written);
-                return Promise.race([answered, pastASlice]);
+                return heard();
             },
-            answer: () => answered,
+            answer: heard,
         };
     }
 

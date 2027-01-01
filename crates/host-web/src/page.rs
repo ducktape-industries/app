@@ -134,7 +134,7 @@ extern "C" {
 extern "C" {
     type WebSeat;
     #[wasm_bindgen(js_name = openSeat)]
-    fn open_seat(past_a_slice: &Closure<dyn FnMut()>, script: &str) -> WebSeat;
+    fn open_seat(past: &Closure<dyn FnMut(u32)>, script: &str) -> WebSeat;
     #[wasm_bindgen(js_name = carriedScript)]
     fn carried_script() -> String;
     #[wasm_bindgen(method)]
@@ -447,7 +447,7 @@ struct Stats {
 
 struct Seat {
     page: WebSeat,
-    _past_a_slice: Closure<dyn FnMut()>,
+    _past: Closure<dyn FnMut(u32)>,
     stats: Arc<Mutex<Stats>>,
 }
 
@@ -481,10 +481,10 @@ async fn seated(code: &Prepare, entries: Entries, land: Landing) -> Result<Seat,
         ("state", state.into()),
         ("fuel", BigInt::from(view_runner::SLICE).into()),
     ];
-    let past_a_slice = Closure::new(move || land.past_a_slice());
+    let past = Closure::new(move |slices: u32| land.past(slices.into()));
     let seat = Seat {
-        page: SEAT_SCRIPT.with(|script| open_seat(&past_a_slice, script)),
-        _past_a_slice: past_a_slice,
+        page: SEAT_SCRIPT.with(|script| open_seat(&past, script)),
+        _past: past,
         stats: Arc::default(),
     };
     let answered = seat.page.call(&message(asked));
