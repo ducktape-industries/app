@@ -798,21 +798,28 @@ public func ducktapeDeviceKeyStorage(
 }
 
 
+/// Says that what it is tied to was let go by all who held it.
+private final class LetGo {
+  private static var key = 0
+  private let told: () -> Void
+
+  private init(_ told: @escaping () -> Void) { self.told = told }
+
+  deinit { told() }
+
+  static func of(_ held: AnyObject, _ told: @escaping () -> Void) {
+    objc_setAssociatedObject(held, &key, LetGo(told), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+}
+
 /// Native file selection, sharing and serialized preview presentation.
 final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, QLPreviewControllerDataSource,
-  QLPreviewControllerDelegate, UIAdaptivePresentationControllerDelegate
+  QLPreviewControllerDelegate
 {
-  /// The choice sheet, which says when it is gone: iOS 27 shows an action sheet with no Cancel row, and a tap outside
-  /// it runs no action, so a pick that chose nothing is answered as cancelled once the sheet has gone.
-  private final class Sheet: UIAlertController {
-    var gone: (() -> Void)?
-    override func viewDidDisappear(_ animated: Bool) {
-      super.viewDidDisappear(animated)
-      gone?()
-    }
-  }
-
   static let shared = Files()
+  /// Those that wait for what is on its way out.
+  private static var waiting: [UIViewController] = []
+  /// The pick out, until its files are chosen.
   private var picking: UInt64?
   private var keeping: (ticket: UInt64, urls: [URL])?
   private var pendingKeeps: [() -> Void] = []
@@ -822,6 +829,37 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     var top = UIWindow.ofTheApp?.rootViewController
     while let shown = top?.presentedViewController { top = shown }
     return top
+  }
+
+  /// Shows `controller` on top of the app. iOS holds what it shows, and nobody else may, so `gone` runs once it is off
+  /// the screen, however it went, and also where iOS never showed it: who asked answers there what is still open.
+  static func show(_ controller: UIViewController, centred: Bool = false, gone: @escaping () -> Void) {
+    LetGo.of(controller) { DispatchQueue.main.async(execute: gone) }
+    present(controller, centred: centred)
+  }
+
+  /// Once nothing on top is on its way out: until then iOS shows none, and tells only its log.
+  private static func present(_ controller: UIViewController, centred: Bool) {
+    guard let top = Files.top() else { return }
+    let turn = { [weak controller] in
+      guard let controller, takeBack(controller) else { return }
+      present(controller, centred: centred)
+    }
+    let leaving = top.isBeingDismissed ? top.transitionCoordinator : nil
+    if let leaving, leaving.animate(alongsideTransition: nil, completion: { _ in DispatchQueue.main.async(execute: turn) }) {
+      waiting.append(controller)
+      return
+    }
+    if centred { Files.centred(controller, over: top) }
+    top.present(controller, animated: true)
+  }
+
+  /// Has one that still waits come up no more; whether it did wait.
+  @discardableResult
+  static func takeBack(_ controller: UIViewController) -> Bool {
+    guard let at = waiting.firstIndex(of: controller) else { return false }
+    waiting.remove(at: at)
+    return true
   }
 
   /// An iPad shows a sheet as a popover: from the middle of the screen, with no arrow.
@@ -848,44 +886,46 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   }
 
   func pick(multiple: Bool, ticket: UInt64) {
-    if picking != nil { answer(nil) }
-    guard let top = Files.top() else {
-      Spoken.says("no_window_to_pick_files_in").withCString { ducktape_phone_picked(ticket, nil, $0) }
-      return
+    answer(nil)
+    guard Files.top() != nil else {
+      return Files.failed(ticket, Spoken.says("no_window_to_pick_files_in"))
     }
     picking = ticket
-    let sheet = Sheet(title: nil, message: nil, preferredStyle: .actionSheet)
+    let gone = { if self.picking == ticket { self.answer(nil) } }
     var chose = false
+    let choose = { (picker: UIViewController) in
+      chose = true
+      Files.show(picker, gone: gone)
+    }
+    let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
     sheet.addAction(
       UIAlertAction(title: Spoken.says("photo_library"), style: .default) { _ in
-        chose = true
         var config = PHPickerConfiguration()
         config.selectionLimit = multiple ? 0 : 1
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
-        picker.presentationController?.delegate = self
-        top.present(picker, animated: true)
+        choose(picker)
       })
     sheet.addAction(
       UIAlertAction(title: Spoken.says("files"), style: .default) { _ in
-        chose = true
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = multiple
         picker.delegate = self
-        picker.presentationController?.delegate = self
-        top.present(picker, animated: true)
+        choose(picker)
       })
-    sheet.addAction(UIAlertAction(title: Spoken.says("cancel"), style: .cancel) { _ in self.answer(nil) })
-    // after the action that dismissed it, if one did: a sheet tapped away answers the pick as cancelled
-    sheet.gone = { DispatchQueue.main.async { if !chose { self.answer(nil) } } }
-    Files.centred(sheet, over: top)
-    top.present(sheet, animated: true)
+    sheet.addAction(UIAlertAction(title: Spoken.says("cancel"), style: .cancel))
+    // iOS 27 shows an action sheet with no Cancel row, and a tap outside it runs no action
+    Files.show(sheet, centred: true) { if !chose { gone() } }
   }
 
   /// The pick out answered: the copies' paths, or nil for cancelled.
   private func answer(_ paths: [String]?) {
     guard let ticket = picking else { return }
     picking = nil
+    Files.picked(ticket, paths)
+  }
+
+  private static func picked(_ ticket: UInt64, _ paths: [String]?) {
     guard let paths else {
       ducktape_phone_picked(ticket, nil, nil)
       return
@@ -894,16 +934,17 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     (String(data: data, encoding: .utf8) ?? "[]").withCString { ducktape_phone_picked(ticket, $0, nil) }
   }
 
-  /// The pick out failed: `why`, in the OS's words.
-  private func fail(_ why: String) {
-    guard let ticket = picking else { return }
-    picking = nil
+  /// The pick failed: `why`, in the OS's words.
+  private static func failed(_ ticket: UInt64, _ why: String) {
     why.withCString { ducktape_phone_picked(ticket, nil, $0) }
   }
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
     if results.isEmpty { return answer(nil) }
+    guard let ticket = picking else { return }
+    // chosen: the picker goes while its files are still copied
+    picking = nil
     let group = DispatchGroup()
     let lock = NSLock()
     var paths = [String?](repeating: nil, count: results.count)
@@ -928,26 +969,23 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
       }
     }
     group.notify(queue: .main) {
-      if let failed { self.fail(failed) } else { self.answer(paths.compactMap { $0 }) }
+      if let failed { Files.failed(ticket, failed) } else { Files.picked(ticket, paths.compactMap { $0 }) }
     }
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    do { answer(try urls.map { try Files.copy($0, named: nil) }) } catch { fail(error.localizedDescription) }
+    guard let ticket = picking else { return }
+    picking = nil
+    do { Files.picked(ticket, try urls.map { try Files.copy($0, named: nil) }) } catch {
+      Files.failed(ticket, error.localizedDescription)
+    }
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { answer(nil) }
 
-  /// A picker swiped down: as cancelled. A pick already answered is answered no more (`answer` reads `picking`).
-  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { answer(nil) }
-
   func preview(paths: [String], selected: Int, ticket: UInt64) {
     guard paths.indices.contains(selected) else {
       Spoken.says("selected_preview_file_is_absent").withCString { ducktape_phone_kept(ticket, 0, $0) }
-      return
-    }
-    guard let top = Files.top() else {
-      Spoken.says("no_window_to_show_the_files_in").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     if keeping != nil {
@@ -956,16 +994,12 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     }
     guard ducktape_phone_keep_shows(ticket) != 0 else { return }
     keeping = (ticket, paths.map { URL(fileURLWithPath: $0) })
-    showPreview(over: top, selected: selected)
-  }
-
-  private func showPreview(over top: UIViewController, selected: Int) {
     let preview = QLPreviewController()
     preview.dataSource = self
     preview.delegate = self
     preview.currentPreviewItemIndex = selected
     preview.modalPresentationStyle = .fullScreen
-    top.present(preview, animated: true)
+    Files.show(preview) { self.unshown(ticket, Spoken.says("no_window_to_show_the_files_in")) }
   }
 
   func keep(path: String, ticket: UInt64) {
@@ -974,27 +1008,27 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
       return
     }
     let url = URL(fileURLWithPath: path)
-    guard let top = Files.top() else {
-      Spoken.says("no_window_to_show_the_file_in").withCString { ducktape_phone_kept(ticket, 0, $0) }
-      return
-    }
     guard ducktape_phone_keep_shows(ticket) != 0 else { return }
     keeping = (ticket, [url])
     let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-    share.completionWithItemsHandler = { _, completed, _, error in self.kept(completed, error) }
-    Files.centred(share, over: top)
-    top.present(share, animated: true)
+    share.completionWithItemsHandler = { _, completed, _, error in self.kept(completed, error?.localizedDescription) }
+    Files.show(share, centred: true) { self.unshown(ticket, Spoken.says("no_window_to_show_the_file_in")) }
+  }
+
+  /// The keep out went with no answer, as one does that never came up. Left unsaid, it would hold every file asked for
+  /// after it.
+  private func unshown(_ ticket: UInt64, _ why: String) {
+    if keeping?.ticket == ticket { kept(false, why) }
   }
 
   func share(item: Any) {
-    guard let top = Files.top() else { return }
     let share = UIActivityViewController(activityItems: [item], applicationActivities: nil)
-    Files.centred(share, over: top)
-    top.present(share, animated: true)
+    // nobody waits to hear what became of it
+    Files.show(share, centred: true) {}
   }
 
   /// The keep out answered: kept, cancelled, or what went wrong.
-  private func kept(_ done: Bool, _ error: Error?) {
+  private func kept(_ done: Bool, _ error: String?) {
     guard let ticket = keeping?.ticket else { return }
     keeping = nil
     defer {
@@ -1004,7 +1038,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
       }
     }
     guard let error else { return ducktape_phone_kept(ticket, done ? 1 : 0, nil) }
-    error.localizedDescription.withCString { ducktape_phone_kept(ticket, 0, $0) }
+    error.withCString { ducktape_phone_kept(ticket, 0, $0) }
   }
 
   func numberOfPreviewItems(in controller: QLPreviewController) -> Int { keeping?.urls.count ?? 0 }

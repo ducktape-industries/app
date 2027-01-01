@@ -108,6 +108,33 @@ async fn a_cut_keeps_received_bytes_and_retries_only_the_missing_suffix() {
 }
 
 #[tokio::test]
+async fn a_section_is_asked_for_once_the_read_that_was_to_bring_it_is_let_go() {
+    let (code, bytes, offset) = program();
+    let (node, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
+    let reader = Components::new(client, "let-go-sections-test", false);
+    index(&reader, code, offset, 4);
+    let section = programs::CodeSection {
+        name: VIEW_SECTION.into(),
+        offset,
+        len: 4,
+    };
+    let path = reader.range(code, &section).path;
+    let (brings, _fetch) = blobs::brought_or_joined(&path);
+    let waits = std::sync::Arc::new(tokio::sync::Notify::new());
+    let told = waits.clone();
+    let hears = move |_, _| told.notify_one();
+    let mut read = Box::pin(reader.one(code, false, Component::View, hears));
+    tokio::select! {
+        _ = &mut read => panic!("another read brings it"),
+        () = waits.notified() => {}
+    }
+    assert!(node.ranges.lock().unwrap().is_empty());
+    drop(brings);
+    assert_eq!(&*read.await.unwrap().unwrap().0, b"VIEW");
+    assert_eq!(node.ranges.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
     let (code, bytes, offset) = program();
     let (node, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;

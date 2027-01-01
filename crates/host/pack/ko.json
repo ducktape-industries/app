@@ -375,10 +375,6 @@
     "Commonrail for context",
     "도구를 잇는 공통 선로"
   ],
-  "component_stream_stopped": [
-    "the component stream stopped",
-    "구성 요소를 받던 연결이 멈췄습니다"
-  ],
   "compressed_svg_data_refused": [
     "Compressed SVG data refused",
     "압축된 SVG는 표시하지 않습니다"
@@ -1354,10 +1350,6 @@
   "qr_code_of_the_link": [
     "QR code of the link",
     "링크의 QR 코드"
-  ],
-  "read_bringing_blob_stopped_before": [
-    "the read bringing the blob stopped before it came",
-    "데이터를 받기 전에 읽기 요청이 중단됐습니다"
   ],
   "read_of_networks_programs_stopped": [
     "the read of the network's programs stopped",

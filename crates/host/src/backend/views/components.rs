@@ -472,28 +472,32 @@ async fn read_ranges(
     arriving: impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static,
     mut each: impl FnMut(BlobId, Read),
 ) {
+    let mut wanted = ranges;
+    while !wanted.is_empty() {
+        wanted = kept_or_brought(client, wanted, &arriving, &mut each).await;
+    }
+}
+
+/// Answers those whose bringer, another read, stopped before they came.
+async fn kept_or_brought(
+    client: &RpcClient,
+    wanted: Vec<Range>,
+    arriving: &(impl Fn(BlobId, Arrived) + Clone + rt::MaybeSend + 'static),
+    each: &mut impl FnMut(BlobId, Read),
+) -> Vec<Range> {
     let mut streamed = Vec::new();
     let mut sharing = Vec::new();
-    for range in ranges {
-        let mut told = None;
-        let fetch = blobs::joined(&range.path, || {
-            let (tell, heard) = futures::channel::oneshot::channel();
-            told = Some(tell);
-            Box::pin(async move {
-                heard
-                    .await
-                    .unwrap_or(Err(Fetch::Unreachable(phrase!(component_stream_stopped))))
-            }) as blobs::Pending
-        });
+    for range in wanted {
+        let (mut brings, fetch) = blobs::brought_or_joined(&range.path);
         if let Some(blob) = cached(&range).await {
-            if let Some(tell) = told.take() {
+            if let Some(tell) = brings.take() {
                 let _ = tell.send(Ok(blob.clone()));
             }
             each(range.code, Ok(Some((blob, "disk"))));
             continue;
         }
-        fetch.heard_by(range.code, &arriving);
-        match told {
+        fetch.heard_by(range.code, arriving);
+        match brings {
             Some(tell) => streamed.push((range, tell, fetch)),
             None => sharing.push((range, fetch)),
         }
@@ -531,10 +535,14 @@ async fn read_ranges(
             each(range.code, read.map(|blob| Some((blob, "node"))));
         }
     }
+    let mut stopped = Vec::new();
     for (range, fetch) in sharing {
-        let read = fetch.landed().await;
-        each(range.code, read.map(|blob| Some((blob, "node"))));
+        match fetch.landed().await {
+            Some(read) => each(range.code, read.map(|blob| Some((blob, "node")))),
+            None => stopped.push(range),
+        }
     }
+    stopped
 }
 
 async fn arrived(

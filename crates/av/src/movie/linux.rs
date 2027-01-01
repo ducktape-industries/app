@@ -274,6 +274,11 @@ impl Player {
         Ok(())
     }
 
+    /// It reads on a thread of its own, so it starts as it is asked.
+    pub(super) fn goes_on(&mut self) -> Result<(), Phrase> {
+        Ok(())
+    }
+
     fn begun(&self, seen: Seen) -> Result<Playing, Phrase> {
         let seen = Arc::new(Mutex::new(seen));
         let (file, told, heard) = (self.file.clone(), seen.clone(), self.heard.clone());

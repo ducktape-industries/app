@@ -104,6 +104,11 @@ const ENDED: &str = "AVPlayerItemDidPlayToEndTimeNotification";
 const FAILED: &str = "AVPlayerItemFailedToPlayToEndTimeNotification";
 const READY: isize = 1;
 const ITEM_FAILED: isize = 2;
+const WAITS_TO_PLAY: isize = 1;
+/// What making a player asks the file for at once: `videoCompositionWithPropertiesOfAsset:` wants both read before it is
+/// called, its documentation says.
+const NEEDED: [&str; 2] = ["tracks", "duration"];
+const LOADED: isize = 2;
 const ADDRESS: &str = "ducktape-movie://file";
 const PREMULTIPLIED_FIRST: u32 = 2;
 const LITTLE_32: u32 = 2 << 12;
@@ -113,10 +118,19 @@ pub(super) struct Player {
     heard: Arc<dyn Fn() + Send + Sync>,
     ended: Arc<AtomicBool>,
     poster: Arc<Mutex<Option<Picture>>>,
+    opening: Option<Opening>,
     playing: Option<Playing>,
     posters: Option<Retained<AnyObject>>,
     loader: Retained<Loader>,
     _queue: DispatchRetained<DispatchQueue>,
+}
+
+/// What the film is asked for before its file is read as far as a player needs ([`NEEDED`]). An asset asked for what it
+/// has not read yet holds whoever asks until the bytes are here, and that is the thread that draws the window.
+struct Opening {
+    is_read: Arc<AtomicBool>,
+    plays: bool,
+    at_ms: Option<u64>,
 }
 
 struct Playing {
@@ -211,6 +225,7 @@ impl Player {
             heard,
             ended: Arc::new(AtomicBool::new(false)),
             poster: drawn,
+            opening: None,
             playing: None,
             posters,
             loader,
@@ -219,15 +234,14 @@ impl Player {
     }
 
     pub(super) fn play(&mut self) -> Result<(), Phrase> {
-        if self.playing.is_none() {
+        let Some(playing) = &self.playing else {
             self.ended.store(false, Ordering::Relaxed);
-            self.playing = Some(self.playing()?);
-        }
-        if let Some(playing) = &self.playing {
-            playing.plays.set(true);
-            if playing.waits.get().is_none() {
-                playing.play();
-            }
+            self.opening().plays = true;
+            return self.goes_on();
+        };
+        playing.plays.set(true);
+        if playing.waits.get().is_none() {
+            playing.play();
         }
         Ok(())
     }
@@ -235,19 +249,52 @@ impl Player {
     /// Goes on from there, or stands there: a film that is not played, or no longer is, is held.
     pub(super) fn go_to(&mut self, at_ms: u64) -> Result<(), Phrase> {
         self.ended.store(false, Ordering::Relaxed);
-        if self.playing.is_none() {
-            self.playing = Some(self.playing()?);
+        let Some(playing) = &self.playing else {
+            self.opening().at_ms = Some(at_ms);
+            return self.goes_on();
+        };
+        self.loader.reads_anew();
+        playing.waits.set(Some(at_ms));
+        playing.goes(&self.heard);
+        Ok(())
+    }
+
+    fn opening(&mut self) -> &mut Opening {
+        let (asset, heard, loader) = (&self.asset, &self.heard, &self.loader);
+        self.opening.get_or_insert_with(|| {
+            loader.reads_anew();
+            Opening {
+                is_read: reads_as_far_as_needed(asset, heard.clone()),
+                plays: false,
+                at_ms: None,
+            }
+        })
+    }
+
+    /// Does what was asked of it meanwhile, once its file is read that far.
+    pub(super) fn goes_on(&mut self) -> Result<(), Phrase> {
+        let is_read = |opening: &mut Opening| opening.is_read.load(Ordering::Acquire);
+        let Some(opening) = self.opening.take_if(is_read) else {
+            return Ok(());
+        };
+        if let Some(why) = self.unopened() {
+            return Err(self.loader.unread().unwrap_or(why));
         }
-        if let Some(playing) = &self.playing {
-            playing.waits.set(Some(at_ms));
-            playing.goes(&self.heard);
+        let playing = self.playing()?;
+        playing.plays.set(opening.plays);
+        playing.waits.set(opening.at_ms);
+        match opening.at_ms {
+            Some(_) => playing.goes(&self.heard),
+            None if opening.plays => playing.play(),
+            None => {}
         }
+        self.playing = Some(playing);
         Ok(())
     }
 
     /// Whether it gave the picture of where it was sent last.
     pub(super) fn is_there(&self) -> bool {
-        self.playing.as_ref().is_none_or(Playing::is_there)
+        self.opening.is_none() && self.playing.as_ref().is_none_or(Playing::is_there)
     }
 
     pub(super) fn reached(&self) -> Reached {
@@ -258,10 +305,14 @@ impl Player {
     }
 
     pub(super) fn finish(&mut self) {
+        self.opening = None;
         self.playing = None;
     }
 
-    pub(super) fn pause(&self) {
+    pub(super) fn pause(&mut self) {
+        if let Some(opening) = &mut self.opening {
+            opening.plays = false;
+        }
         if let Some(playing) = &self.playing {
             playing.plays.set(false);
             // SAFETY: AVPlayer's documented `pause`
@@ -282,12 +333,30 @@ impl Player {
 
     pub(super) fn failure(&self) -> Option<Phrase> {
         let playing = self.playing.as_ref()?;
-        let why = playing.refused().or_else(|| playing.stopped())?;
-        let refused = self.loader.ivars().refused.lock().expect("a movie's reads");
-        let read = refused.as_ref().map(unread);
-        drop(refused);
+        let stands_still = || playing.waits_for_bytes() && self.loader.lacks_bytes();
+        let why = (playing.refused())
+            .or_else(|| playing.stopped())
+            .or_else(|| stands_still().then_some(UNPLAYED))?;
+        let read = self.loader.unread();
         let known = read.or_else(|| undecodable(&self.asset).map(undecoded));
         Some(known.unwrap_or(why))
+    }
+
+    /// Why the file could not be read as far as a player needs, if it could not.
+    fn unopened(&self) -> Option<Phrase> {
+        NEEDED.into_iter().find_map(|needed| {
+            let mut error: Option<Retained<NSError>> = None;
+            // SAFETY: AVAsset's documented state of a load that is over, and the error it gives one that failed
+            let status: isize = unsafe {
+                msg_send![
+                    &*self.asset,
+                    statusOfValueForKey: &*NSString::from_str(needed),
+                    error: &mut error
+                ]
+            };
+            let failed = || error.as_deref().map_or(UNPLAYED, refused_by_the_system);
+            (status != LOADED).then(failed)
+        })
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -378,6 +447,10 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         self.playing = None;
+        if self.opening.take().is_some() {
+            // SAFETY: AVAsset's documented cancel of what it has yet to read
+            unsafe { msg_send![&*self.asset, cancelLoading] }
+        }
         if let Some(posters) = &self.posters {
             // SAFETY: AVAssetImageGenerator's documented cancel of what it has yet to draw
             unsafe { msg_send![&**posters, cancelAllCGImageGeneration] }
@@ -391,6 +464,13 @@ impl Playing {
     fn play(&self) {
         // SAFETY: AVPlayer's documented `play`
         unsafe { msg_send![&*self.player, play] }
+    }
+
+    /// Whether it is to play and has nothing to go on with.
+    fn waits_for_bytes(&self) -> bool {
+        // SAFETY: AVPlayer's documented `timeControlStatus`
+        let status: isize = unsafe { msg_send![&*self.player, timeControlStatus] };
+        status == WAITS_TO_PLAY
     }
 
     /// The system raises an exception where one that is not ready is sent anywhere.
@@ -566,6 +646,30 @@ fn undecodable(asset: &AnyObject) -> Option<u32> {
     }
 }
 
+/// Reads the file as far as a player needs, and tells when it did or could not.
+fn reads_as_far_as_needed(
+    asset: &AnyObject,
+    heard: Arc<dyn Fn() + Send + Sync>,
+) -> Arc<AtomicBool> {
+    let is_read = Arc::new(AtomicBool::new(false));
+    let read = is_read.clone();
+    let told = RcBlock::new(move || {
+        read.store(true, Ordering::Release);
+        heard();
+    });
+    let keys = NSArray::from_retained_slice(&NEEDED.map(NSString::from_str));
+    // SAFETY: AVAsset's documented asynchronous load; it copies the block and calls it once, on any thread, also for
+    // a load that failed or was cancelled
+    unsafe {
+        let () = msg_send![
+            asset,
+            loadValuesAsynchronouslyForKeys: &*keys,
+            completionHandler: &*told
+        ];
+    }
+    is_read
+}
+
 fn posters(
     asset: &AnyObject,
     poster: Arc<Mutex<Option<Picture>>>,
@@ -667,6 +771,7 @@ struct Loading {
     refused: Refused,
 }
 
+/// Why a read failed since the film was last asked for or sent anywhere.
 type Refused = Arc<Mutex<Option<Phrase>>>;
 
 define_class!(
@@ -708,6 +813,23 @@ impl Loader {
         unsafe { msg_send![super(this), init] }
     }
 
+    fn unread(&self) -> Option<Phrase> {
+        let refused = self.ivars().refused.lock().expect("a movie's reads");
+        refused.as_ref().map(unread)
+    }
+
+    fn reads_anew(&self) {
+        *self.ivars().refused.lock().expect("a movie's reads") = None;
+    }
+
+    /// Whether a read failed and none is on its way. Once the system's player has played all it had, it asks no more for
+    /// what it was refused until it is sent somewhere, nor does it say that it stopped: it waits for good.
+    fn lacks_bytes(&self) -> bool {
+        let Loading { reads, refused, .. } = self.ivars();
+        let was_refused = refused.lock().expect("a movie's reads").is_some();
+        was_refused && reads.lock().expect("movie reads").is_empty()
+    }
+
     fn load(&self, asked: Arc<Asked>) {
         let Loading {
             bytes,
@@ -738,10 +860,7 @@ impl Loader {
                 let read = open.lock().expect("movie reads").remove(&key);
                 drop(read);
                 match result {
-                    Ok(()) => {
-                        *refused.lock().expect("a movie's reads") = None;
-                        to.finish()
-                    }
+                    Ok(()) => to.finish(),
                     Err(why) => to.fail(&refused, why),
                 }
             };
@@ -902,10 +1021,108 @@ mod tests {
 
     #[test]
     fn a_file_that_holds_no_video_is_played_without_bringing_the_app_down() {
-        let file = Arc::new(Kept(&[7; 4096]));
-        let mut player = Player::open(file, "holiday.mp4", false, Box::new(|| {})).unwrap();
+        let (mut player, heard) = opened(Kept(&[7; 4096]));
         assert_eq!(player.play(), Ok(()));
+        assert!(plays_once_it_is_read(&mut player, &heard).is_err());
         assert!(player.picture().is_none());
+    }
+
+    fn opened(file: impl MovieBytes + 'static) -> (Player, mpsc::Receiver<()>) {
+        let (tell, heard) = mpsc::channel();
+        let told = Box::new(move || {
+            let _ = tell.send(());
+        });
+        let player = Player::open(Arc::new(file), "holiday.mp4", false, told);
+        (player.unwrap(), heard)
+    }
+
+    fn plays_once_it_is_read(
+        player: &mut Player,
+        heard: &mpsc::Receiver<()>,
+    ) -> Result<(), Phrase> {
+        while player.opening.is_some() {
+            heard.recv().unwrap();
+            player.goes_on()?;
+        }
+        Ok(())
+    }
+
+    /// A film read through a connection that has brought its first `whole` bytes. A read past them waits, and once the
+    /// connection is cut it is refused.
+    struct CutOff {
+        whole: usize,
+        waits: Waits,
+    }
+
+    /// The reads that wait, none once it is cut.
+    type Waits = Arc<Mutex<Option<Vec<crate::MovieEnd>>>>;
+
+    const FILM: &[u8] = include_bytes!("../../testdata/flat.mp4");
+
+    fn cut_off() -> Phrase {
+        Phrase::as_is("the connection broke")
+    }
+
+    impl MovieBytes for CutOff {
+        fn length(&self, answer: Box<dyn FnOnce(Result<u64, Phrase>) + Send>) {
+            answer(Ok(FILM.len() as u64));
+        }
+
+        fn read(
+            &self,
+            offset: u64,
+            len: u64,
+            mut piece: crate::MoviePiece,
+            end: crate::MovieEnd,
+        ) -> Box<dyn Send> {
+            let (from, to) = (offset as usize, (offset + len) as usize);
+            let came = &FILM[..to.min(self.whole)];
+            piece(came.get(from..).unwrap_or_default());
+            if to <= self.whole {
+                end(Ok(()));
+            } else if let Some(waits) = self.waits.lock().unwrap().as_mut() {
+                waits.push(end);
+            } else {
+                end(Err(cut_off()));
+            }
+            Box::new(())
+        }
+    }
+
+    #[test]
+    fn a_film_whose_bytes_do_not_come_holds_nobody_who_plays_it() {
+        let (tell, played) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut player, _heard) = opened(CutOff {
+                whole: 0,
+                waits: Arc::new(Mutex::new(Some(Vec::new()))),
+            });
+            let played = player.play().and_then(|()| player.go_to(100));
+            tell.send(played).unwrap();
+        });
+        let played = played.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(played, Ok(Ok(())));
+    }
+
+    #[test]
+    #[ignore = "needs what opens a film on a Mac, which a confined run is kept from: run it there with --ignored"]
+    fn a_film_that_loses_its_bytes_on_the_way_says_so_and_never_waits_for_good() {
+        let waits = Arc::new(Mutex::new(Some(Vec::new())));
+        let (mut player, heard) = opened(CutOff {
+            whole: FILM.len() / 2,
+            waits: waits.clone(),
+        });
+        player.play().unwrap();
+        assert_eq!(plays_once_it_is_read(&mut player, &heard), Ok(()));
+        let waited = waits.lock().unwrap().take();
+        for end in waited.unwrap() {
+            end(Err(cut_off()));
+        }
+        let said = (0..200).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            player.failure()
+        });
+        assert_eq!(said, Some(unread(&cut_off())));
     }
 
     type Job = Box<dyn FnOnce() + Send>;

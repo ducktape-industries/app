@@ -261,7 +261,8 @@ impl Movie {
         let Some(player) = self.player.as_mut() else {
             return;
         };
-        let over = match player.failure() {
+        let unplayed = player.goes_on().err();
+        let over = match unplayed.or_else(|| player.failure()) {
             Some(why) => Some(Status::Failed(why)),
             None if player.ended() => {
                 player.finish();
@@ -387,6 +388,9 @@ impl Player {
     fn finish(&mut self) {}
     fn pause(&self) {}
     fn go_to(&mut self, _: u64) -> Result<(), Phrase> {
+        Ok(())
+    }
+    fn goes_on(&mut self) -> Result<(), Phrase> {
         Ok(())
     }
     fn is_there(&self) -> bool {

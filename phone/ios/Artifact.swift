@@ -52,7 +52,8 @@ private final class Back: UIButton {
 
 /// One artifact page full screen over the app, until Back or Escape.
 final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
-  private static var shown: Artifact?
+  /// Held by `Files.show` and iOS alone, so that one that never came up goes.
+  private static weak var shown: Artifact?
   private static let world = WKContentWorld.world(name: "ducktape-artifact")
   static let peerless = """
     for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceCandidate",
@@ -100,13 +101,13 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   }
 
   private static func present(ticket: UInt64, address: String) {
-    guard let url = URL(string: address), let top = Files.top() else {
+    guard let url = URL(string: address) else {
       ducktape_phone_artifact_closed(ticket)
       return
     }
     let sheet = Artifact(ticket: ticket, address: url)
     shown = sheet
-    top.present(sheet, animated: true)
+    Files.show(sheet) { ducktape_phone_artifact_closed(ticket) }
   }
 
   static func changed(_ ticket: UInt64) {
@@ -217,6 +218,10 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
     web?.configuration.userContentController.removeAllScriptMessageHandlers()
     web?.stopLoading()
     ducktape_phone_artifact_closed(ticket)
+    guard presentingViewController != nil else {
+      Files.takeBack(self)
+      return next()
+    }
     dismiss(animated: true, completion: next)
   }
 

@@ -133,6 +133,11 @@ impl Player {
         Ok(())
     }
 
+    /// The page's element reads by itself, so it starts as it is asked.
+    pub(super) fn goes_on(&mut self) -> Result<(), Phrase> {
+        Ok(())
+    }
+
     /// Whether it gave the picture of where it was sent last.
     pub(super) fn is_there(&self) -> bool {
         self.with(Film::there).unwrap_or(true)

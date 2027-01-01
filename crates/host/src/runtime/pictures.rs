@@ -15,7 +15,7 @@
 
 use ducktape_locale::Phrase;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use view_wire as wire;
 
 use super::unseal::Unsealing;
@@ -197,12 +197,6 @@ pub fn blob_id(id: &str) -> Option<abi::BlobId> {
     Some(abi::BlobId::Sha256(digest.try_into().ok()?))
 }
 
-fn client_of(on: &super::roster::On) -> Result<crate::backend::RpcClient, Phrase> {
-    on.get()
-        .and_then(|network| network.connection.lock().expect("views rpc").client.clone())
-        .ok_or_else(noded_client::words::no_node)
-}
-
 /// One asked blob's place in a read, in the order it was asked.
 enum Slot {
     /// Not answered yet.
@@ -276,36 +270,60 @@ fn joined_within<B: std::ops::Deref<Target = [u8]>>(
         .collect())
 }
 
+/// What a stream read has handed on, and to whom the next goes.
+struct Handing {
+    handed: usize,
+    each: Each,
+}
+
+/// The blobs `ids`, each handed on in its place as it lands. As a picture is, they are asked for again each time the
+/// network is reached after its node could not be: a film is read for as long as it plays, on a phone that goes from
+/// one connection to another meanwhile. What was handed on is not asked for twice.
 async fn stream_blobs(
     on: super::roster::On,
     unsealing: Unsealing,
     ids: Vec<abi::BlobId>,
-    mut each: Each,
+    each: Each,
 ) -> Result<(), Phrase> {
     if ids.is_empty() {
         return Ok(());
     }
-    let client = client_of(&on)?;
-    let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
-    let (mut handed, mut failed) = (0, None);
-    (unsealing.read_each(&client, &ids, |id, answer| {
-        land(&ids, &mut slots, id, answer);
-        while let Some(answer) = next_landed(&mut slots, handed) {
-            handed += 1;
+    let handing = Mutex::new(Handing { handed: 0, each });
+    let streamed = on.asked(|client| stream_the_rest(client, &unsealing, &ids, &handing));
+    streamed.await.map_err(|fetch| fetch.said())
+}
+
+async fn stream_the_rest(
+    client: Option<crate::backend::RpcClient>,
+    unsealing: &Unsealing,
+    ids: &[abi::BlobId],
+    handing: &Mutex<Handing>,
+) -> Result<(), Fetch> {
+    let client = client.ok_or_else(|| Fetch::Unreachable(noded_client::words::no_node()))?;
+    let lock = || handing.lock().expect("a stream read");
+    let rest = &ids[lock().handed..];
+    let mut slots: Vec<Slot> = rest.iter().map(|_| Slot::Waiting).collect();
+    let (mut landed, mut failed) = (0, None);
+    (unsealing.read_each(&client, rest, |id, answer| {
+        land(rest, &mut slots, id, answer);
+        while let Some(answer) = next_landed(&mut slots, landed) {
+            landed += 1;
             match (answer, &failed) {
-                (Ok(body), None) => each(body.to_vec()),
-                (Err(fetch), None) => failed = Some(fetch.said()),
+                (Ok(body), None) => {
+                    let mut handing = lock();
+                    (handing.each)(body.to_vec());
+                    handing.handed += 1;
+                }
+                (Err(fetch), None) => failed = Some(fetch),
                 (_, Some(_)) => {}
             }
         }
     }))
     .await;
-    if let Some(failed) = failed {
-        return Err(failed);
-    }
-    match handed == ids.len() {
-        true => Ok(()),
-        false => Err(Fetch::NotHeld.said()),
+    match failed {
+        Some(fetch) => Err(fetch),
+        None if landed == rest.len() => Ok(()),
+        None => Err(Fetch::NotHeld),
     }
 }
 
@@ -514,6 +532,109 @@ mod tests {
         drop(reading);
     }
 
+    /// A node whose answer to a read of blobs breaks off after the first `whole` of them, and the ids it was asked for.
+    fn breaking_off(
+        blobs: Vec<(abi::BlobId, Vec<u8>)>,
+        whole: usize,
+    ) -> (
+        crate::backend::RpcClient,
+        std::sync::mpsc::Receiver<Vec<abi::BlobId>>,
+    ) {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node = format!("http://{}", listener.local_addr().unwrap());
+        let (tell, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(&mut stream);
+                let (mut asks, mut length) = (String::new(), 0);
+                reader.read_line(&mut asks).unwrap();
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    match header.trim_end().split_once(':') {
+                        Some((name, value)) if name.eq_ignore_ascii_case("content-length") => {
+                            length = value.trim().parse().unwrap();
+                        }
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                if asks.split(' ').nth(1) != Some(noded_client::wire::route::BLOBS) {
+                    continue;
+                }
+                let ids: Vec<abi::BlobId> = abi::decode(&body).unwrap();
+                let mut answer = (ids.len() as u32).to_le_bytes().to_vec();
+                for id in ids.iter().take(whole) {
+                    let held = blobs.iter().find(|(blob, _)| blob == id);
+                    answer.extend(abi::encode(&held.map(|(_, framed)| framed.clone())));
+                }
+                let chunk = format!("{:x}\r\n", answer.len()).into_bytes();
+                let head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let end: &[u8] = match ids.len() > whole {
+                    true => b"\r\n",
+                    false => b"\r\n0\r\n\r\n",
+                };
+                let said = [&head[..], &chunk, &answer, end].concat();
+                stream.write_all(&said).unwrap();
+                let _ = tell.send(ids);
+            }
+        });
+        (crate::backend::RpcClient::new(node), asked)
+    }
+
+    /// A part of a film as it comes, or how the film ended.
+    type Told = Result<Vec<u8>, Result<(), Phrase>>;
+
+    fn film(
+        reader: &PictureReader,
+        ids: Vec<abi::BlobId>,
+    ) -> (Streaming, std::sync::mpsc::Receiver<Told>) {
+        let (tell, told) = std::sync::mpsc::channel();
+        let ends = tell.clone();
+        let film = reader.stream(
+            ids,
+            Box::new(move |body| tell.send(Ok(body)).unwrap()),
+            Box::new(move |end| ends.send(Err(end)).unwrap()),
+        );
+        (film, told)
+    }
+
+    #[test]
+    fn a_film_asked_for_on_no_node_begins_on_the_first_the_app_is_on() {
+        let whole = crate::backend::blobs::tests::framed("a film\n");
+        let network = super::super::Network::new();
+        let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
+        let reader = PictureReader::on(&network, "films-on-no-node", Unsealing::default());
+        let (_film, told) = film(&reader, vec![whole.0]);
+        let (node, _asked) = breaking_off(vec![whole], 1);
+        rt::task::handle().block_on(async { network.take(&node, &seat, false) });
+        assert_eq!(told.recv().unwrap(), Ok(b"a film\n".to_vec()));
+        assert_eq!(told.recv().unwrap(), Err(Ok(())));
+    }
+
+    #[test]
+    fn a_film_whose_node_went_goes_on_with_the_rest_on_the_next_node_the_app_is_on() {
+        use crate::backend::blobs::tests::framed;
+        let (start, rest) = (framed("a film's first part\n"), framed("its other part\n"));
+        let (ids, blobs) = (vec![start.0, rest.0], vec![start.clone(), rest.clone()]);
+        let network = super::super::Network::new();
+        let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
+        let reader = PictureReader::on(&network, "films", Unsealing::default());
+        let (goes, goes_asked) = breaking_off(blobs.clone(), 1);
+        rt::task::handle().block_on(async { network.take(&goes, &seat, false) });
+        let (_film, told) = film(&reader, ids.clone());
+        assert_eq!(told.recv().unwrap(), Ok(b"a film's first part\n".to_vec()));
+        let (next, next_asked) = breaking_off(blobs, 2);
+        rt::task::handle().block_on(async { network.take(&next, &seat, false) });
+        assert_eq!(told.recv().unwrap(), Ok(b"its other part\n".to_vec()));
+        assert_eq!(told.recv().unwrap(), Err(Ok(())));
+        assert_eq!(goes_asked.recv().unwrap(), ids);
+        assert_eq!(next_asked.recv().unwrap(), [rest.0]);
+    }
+
     fn vector(hash: u64, bytes: Option<Vec<u8>>) -> wire::Node {
         wire::Node::Svg {
             id: None,
@@ -568,21 +689,6 @@ mod tests {
         let refused = joined_within(&bodies, 4).unwrap_err();
         assert!(refused.english().contains("picture memory"));
         assert!(refused.said(Tongue::brought("ko")).contains("메모리"));
-    }
-
-    #[test]
-    fn a_file_read_on_no_node_says_so_in_both_languages() {
-        let network = super::super::Network::new();
-        let reader = PictureReader::on(&network, "pictures-on-no-node", Unsealing::default());
-        let (tell, told) = std::sync::mpsc::channel();
-        let _reading = reader.stream(
-            vec![abi::BlobId::Sha256([0x5d; 32])],
-            Box::new(|_| panic!("nothing was read")),
-            Box::new(move |end| tell.send(end).unwrap()),
-        );
-        let refused = told.recv().unwrap().unwrap_err();
-        assert_eq!(refused, noded_client::words::no_node());
-        assert_ne!(refused.english(), refused.said(Tongue::brought("ko")));
     }
 
     #[test]
