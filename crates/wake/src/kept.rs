@@ -20,6 +20,8 @@ const SPOKEN: &str = "push-tongue";
 const DRAWN_IN: &str = "push-highlight";
 /// The name a notice says it came from, by its network's chain.
 const CALLED: &str = "push-names";
+/// Chains with a logo item. Only the app reads this list: a notice reads just its own network's item.
+const WORN: &str = "push-logos";
 const NONE: &[u8] = b"[]";
 
 /// What an item holds after a change of what it held; none to leave it as it is.
@@ -262,6 +264,43 @@ pub(crate) async fn called(items: &dyn Items, chain: &str) -> Option<String> {
     let kept = items.get(CALLED).await.ok().flatten();
     let mut names: BTreeMap<String, String> = held(kept.as_deref());
     names.remove(chain)
+}
+
+fn logo_of(chain: &str) -> String {
+    format!("push-logo/{chain}")
+}
+
+/// A PNG in base64 per network. Only the app writes these, one list after another. Clear a logo before forgetting
+/// its chain, and remember a chain before keeping its logo, so a restart never leaves a picture nobody knows of.
+/// None keeps what stands: the picture hasn't moved or the app is still reading it.
+pub async fn wears(
+    items: &dyn Items,
+    logos: &BTreeMap<String, Option<String>>,
+) -> Result<(), Phrase> {
+    let before: BTreeSet<String> = held(items.get(WORN).await?.as_deref());
+    let now: BTreeSet<_> = logos.keys().cloned().collect();
+    for chain in before.difference(&now) {
+        keep_logo(items, chain, "").await?;
+    }
+    let listed = |kept: Option<Vec<u8>>| news(kept.as_deref(), &now);
+    items.change(WORN, Box::new(listed)).await?;
+    for (chain, logo) in logos {
+        if let Some(logo) = logo {
+            keep_logo(items, chain, logo).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn keep_logo(items: &dyn Items, chain: &str, logo: &str) -> Result<(), Phrase> {
+    let put = |kept: Option<Vec<u8>>| news(kept.as_deref(), &logo);
+    items.change(&logo_of(chain), Box::new(put)).await
+}
+
+pub(crate) async fn worn(items: &dyn Items, chain: &str) -> Option<String> {
+    let kept = items.get(&logo_of(chain)).await.ok()??;
+    let logo: String = serde_json::from_slice(&kept).ok()?;
+    (!logo.is_empty()).then_some(logo)
 }
 
 /// The row of the notice or ring `id` names, and its number there.

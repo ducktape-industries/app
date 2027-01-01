@@ -8,7 +8,7 @@
 char *ducktape_wake_opened(const char *wake, const char *languages);
 // What it says with its notice read from its network, who said it and its pictures, as `Message`'s JSON: `stands` takes
 // it with `context` at its words and each time more of it came, on this thread, and the call returns once there is no
-// more to come. Each picture is the name of a file in `folder`, read from the network where the folder has it not yet.
+// more to come. A `picture` names a file in `folder`, read from the network if missing; `logo` is a PNG in base64.
 void ducktape_wake_message(
     const char *wake, const char *languages, const char *folder, void (*stands)(const char *message, void *context),
     void *context);

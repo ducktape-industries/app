@@ -5,7 +5,7 @@
 #   make ios-sim            the simulator app (on a Mac)
 #   make ios-check          the Swift type-checked alone against Phone.h: the app and its extensions (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-store-test     the device key store run against a Keychain its test plays (on a Mac; no Rust, no XcodeGen, no simulator)
-#   make ios-wake-test      a push as iOS is told of it, whose picture has to be the sender's face (on a Mac; no Rust, no XcodeGen, no simulator)
+#   make ios-wake-test      the faces, pictures and network logos a notice hands to iOS (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-pages-test     what WebKit is answered for a network's page and for a file it frames (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-archive        the App Store archive, ad-hoc signed with its entitlements (on a Mac); BUILD=<n> is its CFBundleVersion
 #

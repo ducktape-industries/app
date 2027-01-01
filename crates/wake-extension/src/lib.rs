@@ -316,7 +316,7 @@ mod tests {
         message(&kept, "AAAA", "ko-KR,en", "", &|text| {
             stood.lock().unwrap().push(read(text));
         });
-        let message = serde_json::json!({ "said": said, "who": null, "picture": "" });
+        let message = serde_json::json!({ "said": said, "who": null, "picture": "", "logo": "" });
         assert_eq!(*stood.lock().unwrap(), [message]);
         assert!(
             kept.store.0.lock().unwrap().is_empty(),

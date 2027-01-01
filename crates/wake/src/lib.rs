@@ -28,7 +28,7 @@ pub use card::{Card, Doer, Drawn, drawn, face};
 pub use followed::{Followed, followed};
 pub use kept::{
     Change, Items, Network, OneByOne, Sealing, Store, calls, draws_in, enrolled, highlight,
-    item_of, keep, received, speaks, tongue, unread, without,
+    item_of, keep, received, speaks, tongue, unread, wears, without,
 };
 pub use lent::{To, lend, take_back, unsealed};
 pub use once::{bannered, came, leaves};
@@ -42,7 +42,7 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use ducktape_locale::Tongue;
-use kept::{arrived, called, read_later, words_read};
+use kept::{arrived, called, read_later, words_read, worn};
 use noded_client::Client;
 use push_role::{Letter, Opened, Says, What};
 use read::Who;
@@ -235,7 +235,8 @@ async fn worded(
     Woken::worded(network, change, says.as_ref(), opened, voice)
 }
 
-/// A notice as a system draws a message: what it says, who said it and the picture that came with it.
+/// A notice as a system draws a message: what it says, who said it and the picture that came with it, and of one nobody
+/// said, its network's logo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Message {
     pub said: Woken,
@@ -243,6 +244,8 @@ pub struct Message {
     pub who: Option<Face>,
     /// The name of a file, empty until it is read.
     pub picture: String,
+    /// What its network wears in the app (`wears`), empty where somebody said it or the app kept none.
+    pub logo: String,
 }
 
 impl From<Woken> for Message {
@@ -251,6 +254,7 @@ impl From<Woken> for Message {
             said,
             who: None,
             picture: String::new(),
+            logo: String::new(),
         }
     }
 }
@@ -294,7 +298,7 @@ pub async fn message(
     }
     let told = heard.says_alone().ok().and_then(|says| says.by);
     let said = (said, told.map(Who::from));
-    drawn_as_said(&client, &heard.network, folder, said, stands).await;
+    drawn_as_said(items, &client, &heard.network, folder, said, stands).await;
 }
 
 /// What `message` makes of the push of the notice `id` (`Woken::id`), for the app that tells that notice itself, so
@@ -316,7 +320,7 @@ pub async fn told_here(items: &dyn Items, id: &str, folder: &Path) -> Option<Mes
     if said.kind == Kind::Unread {
         return None;
     }
-    Some(drawn_as_said(&client, &network, folder, (said, None), &|_| {}).await)
+    Some(drawn_as_said(items, &client, &network, folder, (said, None), &|_| {}).await)
 }
 
 /// `said`, a notice read again (`read_again`), as `message` draws it.
@@ -324,15 +328,17 @@ pub async fn told_again(items: &dyn Items, said: Woken, folder: &Path) -> Messag
     match item_of(items, &said.id).await {
         Some((network, _)) => {
             let client = read::client(&network);
-            drawn_as_said(&client, &network, folder, (said, None), &|_| {}).await
+            drawn_as_said(items, &client, &network, folder, (said, None), &|_| {}).await
         }
         None => Message::from(said),
     }
 }
 
 /// `said` with who said it, whom `told` names where a letter did, and their face, and beside them the picture it came
-/// with, each read over one connection and none that stands in `folder`, where the pictures are files.
+/// with, each read over one connection and none that stands in `folder`, where the pictures are files. One nobody said
+/// has its network's logo from the start, as this device keeps it.
 async fn drawn_as_said(
+    items: &dyn Items,
     client: &Client,
     network: &Network,
     folder: &Path,
@@ -340,8 +346,13 @@ async fn drawn_as_said(
     stands: &dyn Fn(&Message),
 ) -> Message {
     let (by, spelled) = (said.by.parse::<u64>(), said.picture.clone());
+    let logo = match (said.nobody_said_it, &told) {
+        (true, None) => worn(items, &network.chain).await,
+        _ => None,
+    };
     let message = Message {
         who: told.as_ref().map(Who::unpictured),
+        logo: logo.unwrap_or_default(),
         ..Message::from(said)
     };
     stands(&message);

@@ -24,7 +24,7 @@ moves. Once the keyboard is up, you can scroll back to the QR code without losin
 
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
 
-- **A notice's face:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`) and asks what iOS is told of a message: whatever stands under the sender, the picture iOS draws it with is the sender's face, and a picture that was sent goes to iOS as the file it is, since reading it there takes most of the 24 MB iOS gives such an extension. On a Mac in seconds, and first in the TestFlight archive too. What iOS draws of it shows on a phone or a simulator alone.
+- **A notice's pictures:** `make -C phone ios-wake-test` builds `ios/Wake/Message.swift` for Mac Catalyst with its test (`ios/WakeTest/main.swift`). It checks what goes to iOS: the sender's face on a message, a sent picture as the file it is, and a network's logo beside a notice nobody sent. It runs on a Mac in seconds, and first in the TestFlight archive too. What iOS draws shows on a phone or simulator alone.
 
 - **A page and what it frames:** `make -C phone ios-pages-test` plays WebKit's requests to `ios/Pages.swift` and asks how each is answered: the page a web view shows as itself, all that page asks for, the files it frames among it, with the framed policy, and a page of the web with nothing. On a Mac in seconds, and first in the TestFlight archive too. It plays what WebKit names as the main document, and doesn't run WebKit.
 
@@ -156,8 +156,17 @@ reader key in them, which reads as the account and signs nothing for it:
   is left out. The network is named only on a phone that knows
   several, by the name the app gives it, which the registrar keeps beside the rows. The network and the room go to iOS
   as the name of the message's group, the one line it draws there, and iOS draws a group with the group's own picture
-  and never its sender's, so the face is handed as both. Its words stand first, and a face
-  this phone has not kept and the picture are read side by side over one connection (`wake::message`). iOS shows it
+  and never its sender's, so the face is handed as both. A notice nobody sent keeps the app's icon, title and
+  words. It gets the network's logo on the right as a picture (`UNNotificationAttachment`), not a sender: turning it
+  into a message could take it out of the scheduled summary. This includes what the phone says for a network whose
+  words it couldn't read. A mail's writer is a sender even without an account, and a call is never a network's notice.
+  The extension can't read the app's files or draw an SVG, so the registrar hands over the logo the app shows, as a
+  small PNG in the same shared Keychain as the network's name (`Registrar::wear`). Each notice reads only its
+  network's item (`push-logo/` and the chain), even for networks of the same name. The app lists the chains before
+  writing their pictures, and clears a picture before dropping its chain from that list, so it can finish after a
+  restart. While the app reads a logo the previous one stands. Without a logo the words stand alone.
+  A message's words stand first. A face this phone has not kept and a sent picture are read side by side over one
+  connection (`wake::message`), without decoding the full picture in the extension's 24 MB. iOS shows the notice
   once, when all of it came or its some thirty seconds ran out, so whatever the extension waits for holds it back.
   What was said sealed reaches the network as bytes, so the extension opens it itself, with what the view that reads
   there lent this phone once it had (`contract::Lending`, kept by `crates/wake`'s `lent.rs`). Of a conversation that
@@ -189,7 +198,8 @@ reader key in them, which reads as the account and signs nothing for it:
   sender's face and the picture they sent as a push does, for as long as its network takes. Each is read by itself
   (`Banners::read_first`), so it holds up no other notice and no call, and it goes up no more where its notice was read,
   taken back or stale by then. Where the network gives nothing the banner goes up in the words the notifier filed. A
-  call rings at once, in its own words. Each side keeps the pictures it read in its own caches (`Pictured.folder`).
+  call rings at once, in its own words. Each side keeps the faces and pictures it read in its own caches
+  (`Pictured.folder`), not the network logos.
 - **The widgets** (`ios/Widgets`, iOS 17), on the home screen and the lock screen. What they show is made elsewhere: the
   panels the programs of a network make (`RegisterPanels` of its notifications role), read as one answer (`wake::glance`),
   so a program adds one with no build of this app, and this app names none.

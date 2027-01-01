@@ -84,6 +84,10 @@ pub struct Woken {
     /// The network it came from, for the shell to say on a line of its own. Empty where the device knows no
     /// other network, and where the title is the network's name.
     pub network: String,
+    /// Nobody said it, so it is its network's own. Not where somebody did whom `by` has no account for, such as who
+    /// wrote a mail, nor of a ring. For Rust alone: a shell reads it as [`crate::Message::logo`].
+    #[serde(skip)]
+    pub nobody_said_it: bool,
 }
 
 fn about(program: &str, object: &Object) -> String {
@@ -139,6 +143,7 @@ impl Woken {
         Woken {
             id,
             body,
+            nobody_said_it: true,
             ..Self::at(network, 0, Kind::Unread, voice)
         }
     }
@@ -167,6 +172,7 @@ impl Woken {
     pub(crate) fn over(network: &Network, added: u64, voice: &Voice) -> Self {
         Woken {
             body: say!(voice.tongue, notice_was_taken_back),
+            nobody_said_it: true,
             ..Self::at(network, added, Kind::Over, voice)
         }
     }
@@ -182,8 +188,12 @@ impl Woken {
         let Some(says) = says else {
             return Self::over(network, change, voice);
         };
+        let nobody_said_it = says.said.is_none() && says.by.is_none();
         let (Some(notice), Some(mut words)) = (says.notice.read(), says.words.read()) else {
-            return Self::unread(network, Some(change), Wordless::Unknown, voice);
+            return Self {
+                nobody_said_it,
+                ..Self::unread(network, Some(change), Wordless::Unknown, voice)
+            };
         };
         let mut said = says.said.as_ref().and_then(|(_, said)| said.read());
         if let (Some(said), Some(Opened { by, text })) = (&mut said, opened) {
@@ -192,6 +202,7 @@ impl Woken {
         }
         let plain = Woken {
             network: voice.called.clone().unwrap_or_default(),
+            nobody_said_it,
             ..Self::at(network, change, Kind::Notice, voice)
         };
         let worded = plain.with(network, &notice.change.source, &words);

@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use wake::Sealing;
 
 mod cards;
+mod logos;
 mod played;
 
 const HOME: &str = "home#0a0a0a0a";
@@ -108,6 +109,10 @@ impl Device for Handset {
     }
 
     fn shows_unread(&self) -> bool {
+        true
+    }
+
+    fn shows_logos(&self) -> bool {
         true
     }
 

@@ -31,6 +31,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::*;
 
 mod glance;
+mod logos;
 
 const PROGRAM: &str = "org/notices";
 const IDENTITY: &str = "org/identity";
@@ -661,6 +662,7 @@ async fn a_notice_shows_the_words_its_network_gives_it_and_is_read_here() {
         title: Spoken::as_is("ada in #design"),
         body: Spoken::as_is("is this ready?"),
         link: "duck://net-00000001/@org/talk/design/7".into(),
+        nobody_said_it: true,
         ..Woken::default()
     };
     assert_eq!(shown, expected);

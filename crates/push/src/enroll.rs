@@ -5,6 +5,7 @@ use abi::open::{Later, Open};
 use ducktape_host::backend::{keyring_of, rpc_client, upgrade};
 use ducktape_host::contract::os;
 use ducktape_host::locale::{Phrase, Tongue};
+use ducktape_host::render::Worn;
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::identity;
 use noded_client::wire::{Layer, Status, salt, sign};
@@ -19,6 +20,8 @@ use wake::{Network, Own, Sealing, Talk};
 use crate::{Address, Device, Here, Kept, Off, Reached, cards};
 
 const READER: &str = "notices on this device";
+/// A notice gets the same resolution as a face (`Message.swift`), not the full logo.
+const LOGO_SIDE: u32 = 180;
 /// `Letter::open` reads one that names this device's key by its digest, which leaves a notice's words the room.
 const BY_DIGEST: Later<bool> = Later(true);
 pub(crate) const NO_KEY: Phrase = crate::sentences::this_device_keeps_no_key;
@@ -159,6 +162,28 @@ impl Rows {
                 Some(highlight) => wake::draws_in(&*items, highlight).await,
                 None => Ok(()),
             }
+        })
+        .await
+    }
+
+    /// What each network wears in the app, by its chain, for its notices: none of one that wears nothing there.
+    pub(crate) async fn wear(
+        &self,
+        worn: BTreeMap<String, Worn>,
+        before: BTreeMap<String, Worn>,
+    ) -> Result<BTreeMap<String, Worn>, Phrase> {
+        self.with(move |items| async move {
+            let logos = worn.iter().filter_map(|(chain, mark)| {
+                let logo = match mark {
+                    Worn::Nothing => return None,
+                    Worn::Unread => None,
+                    Worn::Picture(_) if before.get(chain) == Some(mark) => None,
+                    Worn::Picture(logo) => Some(logo.squared(LOGO_SIDE).unwrap_or_default()),
+                };
+                Some((chain.clone(), logo))
+            });
+            wake::wears(&*items, &logos.collect()).await?;
+            Ok(worn)
         })
         .await
     }

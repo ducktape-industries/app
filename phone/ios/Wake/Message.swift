@@ -3,17 +3,16 @@ import Intents
 import UIKit
 import UserNotifications
 
-/// What a notice says, as iOS draws a message: the sender's face with the app's icon on it, their name, under it the
-/// network it came from and the room, and the picture they sent. A notice nobody said, or whose sender is not known yet,
-/// keeps its title and body. All that iOS shows of a notice goes by this, whichever side raises it, so that one notice
-/// looks the same from both: a push (`NotificationService`), the app's own banner and a push read again (`App.swift`'s
-/// `Ring`).
+/// The sender's face, the app's icon on it, the network and room under their name, and any picture they sent. A notice
+/// nobody said keeps the app's icon and has its network's logo beside its words. A push (`NotificationService`), the
+/// app's own banner and a push read again (`App.swift`'s `Ring`) all go by this, so the same notice looks the same.
 struct Message {
-  /// `crates/wake`'s `Message`: each picture the name of a file in `Pictured.folder`, empty until it is read.
+  /// `crates/wake`'s `Message`: each `picture` is a file name in `Pictured.folder`, `logo` a PNG in base64.
   private struct Stood: Decodable {
     let said: Woken
     let who: Who?
     let picture: String
+    let logo: String
   }
 
   private struct Who: Decodable {
@@ -26,6 +25,7 @@ struct Message {
   private var sender: Who?
   private var face: UIImage?
   private var picture = ""
+  private var logo: Data?
 
   /// What is known before its network is asked, `over` what the push came with.
   init(_ said: Woken?, over pushed: UNNotificationContent) {
@@ -71,6 +71,7 @@ struct Message {
     sender = stood.who
     if face == nil, let sender { face = Pictured.image(sender.picture, side: 180) }
     picture = stood.picture
+    logo = stood.logo.isEmpty ? nil : Data(base64Encoded: stood.logo)
   }
 
   /// `Woken`'s, once the push was opened.
@@ -85,7 +86,7 @@ struct Message {
       Woken.quiets(content)
       content.userInfo[Woken.replaces] = true
     }
-    if let attached = Self.attached(picture) { content.attachments = [attached] }
+    if let attached = attached() { content.attachments = [attached] }
     guard let sent = self.sent(in: place) else { return content }
     if !said.text.isEmpty { content.body = said.text }
     return (try? content.updating(from: sent)) ?? content
@@ -100,8 +101,8 @@ struct Message {
   }
 
   /// The picture as iOS takes it, none of one iOS does not draw: a webp, say.
-  private static func attached(_ name: String) -> UNNotificationAttachment? {
-    guard let (file, type) = handed(name) else { return nil }
+  private func attached() -> UNNotificationAttachment? {
+    guard let (file, type) = handed() else { return nil }
     let options = [UNNotificationAttachmentOptionsTypeHintKey: type]
     guard let attached = try? UNNotificationAttachment(identifier: "picture", url: file, options: options) else {
       try? FileManager.default.removeItem(at: file)
@@ -110,12 +111,20 @@ struct Message {
     return attached
   }
 
-  /// The very file that was sent and what kind of picture it is, for iOS to read and draw. Never read here: iOS ends an
-  /// extension that takes more than 24 MB and shows the push as it came, its words lost, and a screenshot read here takes
-  /// most of that. iOS takes the file it is given away, so it is given a copy.
-  static func handed(_ name: String) -> (file: URL, type: CFString)? {
-    let kept = Pictured.folder.appendingPathComponent(name)
-    guard !name.isEmpty, let source = CGImageSourceCreateWithURL(kept as CFURL, nil), let type = CGImageSourceGetType(source)
+  /// iOS takes the file away, so give it a copy. Never decode a sent picture here: a screenshot alone takes most of
+  /// the extension's 24 MB. The app has already drawn a network's logo small enough to hand over as it is.
+  func handed() -> (file: URL, type: CFString)? {
+    if picture.isEmpty {
+      guard sender == nil, let logo, let source = CGImageSourceCreateWithData(logo as CFData, nil),
+        let type = CGImageSourceGetType(source), type as String == "public.png",
+        CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+      else { return nil }
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+      guard (try? logo.write(to: file, options: .atomic)) != nil else { return nil }
+      return (file, type)
+    }
+    let kept = Pictured.folder.appendingPathComponent(picture)
+    guard let source = CGImageSourceCreateWithURL(kept as CFURL, nil), let type = CGImageSourceGetType(source)
     else { return nil }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     guard (try? FileManager.default.copyItem(at: kept, to: file)) != nil else { return nil }

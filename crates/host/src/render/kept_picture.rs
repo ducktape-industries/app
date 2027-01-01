@@ -1,11 +1,15 @@
 //! A picture this device keeps, held decoded at each size the app draws it in, so it is there in the frame that asks for
 //! it: a network's logo (`network_mark.rs`), and the picture of the account this device holds there.
-use super::picture_resources::decode_sides;
+use super::picture_resources::{bgra, decode_sides};
 use crate::memory::{Gauge, Group};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
     AnyElement, App, Bounds, Corners, IntoElement, ObjectFit, Pixels, RenderImage, Styled, Window,
     canvas,
 };
+use image::imageops::FilterType;
+use std::io::Cursor;
 use std::sync::Arc;
 
 pub(crate) const LOGO_SIDES: &[u32] = &[64, 128, 256, 512];
@@ -77,6 +81,36 @@ impl KeptPicture {
         self.digest
     }
 
+    /// A PNG of it in base64, whole in the middle of a square `side` wide and clear around it, for what the system draws
+    /// with no window open.
+    pub fn squared(&self, side: u32) -> Option<String> {
+        if side == 0 {
+            return None;
+        }
+        let sides = |image: &RenderImage| {
+            let size = image.size();
+            (u32::from(size.width), u32::from(size.height))
+        };
+        let as_wide = |image: &&Arc<RenderImage>| {
+            let (width, height) = sides(image);
+            width.max(height) >= side
+        };
+        let held = self.sizes.iter().find(as_wide).or(self.sizes.last())?;
+        let (width, height) = sides(held);
+        let pixels = image::RgbaImage::from_raw(width, height, held.as_bytes()?.to_vec())?;
+        let fitted =
+            image::DynamicImage::from(bgra(pixels)).resize(side, side, FilterType::Triangle);
+        let mut square = image::RgbaImage::new(side, side);
+        let [x, y] = [fitted.width(), fitted.height()].map(|length| i64::from(side - length) / 2);
+        image::imageops::replace(&mut square, &fitted.into_rgba8(), x, y);
+        if square.pixels().all(|pixel| pixel.0[3] == 0) {
+            return None;
+        }
+        let mut png = Vec::new();
+        let written = square.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png);
+        written.ok().map(|()| STANDARD.encode(png))
+    }
+
     pub(crate) fn let_go(self, cx: &mut App) {
         cx.defer(move |cx| {
             for image in self.sizes.iter() {
@@ -141,7 +175,39 @@ mod tests {
             })
             .collect();
         assert_eq!(sides, LOGO_SIDES);
+        assert!(logo.squared(0).is_none());
         assert!(KeptPicture::decoded([0; 32], b"no picture", FACE_SIDES).is_none());
+    }
+
+    #[test]
+    fn a_picture_of_any_shape_stands_whole_in_a_clear_square_in_its_own_colours() {
+        for (width, height, clear) in [(8, 8, None), (8, 4, Some((45, 2))), (4, 8, Some((2, 45)))] {
+            let drawn = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><path fill="#f05000" d="M0 0h{width}v{height}H0z"/></svg>"##
+            );
+            let picture = KeptPicture::decoded([1; 32], drawn.as_bytes(), LOGO_SIDES).unwrap();
+            let png = STANDARD.decode(picture.squared(90).unwrap()).unwrap();
+            let square = image::load_from_memory_with_format(&png, image::ImageFormat::Png);
+            let square = square.unwrap().to_rgba8();
+            assert_eq!(square.dimensions(), (90, 90));
+            assert_eq!(square.get_pixel(45, 45).0, [0xf0, 0x50, 0, 0xff]);
+            let corner = square.get_pixel(0, 0).0[3];
+            assert_eq!(corner == 0, clear.is_some(), "{width}x{height}");
+            if let Some((x, y)) = clear {
+                assert_eq!(
+                    square.get_pixel(x, y).0[3],
+                    0,
+                    "{width}x{height} is squeezed"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_wholly_transparent_picture_gives_the_system_nothing_to_draw() {
+        let clear = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#;
+        let picture = KeptPicture::decoded([1; 32], clear, LOGO_SIDES).unwrap();
+        assert!(picture.squared(90).is_none());
     }
 
     struct Face(KeptPicture);

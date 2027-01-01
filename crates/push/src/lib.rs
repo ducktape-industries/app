@@ -26,6 +26,7 @@ pub use wake::{Change, Items, Woken};
 
 use ducktape_host::contract::{Lending, Lent};
 use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
+use ducktape_host::render::Worn;
 use ducktape_host::runtime::notify::{UNASKED, center, wall};
 use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
 use ducktape_host::session::{
@@ -67,6 +68,10 @@ pub trait Device: Send + Sync {
     fn reads_unwoken(&self) -> bool;
     /// Whether something of this device shows what is unread with the app closed.
     fn shows_unread(&self) -> bool {
+        false
+    }
+    /// Whether a notice nobody said wears its network's logo here.
+    fn shows_logos(&self) -> bool {
         false
     }
     fn cards(&self) -> Option<&dyn Cards> {
@@ -315,6 +320,8 @@ pub struct Registrar {
     reading: Task<()>,
     speaking: Task<()>,
     drawn_in: Own,
+    /// What the networks wore the last time the device kept their logos, none before then or on refusal.
+    wearing: Task<Option<BTreeMap<String, Worn>>>,
     standing: Task<()>,
     _moving: Task<()>,
     _hearing: Option<Task<()>>,
@@ -375,6 +382,7 @@ impl Registrar {
                 cx.observe(&shared.chain, |this: &mut Self, _, cx| this.follow(cx)),
                 cx.observe(&shared.known, |this: &mut Self, _, cx| {
                     this.speak(cx);
+                    this.wear(cx);
                     this.sync(cx);
                 }),
                 cx.observe(&shared.account, |this: &mut Self, _, cx| this.sync(cx)),
@@ -420,6 +428,7 @@ impl Registrar {
                 has_offered: false,
                 reading: Task::ready(()),
                 speaking: Task::ready(()),
+                wearing: Task::ready(None),
                 standing: Task::ready(()),
                 _moving: moving,
                 _hearing: hearing,
@@ -428,6 +437,7 @@ impl Registrar {
         });
         registrar.update(cx, |this, cx| {
             this.speak(cx);
+            this.wear(cx);
             this.sync(cx);
             this.follow(cx);
         });
@@ -449,6 +459,35 @@ impl Registrar {
             if let Err(error) = on_runtime(rows.speak(tongue, names, drawn_in)).await {
                 let error = error.english();
                 tracing::warn!(target: "ducktape::push", %error, "pushes and widgets are not as the app is yet");
+            }
+        });
+    }
+
+    /// Keeps the logo each network wears in the app, for its notices that nobody said, each time one moved. One after
+    /// another, as `speak`.
+    fn wear(&mut self, cx: &mut Context<Self>) {
+        let Some(rows) = self.rows.clone().filter(|_| self.device.shows_logos()) else {
+            return;
+        };
+        let known = self.shared.known.read(cx).get();
+        let networks = networks_of(known, self.shared.session.read(cx).get());
+        let worn = (networks.into_iter())
+            .filter_map(|network| Some((network.chain()?, network.mark)))
+            .collect();
+        let before = std::mem::replace(&mut self.wearing, Task::ready(None));
+        self.wearing = cx.spawn(async move |_, _| {
+            let kept = before.await;
+            if kept.as_ref() == Some(&worn) {
+                return kept;
+            }
+            let changed = rows.wear(worn, kept.unwrap_or_default());
+            match on_runtime(changed).await {
+                Ok(worn) => Some(worn),
+                Err(error) => {
+                    let error = error.english();
+                    tracing::warn!(target: "ducktape::push", %error, "notices do not have the logos the app shows yet");
+                    None
+                }
             }
         });
     }
