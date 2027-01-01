@@ -32,13 +32,14 @@ fn the_page_of_a_program_listed_no_more_leaves_and_one_back_leaves_what_stands(
         root.show_about(KEPT, cx);
     });
     run_out(cx);
-    assert_eq!(shown(&root, cx), (Page::About(KEPT), 3));
+    assert_eq!(
+        shown(&root, cx),
+        (Page::About(KEPT), 2),
+        "opened again, it goes from where it was open"
+    );
     lists(&shared, &[KEPT], cx);
-    assert_eq!(shown(&root, cx), (Page::About(KEPT), 2), "the one below it");
-    root.update(cx, |root, cx| {
-        root.back(cx);
-        root.back(cx);
-    });
+    assert_eq!(shown(&root, cx), (Page::About(KEPT), 1), "the one below it");
+    root.update(cx, |root, cx| root.back(cx));
     run_out(cx);
     lists(&shared, &[KEPT, GONE], cx);
     root.update(cx, |root, cx| root.show_about(GONE, cx));
@@ -56,31 +57,47 @@ fn the_pages_a_link_was_followed_on_stay_beneath_it_and_leave_as_the_others_do(
 ) {
     const KEPT: &str = "phone-beneath-kept";
     const GONE: &str = "phone-beneath-gone";
+    const OVER: &str = "phone-beneath-over";
     let (root, _, cx) = phone(cx);
     let shared = root.read_with(cx, |root, _| root.shared.clone());
-    for program in [KEPT, GONE] {
+    for program in [KEPT, GONE, OVER] {
         ducktape_host::runtime::seat_listed_for_test(&shared.net.network, program, program, false);
     }
-    lists(&shared, &[KEPT, GONE], cx);
-    root.update(cx, |root, cx| {
-        root.show_about(GONE, cx);
-        root.show_about(KEPT, cx);
-        root.open_at(KEPT, "a/b", cx);
-        root.show_about(KEPT, cx);
-    });
-    run_out(cx);
-    assert_eq!(shown(&root, cx), (Page::About(KEPT), 3));
-    lists(&shared, &[KEPT], cx);
-    for stands in [
-        (Page::About(KEPT), 2),
+    let goes_back = |stands: &[(Page, usize)], cx: &mut VisualTestContext| {
+        for stands in stands {
+            assert_eq!(shown(&root, cx), *stands);
+            root.update(cx, |root, cx| root.back(cx));
+            run_out(cx);
+        }
+    };
+    let opens_over_its_page = |over: &'static str, cx: &mut VisualTestContext| {
+        lists(&shared, &[KEPT, GONE, OVER], cx);
+        root.update(cx, |root, cx| {
+            root.show_about(GONE, cx);
+            root.show_about(KEPT, cx);
+            root.open_at(KEPT, "a/b", cx);
+            root.show_about(over, cx);
+        });
+        run_out(cx);
+    };
+    opens_over_its_page(OVER, cx);
+    assert_eq!(shown(&root, cx), (Page::About(OVER), 3));
+    lists(&shared, &[KEPT, OVER], cx);
+    let under_another = [
+        (Page::About(OVER), 2),
         (Page::Program(KEPT, 0), 1),
         (Page::About(KEPT), 1),
         (Page::Root(Tab::Home), 0),
-    ] {
-        assert_eq!(shown(&root, cx), stands);
-        root.update(cx, |root, cx| root.back(cx));
-        run_out(cx);
-    }
+    ];
+    goes_back(&under_another, cx);
+    opens_over_its_page(KEPT, cx);
+    let once = [
+        (Page::About(KEPT), 2),
+        (Page::Program(KEPT, 0), 1),
+        (Page::About(GONE), 1),
+        (Page::Root(Tab::Home), 0),
+    ];
+    goes_back(&once, cx);
     root.update(cx, |root, cx| {
         root.show_about(KEPT, cx);
         root.open(KEPT, cx);

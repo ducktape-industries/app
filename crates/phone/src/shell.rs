@@ -1438,10 +1438,14 @@ impl Root {
     }
 
     /// One of the shell's own pages pushed over the screen, the sheet it
-    /// came from closed.
+    /// came from closed. It stands in the stack once, so it goes from where it was open.
     fn push_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.set_sheet(None, cx);
         let from = self.page(cx);
+        if let Some(at) = self.pages.iter().position(|open| *open == page) {
+            self.pages.remove(at);
+            self.beneath -= usize::from(at < self.beneath);
+        }
         self.pages.push(page);
         self.pages_ahead.clear();
         self.stack.update(cx, |stack, _| stack.forget_ahead());

@@ -4,6 +4,8 @@
 //! A stacked window shows one seat's one page at a time, over the screen it was opened from. A link followed on
 //! that screen (`Arrival::Followed`) is the first visit, and Back from it returns there. Come there any other way,
 //! by its program's icon or by a link from outside the app, the first visit is left by its seat's root.
+//! Each screen stands in it once, where the person last came to it (`has_each_screen_once`), so Back never shows the
+//! same one twice. A screen is a page of a program, whichever of its seats shows it.
 //! Where a window shows several seats, in places beside each other and as tabs, Back and Forward walk
 //! the visits of the seat the person is in (`stand_in`): going to another seat is no visit, and what
 //! is done in one leaves what lies ahead in the others.
@@ -17,7 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// A visit still drawn is one the window stepped away from while its seat's view shows it yet: where
-/// it stood is told as the view leaves it.
+/// it stood is told as the view leaves it. One the person `arrived` in was led to by a link or an icon,
+/// and not by a step its view took from the visit before.
 #[derive(Clone, Debug, PartialEq)]
 struct Visit {
     seat: u64,
@@ -25,7 +28,12 @@ struct Visit {
     stood: Stood,
     is_still_drawn: bool,
     followed: bool,
+    arrived: bool,
 }
+
+/// What a stacked window shows in a visit: a page of a program, by the first of its seats, or what a seat has yet to
+/// name.
+type Screen = (u64, Option<Arc<[u8]>>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stood(pub HashMap<AuthoredPath, At>);
@@ -45,6 +53,7 @@ impl Visit {
             stood: Stood::default(),
             is_still_drawn: false,
             followed: false,
+            arrived: false,
         }
     }
 
@@ -71,7 +80,10 @@ pub struct History {
     visits: Vec<Visit>,
     forward: Vec<Visit>,
     places: BTreeMap<u64, Arc<[u8]>>,
+    programs: BTreeMap<u64, &'static str>,
     handed_behind: BTreeSet<u64>,
+    /// The seat in front was handed a link's route: the next place its view goes on to is where that leads.
+    handed_in_front: Option<u64>,
     stacked: bool,
     /// Whether the first visit is a link followed on the screen a stacked window stands over.
     is_from_beneath: bool,
@@ -192,6 +204,11 @@ impl History {
         }
     }
 
+    /// `seat` is one of `program`'s. A stacked window is told it of each of its seats.
+    pub fn shows(&mut self, seat: u64, program: &'static str) {
+        self.programs.insert(seat, program);
+    }
+
     pub fn stand_in(&mut self, seat: u64) {
         for visits in [&mut self.visits, &mut self.forward] {
             visits.sort_by_key(|visit| visit.seat == seat);
@@ -219,8 +236,8 @@ impl History {
     fn ahead_over(&self, visits: &[&Visit]) -> Ahead {
         match visits {
             [] => Ahead::Root,
-            [only] if self.leads_nowhere_from(only) => Ahead::Root,
-            [only] => Ahead::SeatRoot(only.seat),
+            [only] if self.has_its_root_beneath(only) => Ahead::SeatRoot(only.seat),
+            [_] => Ahead::Root,
             [.., before, current] if before.seat == current.seat => {
                 match self.stands_on_its_root(before) {
                     true => Ahead::SeatRoot(current.seat),
@@ -274,9 +291,11 @@ impl History {
 
     /// `kept` stands before whatever has been visited since. The seat it ended on shows what it is handed.
     pub fn take_up(&mut self, kept: &Kept) {
-        let visit = |visit: &KeptVisit| {
-            let place = visit.place.as_deref().map(Arc::from);
-            Visit::new(visit.seat, place.map_or(Shown::Standing, Shown::Named))
+        let visit = |kept: &KeptVisit| {
+            let place = kept.place.as_deref().map(Arc::from);
+            let mut visit = Visit::new(kept.seat, place.map_or(Shown::Standing, Shown::Named));
+            visit.arrived = true;
+            visit
         };
         let since = std::mem::take(&mut self.visits);
         self.visits = kept.behind.iter().map(visit).collect();
@@ -290,6 +309,7 @@ impl History {
             self.forward = kept.ahead.iter().map(visit).collect();
         }
         self.visits.extend(since);
+        self.has_each_screen_once();
     }
 
     pub fn leads_back_in(&self, seat: u64) -> bool {
@@ -316,21 +336,39 @@ impl History {
     }
 
     pub fn arrive(&mut self, seat: u64, arrival: Arrival) {
-        if self.current() == Some(seat) {
+        let is_in_front = self.current() == Some(seat);
+        self.handed_in_front = (is_in_front && arrival != Arrival::Front).then_some(seat);
+        if is_in_front {
             return;
         }
         if self.visits.is_empty() {
             self.is_from_beneath = arrival == Arrival::Followed;
         }
-        let is_handed_a_route = self.handed_behind.remove(&seat) || arrival != Arrival::Front;
-        let shown = match (is_handed_a_route, self.places.get(&seat)) {
-            (true, _) => Shown::Awaited,
-            (false, Some(place)) => Shown::Named(place.clone()),
-            (false, None) => Shown::Standing,
+        let is_handed_behind = self.handed_behind.remove(&seat);
+        let shown = match (is_handed_behind, arrival, self.places.get(&seat)) {
+            (true, _, _) => Shown::Awaited,
+            (false, Arrival::Link | Arrival::Followed, _) => {
+                self.stays_where_it_stood(seat);
+                Shown::Awaited
+            }
+            (false, Arrival::Front, Some(place)) => Shown::Named(place.clone()),
+            (false, Arrival::Front, None) => Shown::Standing,
         };
         let mut visit = Visit::new(seat, shown);
         visit.followed = arrival == Arrival::Followed;
+        visit.arrived = true;
         self.goes_somewhere_new(visit);
+        self.has_each_screen_once();
+    }
+
+    /// `seat` goes on from where it stands, so the visits that were to show it there keep that place.
+    fn stays_where_it_stood(&mut self, seat: u64) {
+        let stood = self.places.get(&seat).cloned().unwrap_or_else(root);
+        let every = self.visits.iter_mut().chain(&mut self.forward);
+        let standing = every.filter(|visit| visit.seat == seat && visit.shown == Shown::Standing);
+        for visit in standing {
+            visit.shown = Shown::Named(stood.clone());
+        }
     }
 
     fn goes_somewhere_new(&mut self, visit: Visit) {
@@ -360,22 +398,21 @@ impl History {
 
     pub fn visit(&mut self, seat: u64, place: Vec<u8>) {
         let place = Arc::<[u8]>::from(place);
-        let stood = self.stands(seat, &place);
-        if self.latest_visit_awaited(seat, &place) {
-            return;
+        let arrived = self.handed_in_front.take_if(|handed| *handed == seat);
+        let is_awaited = self.latest_visit_awaited(seat, &place);
+        let is_in_front = self.visits.last().is_some_and(|last| last.seat == seat);
+        let goes_on = is_in_front && !is_awaited;
+        if goes_on {
+            self.stays_where_it_stood(seat);
         }
-        let Some(current) = self.visits.last_mut().filter(|at| at.seat == seat) else {
-            return;
-        };
-        let from = match &current.shown {
-            Shown::Awaited | Shown::Standing => stood.unwrap_or_else(root),
-            Shown::Named(shown) => shown.clone(),
-        };
-        let moved = from != place;
-        current.shown = Shown::Named(from);
-        if moved {
-            self.goes_somewhere_new(Visit::new(seat, Shown::Named(place)));
+        self.stands(seat, &place);
+        let mut visit = Visit::new(seat, Shown::Named(place));
+        visit.arrived = arrived.is_some();
+        let stands_there = self.visits.last().is_some_and(|last| last.is_where(&visit));
+        if goes_on && !stands_there {
+            self.goes_somewhere_new(visit);
         }
+        self.has_each_screen_once();
     }
 
     pub fn replace(&mut self, seat: u64, place: Vec<u8>) -> Option<Stood> {
@@ -383,9 +420,15 @@ impl History {
         self.stands(seat, &place);
         let is_behind = self.current() != Some(seat);
         let is_settled = self.latest_visit_awaited(seat, &place) || is_behind;
-        if is_settled {
-            return None;
-        }
+        let stood = match is_settled {
+            true => None,
+            false => self.stands_instead(seat, place),
+        };
+        self.has_each_screen_once();
+        stood
+    }
+
+    fn stands_instead(&mut self, seat: u64, place: Arc<[u8]>) -> Option<Stood> {
         let is_the_root = place.is_empty();
         let named = Shown::Named(place);
         let is_shown = self.visits.last().is_some_and(|visit| visit.shown == named);
@@ -402,7 +445,7 @@ impl History {
             .rev()
             .take_while(|visit| visit.seat == seat)
             .position(|visit| visit.shown == named);
-        let Some(back) = earlier else {
+        let Some(back) = earlier.filter(|back| self.came_by_its_own_steps_from(top - back)) else {
             self.visits[top].shown = named;
             return None;
         };
@@ -410,6 +453,13 @@ impl History {
             self.lies_ahead(left);
         }
         Some(self.stood())
+    }
+
+    /// Whether the person came from the visit at `at` to the one in front by their view's own steps. Where a link led
+    /// them on since, what it was pressed on is no part of what closes on a phone as they step up.
+    fn came_by_its_own_steps_from(&self, at: usize) -> bool {
+        let since = &self.visits[at + 1..];
+        !self.stacked || !since.iter().any(|visit| visit.arrived)
     }
 
     fn lies_ahead(&mut self, mut left: Visit) {
@@ -450,7 +500,16 @@ impl History {
 
     pub fn before(&self, seat: u64) -> Option<bool> {
         let latest = self.visits.iter().rposition(|visit| visit.seat == seat);
-        latest.map(|at| at > 0 || self.is_from_beneath())
+        latest.map(|at| at > 0 || self.is_from_beneath() || self.was_led_back_to(seat))
+    }
+
+    /// Whether the person came back to `seat` in a stacked window from a page of its program a link had led them on
+    /// to. That page may be one its view would leave this one by, so Back is the window's.
+    fn was_led_back_to(&self, seat: u64) -> bool {
+        let program = self.first_seat_like(seat);
+        let is_its_own =
+            |visit: &Visit| visit.arrived && self.first_seat_like(visit.seat) == program;
+        self.stacked && self.forward.iter().any(is_its_own)
     }
 
     pub fn before_in(&self, seat: u64) -> bool {
@@ -496,10 +555,6 @@ impl History {
             (1, true) => self.leave_the_last(),
             _ => self.back(),
         }
-    }
-
-    fn leads_nowhere_from(&self, only: &Visit) -> bool {
-        !self.stacked || self.is_from_beneath || self.stands_on_its_root(only)
     }
 
     fn stands_on_its_root(&self, visit: &Visit) -> bool {
@@ -550,8 +605,11 @@ impl History {
     }
 
     fn leave_the_last(&mut self) -> Return {
-        let is_on_its_root = (self.visits.last()).is_none_or(|last| self.stands_on_its_root(last));
-        if !is_on_its_root && !self.is_from_beneath() {
+        let goes_to_its_root = self.visits.last().is_some_and(|last| match self.stacked {
+            true => self.has_its_root_beneath(last),
+            false => !self.stands_on_its_root(last),
+        });
+        if goes_to_its_root {
             self.lay_the_root_beneath_the_last();
             return self.return_to_the_visit_before();
         }
@@ -561,14 +619,58 @@ impl History {
         Return::Root
     }
 
-    /// Whether the first visit of a stacked window has its seat's root beneath it, which it leaves by though nobody was
-    /// there yet.
     fn has_a_root_beneath(&self) -> bool {
-        let first = self
-            .visits
-            .first()
-            .filter(|_| self.stacked && !self.is_from_beneath);
-        first.is_some_and(|first| !self.stands_on_its_root(first))
+        (self.visits.first()).is_some_and(|first| self.has_its_root_beneath(first))
+    }
+
+    /// Whether the `first` visit of a stacked window has its seat's root beneath it, which it leaves by though nobody
+    /// was there yet.
+    fn has_its_root_beneath(&self, first: &Visit) -> bool {
+        let its_root = (self.first_seat_like(first.seat), Some(root()));
+        let mut every = self.visits.iter().chain(&self.forward);
+        let is_shown_already = every.any(|visit| self.screen_of(visit) == its_root);
+        let leaves_by_it = self.stacked && !self.is_from_beneath && !is_shown_already;
+        leaves_by_it && !self.stands_on_its_root(first)
+    }
+
+    /// A screen come to again is where the person is now, and no longer where they were before: each stands once, where
+    /// it was come to last, and none that stands here lies ahead. Where that takes the first visit, the window is left
+    /// as it was to be: by the root beneath that visit, or to what it stood over.
+    fn has_each_screen_once(&mut self) {
+        if !self.stacked {
+            return;
+        }
+        let screens: Vec<Screen> = (self.visits.iter())
+            .map(|visit| self.screen_of(visit))
+            .collect();
+        let comes_again = |at: usize| screens[at + 1..].contains(&screens[at]);
+        let goes = (self.visits.first()).filter(|_| comes_again(0));
+        let beneath = (goes.filter(|first| self.has_its_root_beneath(first)))
+            .map(|first| Visit::new(first.seat, Shown::Named(root())));
+        self.is_from_beneath |= goes.is_some() && beneath.is_none();
+        let visits = std::mem::take(&mut self.visits).into_iter().enumerate();
+        let once = visits.filter(|(at, _)| !comes_again(*at));
+        let once = once.map(|(_, visit)| visit);
+        self.visits = beneath.into_iter().chain(once).collect();
+        let mut forward = std::mem::take(&mut self.forward);
+        forward.retain(|ahead| !screens.contains(&self.screen_of(ahead)));
+        self.forward = forward;
+    }
+
+    fn screen_of(&self, visit: &Visit) -> Screen {
+        let place = match &visit.shown {
+            Shown::Awaited => return (visit.seat, None),
+            Shown::Standing => self.places.get(&visit.seat).cloned(),
+            Shown::Named(place) => Some(place.clone()),
+        };
+        let place = place.unwrap_or_else(root);
+        (self.first_seat_like(visit.seat), Some(place))
+    }
+
+    fn first_seat_like(&self, seat: u64) -> u64 {
+        let program = self.programs.get(&seat);
+        let mut alike = (self.programs.iter()).filter(|(_, other)| Some(*other) == program);
+        alike.next().map_or(seat, |(first, _)| *first)
     }
 
     fn lay_the_root_beneath_the_last(&mut self) {
@@ -584,6 +686,7 @@ impl History {
 
     pub fn retain(&mut self, keep: impl Fn(u64) -> bool) {
         self.places.retain(|seat, _| keep(*seat));
+        self.programs.retain(|seat, _| keep(*seat));
         self.handed_behind.retain(|seat| keep(*seat));
         for visits in [&mut self.visits, &mut self.forward] {
             visits.retain(|visit| keep(visit.seat));

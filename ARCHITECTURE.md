@@ -270,12 +270,25 @@ programs and then moves the pin here.
   `host.before` tells each view whether a visit is before the one it stands in.
   With one, Back is the window's and returns there. With none there is nowhere
   to return to, and the view leaves its pages one by one down to its root.
+  On the phone each screen stands in the history once, where the person last came
+  to it, as a window does in the list of Alt+Tab (`History::has_each_screen_once`).
+  A link into the page shown moves within it. A page opened again that stands
+  beneath goes from there and comes on top, so Back leads to where it was opened
+  now, and never to the same screen twice. A screen is a page of a program,
+  whichever of its seats shows it (`History::shows`), and the shell's own pages
+  keep the same rule (`Root::push_page`). That page is the name a view gives
+  under a finger, without what a link marked on it (the views' SDK, `Stands::visit`).
+  A step out to the page that holds the one shown, a thread's room or a room's
+  list, closes the one shown, and which page holds which is the view's to say
+  (`Replace`). On a desk the order of the visits stays, each where it was made.
   On the phone the screen a link was followed on is before the place it led to
   (`Arrival::Followed`), so a room opened on Desk goes back to Desk, and a
   program's row pressed on a network's page back to that page, which stays
   beneath the stack (`Root::beneath`). A program opened by its icon, by a link
   that names no place in it, as an icon's is, or by a link from outside the app
-  has nothing before it.
+  has nothing before it, until a link in it led on to another page of its program
+  and the person came back: that page may be one the view would leave this one by,
+  so Back is the window's then and leads to the view's root.
   On the phone what a view has open over itself shuts first, as its root then
   hears Back (`on_back`). On a desk, Back and Forward go through the visits of
   the pane that has the keys and no other's, as in a browser's tab, so they never

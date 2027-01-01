@@ -238,8 +238,168 @@ fn a_visit_is_before_a_seats_own_whichever_seat_it_was_in() {
     assert_eq!(window.before(1), Some(true));
     window.back();
     window.back();
-    assert_eq!(window.before(1), Some(false));
+    assert_eq!(
+        window.before(1),
+        Some(true),
+        "room/19 was gone back from, and may be a page room/17 is left by"
+    );
     assert_eq!(window.before(2), None);
+}
+
+#[test]
+fn a_root_come_to_by_an_icon_stays_it_where_a_link_sends_its_seat_on() {
+    for mut window in [History::default(), phone()] {
+        window.arrive(1, Arrival::Front);
+        linked(&mut window, 2, b"document");
+        linked(&mut window, 1, b"room/17");
+        assert_eq!(window.back(), Return::Focus(2));
+        assert_eq!(window.back(), Return::Restore(1, Vec::new()));
+        assert!(!window.leads_back());
+    }
+}
+
+/// A phone with chat in two seats, as a link opened beside what is read has it, and pages in one.
+fn phone() -> History {
+    let mut window = History::stacked();
+    for seat in [1, 2, 3] {
+        window.shows(seat, program_in(seat));
+    }
+    window
+}
+
+fn program_in(seat: u64) -> &'static str {
+    match seat {
+        2 => "pages",
+        _ => "chat",
+    }
+}
+
+fn steps_in(window: &mut History, place: &[u8]) {
+    if let Some(seat) = window.current() {
+        window.visit(seat, place.to_vec());
+    }
+}
+
+fn steps_out(window: &mut History, place: &[u8]) {
+    if let Some(seat) = window.current() {
+        window.replace(seat, place.to_vec());
+    }
+}
+
+/// What the person sees, and sees at each Back until they stand before the stack again: the program and its place,
+/// the one its seat was last asked to show.
+fn seen_going_back(window: &mut History) -> Vec<(&'static str, String)> {
+    let mut seen = Vec::new();
+    while let Some(seat) = window.current() {
+        let place = window.place_of(seat).unwrap_or_default();
+        seen.push((program_in(seat), String::from_utf8(place).expect("words")));
+        window.back();
+    }
+    seen
+}
+
+fn seen(places: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
+    let places = places.iter();
+    places
+        .map(|(program, place)| (*program, (*place).to_owned()))
+        .collect()
+}
+
+#[test]
+fn on_a_phone_back_shows_no_screen_twice_whatever_way_each_was_come_to() {
+    let ways: [fn(&mut History); 9] = [
+        |window| linked(window, 1, b"room"),
+        |window| linked(window, 1, b"thread"),
+        |window| linked(window, 2, b"room"),
+        |window| linked(window, 3, b"thread"),
+        |window| window.arrive(1, Arrival::Front),
+        |window| steps_in(window, b"room"),
+        |window| steps_out(window, b"room"),
+        |window| steps_out(window, b""),
+        |window| _ = window.back(),
+    ];
+    let walks = ways.len().pow(5);
+    for walk in 0..walks {
+        let taken = (0..5).map(|step| walk / ways.len().pow(step) % ways.len());
+        let taken: Vec<usize> = taken.collect();
+        let mut window = phone();
+        for way in &taken {
+            ways[*way](&mut window);
+        }
+        let back = window.steps().back;
+        let seen = seen_going_back(&mut window);
+        assert_eq!(seen.len(), back, "{taken:?}: {seen:?}");
+        let screens: BTreeSet<_> = seen.iter().collect();
+        assert_eq!(screens.len(), seen.len(), "{taken:?}: {seen:?}");
+    }
+}
+
+#[test]
+fn a_thread_opened_again_after_the_list_and_a_channel_is_not_met_again_going_back() {
+    let mut window = phone();
+    for _ in 0..2 {
+        window.arrive(1, Arrival::Followed);
+        window.visit(1, b"thread".to_vec());
+    }
+    assert_eq!(window.steps(), steps(1, 0), "opened where it is shown");
+    steps_out(&mut window, b"");
+    steps_in(&mut window, b"channel");
+    linked(&mut window, 1, b"thread");
+    let back = [("chat", "thread"), ("chat", "channel"), ("chat", "")];
+    assert_eq!(seen_going_back(&mut window), seen(&back));
+}
+
+#[test]
+fn a_screen_opened_again_goes_back_to_where_it_was_opened_and_past_where_it_stood() {
+    for again_in in [1, 3] {
+        let mut window = phone();
+        window.arrive(1, Arrival::Front);
+        linked(&mut window, 1, b"thread");
+        linked(&mut window, 2, b"document");
+        linked(&mut window, 1, b"channel");
+        linked(&mut window, again_in, b"thread");
+        let back = [
+            ("chat", "thread"),
+            ("chat", "channel"),
+            ("pages", "document"),
+            ("chat", ""),
+        ];
+        assert_eq!(seen_going_back(&mut window), seen(&back), "in {again_in}");
+    }
+}
+
+#[test]
+fn a_step_out_to_a_room_seen_before_closes_the_thread_and_keeps_what_was_between() {
+    let mut window = phone();
+    window.arrive(1, Arrival::Front);
+    steps_in(&mut window, b"room");
+    linked(&mut window, 1, b"channel");
+    linked(&mut window, 1, b"thread");
+    steps_out(&mut window, b"room");
+    let back = [("chat", "room"), ("chat", "channel"), ("chat", "")];
+    assert_eq!(seen_going_back(&mut window), seen(&back));
+}
+
+#[test]
+fn a_link_from_a_thread_to_its_room_goes_back_to_the_thread_and_from_there_to_the_list() {
+    let mut window = phone();
+    linked(&mut window, 1, b"thread");
+    assert_eq!(window.before(1), Some(false), "its view leaves it");
+    linked(&mut window, 1, b"room");
+    window.back();
+    assert_eq!(window.before(1), Some(true), "its view would show the room");
+    let back = [("chat", "thread"), ("chat", "")];
+    assert_eq!(seen_going_back(&mut window), seen(&back));
+}
+
+#[test]
+fn what_was_opened_over_a_list_come_to_again_is_left_to_where_the_list_was_left_to() {
+    let mut window = phone();
+    window.arrive(1, Arrival::Front);
+    linked(&mut window, 2, b"document");
+    window.arrive(1, Arrival::Front);
+    let back = [("chat", ""), ("pages", "document")];
+    assert_eq!(seen_going_back(&mut window), seen(&back));
 }
 
 #[test]

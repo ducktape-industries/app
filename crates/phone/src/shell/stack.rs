@@ -483,6 +483,7 @@ impl Stack {
             seated: true,
         };
         self.open.insert(0, opened);
+        self.history.shows(instance, program);
         instance
     }
 
@@ -517,17 +518,15 @@ impl Stack {
     /// root before that; at a root other than the first, the first, the main view's places being
     /// roots too; at the first, nothing (the OS then does what it does there).
     pub fn back(&mut self, now: Instant) -> Popped {
-        let Some(left) = self.history.current() else {
+        if self.history.current().is_none() {
             return self.back_from_a_root();
-        };
+        }
         let (top, place) = match self.history.back() {
             Return::Root => (None, None),
             Return::Focus(seat) => (Some(seat), None),
             Return::Restore(seat, place) => (Some(seat), Some(place)),
         };
-        if top != Some(left) {
-            self.left(left, now);
-        }
+        self.leaves_what_is_off_the_stack(now);
         let Some(top) = top else {
             self.settle();
             return Popped::Screen;
@@ -676,21 +675,23 @@ impl Stack {
         });
         Kept {
             tab: self.tab,
-            pushed: {
-                let mut pushed: Vec<String> = self
-                    .history
-                    .seats()
-                    .filter_map(|instance| self.program_of(instance))
-                    .map(str::to_owned)
-                    .collect();
-                pushed.dedup();
-                pushed
-            },
+            pushed: self.pushed().into_iter().map(str::to_owned).collect(),
             from_the_root: self.history.is_from_beneath(),
             open: open.collect(),
             main: main.or_else(|| self.main_left.clone()),
             visits: None,
         }
+    }
+
+    /// The programs on the stack, each once, where it was come to last: one opens at a single route again.
+    fn pushed(&self) -> Vec<&'static str> {
+        let mut pushed = Vec::new();
+        let seats = self.history.seats();
+        for program in seats.filter_map(|instance| self.program_of(instance)) {
+            pushed.retain(|earlier| *earlier != program);
+            pushed.push(program);
+        }
+        pushed
     }
 
     /// The visits, each of the program at its place in what is `kept` open.
@@ -730,6 +731,7 @@ impl Stack {
                 left: None,
                 seated,
             });
+            self.history.shows(instance, program);
             let showing = open.showing.clone().filter(|showing| !showing.is_empty());
             if let Some(showing) = showing {
                 self.showing.insert(program, showing);
@@ -756,8 +758,8 @@ impl Stack {
             for (_, instance, _) in &routes {
                 self.history.hand_behind(*instance);
             }
-            self.history.take_up(&visits);
             self.history.began(kept.from_the_root);
+            self.history.take_up(&visits);
             self.forget_the_seats_let_go();
             return routes;
         }
@@ -771,22 +773,16 @@ impl Stack {
     }
 
     fn leave_all(&mut self, now: Instant) {
-        for instance in self.history.leave() {
-            self.left(instance, now);
-        }
+        self.history.leave();
+        self.leaves_what_is_off_the_stack(now);
         self.settle();
     }
 
-    fn left(&mut self, instance: u64, now: Instant) {
-        if self.history.holds(instance) {
-            return;
-        }
-        if let Some(opened) = self
-            .open
-            .iter_mut()
-            .find(|opened| opened.instance == instance)
-        {
-            opened.left = Some(now);
+    fn leaves_what_is_off_the_stack(&mut self, now: Instant) {
+        let history = &self.history;
+        let is_off = |opened: &&mut Opened| opened.seated && !history.holds(opened.instance);
+        for opened in self.open.iter_mut().filter(is_off) {
+            opened.left.get_or_insert(now);
         }
     }
 }
@@ -801,7 +797,9 @@ mod tests {
         let now = Instant::now();
         let mut stack = Stack::default();
         let first = stack.push("chat");
+        stack.replace(first, b"general".to_vec());
         let second = stack.push_new("chat", Arrival::Front);
+        stack.replace(second, b"random".to_vec());
         assert_ne!(first, second);
         assert_eq!(stack.top_seat(), Some(("chat", second)));
         assert_eq!(stack.under_seat(), Some(("chat", first)));
@@ -813,6 +811,28 @@ mod tests {
         assert_eq!(open.len(), 2, "the second seat stayed once left: {open:?}");
         assert!(open.contains(&first));
         assert_eq!(stack.kept().pushed, ["chat", "forge"]);
+    }
+
+    #[test]
+    fn a_page_opened_again_in_a_seat_of_its_own_is_one_screen_and_the_seat_it_was_in_is_let_go() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let first = stack.push_as("chat", Arrival::Followed);
+        stack.visit(first, b"general/9".to_vec());
+        let pages = stack.push_as("pages", Arrival::Followed);
+        stack.visit(pages, b"7".to_vec());
+        let again = stack.push_new("chat", Arrival::Followed);
+        stack.visit(again, b"general/9".to_vec());
+        assert_eq!(stack.steps().back, 2);
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top_seat(), Some(("pages", pages)));
+        let its_seat = |opened: &&Opened| opened.instance == first;
+        let left = stack.open().iter().find(its_seat).map(|it| it.left);
+        assert_eq!(left, Some(Some(now)), "no screen of it is on the stack");
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top(), None);
+        stack.push_new("chat", Arrival::Link);
+        assert!(!stack.open().iter().any(|opened| opened.instance == first));
     }
 
     #[test]
@@ -1194,6 +1214,7 @@ mod tests {
         assert!(stack.set_showing(files, "home/tech"));
         let chat = stack.push("chat");
         stack.visit(chat, b"general/9".to_vec());
+        assert!(stack.set_showing(chat, "general"));
         stack.push("forge");
         stack.back(now);
         let kept = Kept {
@@ -1205,7 +1226,10 @@ mod tests {
         assert_eq!(next.steps(), stack.steps());
         let (files, chat) = (next.instance("files"), next.instance("chat"));
         let (files, chat) = (files.expect("listed"), chat.expect("listed"));
-        assert_eq!(routes, [("files", files, "home/tech".to_owned())]);
+        let general = ("chat", chat, "general".to_owned());
+        assert_eq!(routes, [general, ("files", files, "home/tech".to_owned())]);
+        next.visit(chat, b"general/9".to_vec());
+        assert_eq!(next.steps(), stack.steps(), "the route it was handed again");
         assert_eq!(next.top_seat(), Some(("chat", chat)));
         assert!(next.open().iter().all(|opened| opened.seated));
         assert_eq!(next.forward(), Popped::Screen);
@@ -1267,6 +1291,30 @@ mod tests {
         let older: Kept =
             serde_json::from_str(r#"{"pushed":["chat"]}"#).expect("a record missing fields");
         assert_eq!((older.tab, older.open.len()), (Tab::Home, 0));
+    }
+
+    #[test]
+    fn a_program_on_the_stack_twice_is_kept_and_comes_back_where_it_was_come_to_last() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let chat = stack.push("chat");
+        stack.replace(chat, b"general".to_vec());
+        stack.push("pages");
+        stack.push_as("chat", Arrival::Link);
+        stack.visit(chat, b"random".to_vec());
+        assert_eq!(stack.kept().pushed, ["pages", "chat"]);
+        let before = r#"{"pushed":["chat","pages","chat"],"open":[{"program":"chat","showing":"random"},{"program":"pages","showing":"7"}]}"#;
+        let mut next = Stack::default();
+        next.take_up(&serde_json::from_str(before).expect("a record of a version before"));
+        let seats = ["chat", "pages"].map(|program| next.instance(program).expect("taken up"));
+        let [chat, pages] = seats;
+        next.visit(pages, b"7".to_vec());
+        next.visit(chat, b"random".to_vec());
+        assert_eq!(next.back(now), Popped::Screen);
+        assert_eq!(next.top_seat(), Some(("pages", pages)));
+        assert_eq!(next.back(now), Popped::Place("pages", pages, Vec::new()));
+        assert_eq!(next.back(now), Popped::Screen);
+        assert_eq!(next.top(), None);
     }
 
     #[test]
