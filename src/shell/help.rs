@@ -238,7 +238,9 @@ fn chrome_words(layout: DrawnLayout, t: Tongue) -> ChromeWords {
 #[cfg(test)]
 mod tests {
     use super::{chrome_words, spotlight_words};
+    use crate::shell::entities::Prefs;
     use crate::shell::layouts::DrawnLayout;
+    use crate::shell::shortcuts::{self, Held};
     use ducktape_host::locale::Tongue;
 
     #[test]
@@ -246,7 +248,7 @@ mod tests {
         let headless = chrome_words(DrawnLayout::Headless, Tongue::ENGLISH);
         let bar = chrome_words(DrawnLayout::Bar, Tongue::ENGLISH);
         let sidebar = chrome_words(DrawnLayout::Sidebar, Tongue::ENGLISH);
-        assert!(headless.line.contains("name, to switch networks"));
+        assert!(headless.line.contains("name, to switch workspaces"));
         assert!(headless.line.contains(sidebar.line.as_str()));
         assert!(headless.line.contains("Open Ducktape"));
         assert_eq!(headless.names_in, None);
@@ -256,10 +258,46 @@ mod tests {
                 .contains("⋯ makes the text of this window alone")
         );
         assert!(bar.buttons.contains("⋯ copies the window's link"));
-        assert!(!bar.line.contains("network's name"));
-        assert!(!sidebar.line.contains("to switch networks;"));
-        assert!(bar.line.contains("Manage networks…"));
-        assert!(sidebar.line.contains("Manage networks…"));
+        assert!(!bar.line.contains("workspace name"));
+        assert!(!sidebar.line.contains("to switch workspaces;"));
+        assert!(bar.line.contains("manage the list"));
+        assert!(sidebar.line.contains("manage the list"));
+    }
+
+    /// A founder's desk opens on this window, so it calls what they made a workspace and what
+    /// runs it a computer.
+    #[test]
+    fn help_says_workspace_and_computer_in_each_tongue() {
+        for t in [Tongue::ENGLISH, Tongue::brought("ko")] {
+            let mut said = vec![
+                say!(t, ducktape_is_shared_workspace_where),
+                say!(t, lock_puts_this_devices_key),
+                spotlight_words(Some("K"), None, t),
+                spotlight_words(None, None, t),
+            ];
+            let layouts = [
+                DrawnLayout::Headless,
+                DrawnLayout::Bar,
+                DrawnLayout::Sidebar,
+            ];
+            for layout in layouts {
+                let chrome = chrome_words(layout, t);
+                said.extend(chrome.names_in);
+                let lists = crate::shell::layouts::shows(layout, t);
+                said.extend([lists, chrome.title, chrome.buttons, chrome.line]);
+            }
+            let held = Held::of(&Prefs::load(), false);
+            for headless in [false, true] {
+                let keys = shortcuts::listed(&held, headless, t);
+                said.extend(keys.into_iter().map(|(_, what)| what));
+            }
+            for text in said {
+                let text = text.as_str().to_lowercase();
+                for word in ["network", "node", "네트워크", "노드"] {
+                    assert!(!text.contains(word), "{text}");
+                }
+            }
+        }
     }
 
     #[test]

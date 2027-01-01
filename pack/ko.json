@@ -280,8 +280,8 @@
     "공유기에 외부 접속 허용을 요청하는 중"
   ],
   "at_top_networks_name_and": [
-    "At the top: the network's name, and Search. Along the foot: {tail} {rail}",
-    "위에는 네트워크 이름과 검색 기능이 있습니다. 아래에는 {tail} {rail}"
+    "At the top: the workspace name, and Search. Along the foot: {tail} {rail}",
+    "위에는 워크스페이스 이름과 검색 기능이 있습니다. 아래에는 {tail} {rail}"
   ],
   "back": [
     "Back",
@@ -316,8 +316,8 @@
     "막대"
   ],
   "bell_for_notifications_dot_for": [
-    "the bell, for notifications; the dot, for how your node is doing;",
-    "알림을 여는 종 아이콘, 노드 상태를 나타내는 점,"
+    "the bell, for notifications; the dot, for how the computer you're connected to is doing;",
+    "알림을 여는 종 아이콘, 연결한 컴퓨터의 상태를 나타내는 점,"
   ],
   "below": [
     "Below",
@@ -596,8 +596,8 @@
     "컨트롤 센터"
   ],
   "control_center_is_one_small": [
-    "The control center is one small window with the sidebar, and what you open from it comes up in a window of its own. {column} Closed, it comes back with Open Ducktape in the tray icon's menu. At the top of every other window: the network's name, to switch networks; {marks} and your name.",
-    "컨트롤 센터는 사이드바가 있는 작은 창입니다. 여기서 프로그램을 열면 별도 창이 뜹니다. {column} 컨트롤 센터를 닫았다면 트레이 아이콘 메뉴에서 ‘Ducktape 열기’를 선택하세요. 다른 창 위에는 네트워크를 전환할 수 있는 네트워크 이름, {marks} 내 이름이 표시됩니다."
+    "The control center is one small window with the sidebar, and what you open from it comes up in a window of its own. {column} Closed, it comes back with Open Ducktape in the tray icon's menu. At the top of every other window: the workspace name, to switch workspaces; {marks} and your name.",
+    "컨트롤 센터는 사이드바가 있는 작은 창입니다. 여기서 프로그램을 열면 별도 창이 뜹니다. {column} 컨트롤 센터를 닫았다면 트레이 아이콘 메뉴에서 ‘Ducktape 열기’를 선택하세요. 다른 창 위에는 워크스페이스를 전환할 수 있는 워크스페이스 이름, {marks} 내 이름이 표시됩니다."
   ],
   "cool": [
     "Cool",
@@ -924,8 +924,8 @@
     "Ducktape 도움말"
   ],
   "ducktape_is_shared_workspace_where": [
-    "Ducktape is a shared workspace where people and agents work together on one network. Everyone there works under the same rules, the programs the network runs, and what is said, written and decided stays on the network your team runs.",
-    "Ducktape는 사람과 에이전트가 함께 일하는 공간입니다. 네트워크에서 실행하는 프로그램의 규칙은 모두에게 똑같이 적용됩니다. 대화와 글, 결정 사항은 팀이 운영하는 네트워크에 남습니다."
+    "Ducktape is a shared workspace where people and agents work together. Everyone there works under the same rules, the programs the workspace runs, and what is said, written and decided stays in the workspace your team runs.",
+    "Ducktape는 사람과 에이전트가 함께 일하는 공간입니다. 워크스페이스에서 실행하는 프로그램의 규칙은 모두에게 똑같이 적용됩니다. 대화와 글, 결정 사항은 팀이 운영하는 워크스페이스에 남습니다."
   ],
   "ducktape_of_its_own_could": [
     "A ducktape of its own could not be fetched: {why}. Opening Networks again tries once more.",
@@ -1664,8 +1664,8 @@
     "잠그기"
   ],
   "lock_puts_this_devices_key": [
-    "Lock puts this device's key away until you unlock it. The node menu's Use … moves to another node of this network; Manage networks… forgets one.",
-    "‘잠그기’를 누르면 잠금을 해제할 때까지 이 기기의 키를 쓸 수 없습니다. 다른 노드로 전환하려면 노드 메뉴에서 ‘… 사용’을, 목록에서 네트워크를 지우려면 ‘네트워크 관리…’를 선택하세요."
+    "Lock puts this device's key away until you unlock it. The connection dot's menu has Use …, which moves to another computer of this workspace. Forget…, in Ducktape's settings, removes a workspace from this app.",
+    "‘잠그기’를 누르면 잠금을 해제할 때까지 이 기기의 키를 쓸 수 없습니다. 연결 상태 점의 메뉴에서 ‘… 사용’을 선택하면 같은 워크스페이스의 다른 컴퓨터로 옮깁니다. 앱에서 워크스페이스를 지우려면 Ducktape 설정에서 ‘잊기…’를 선택하세요."
   ],
   "log": [
     "Log",
@@ -1824,12 +1824,12 @@
     "창 사이의 선을 그쪽으로 옮겨 크기 바꾸기"
   ],
   "move_network_down": [
-    "Move a network down",
-    "네트워크를 아래로 옮기기"
+    "Move a workspace down",
+    "워크스페이스를 아래로 옮기기"
   ],
   "move_network_up": [
-    "Move a network up",
-    "네트워크를 위로 옮기기"
+    "Move a workspace up",
+    "워크스페이스를 위로 옮기기"
   ],
   "move_this_window": [
     "Move This Window",
@@ -1932,8 +1932,8 @@
     "네트워크"
   ],
   "network_by_its_place": [
-    "Network by its place",
-    "순서로 네트워크 고르기"
+    "Workspace by its place",
+    "순서로 워크스페이스 고르기"
   ],
   "network_current": [
     "{network} (current)",
@@ -2008,7 +2008,7 @@
     "네트워크 · {count}"
   ],
   "networks_sidebar_down_one_side": [
-    "The network's sidebar, down one side, opens its programs. Their windows open on one desk, to move, stack and split.",
+    "The workspace's sidebar, down one side, opens its programs. Their windows open on one desk, to move, stack and split.",
     "사이드바에서 프로그램을 열면 한 데스크에 표시됩니다. 창을 옮기거나 탭으로 합치거나 나란히 열 수 있습니다."
   ],
   "networks_this_computer_has_joined": [
@@ -3080,8 +3080,8 @@
     "전체에서 “{typed_text}” 검색"
   ],
   "search_finds_programs_networks_and": [
-    "Search finds programs, networks and actions.",
-    "검색은 프로그램, 네트워크, 동작을 찾습니다."
+    "Search finds programs, workspaces and actions.",
+    "검색은 프로그램, 워크스페이스, 동작을 찾습니다."
   ],
   "search_from_any_app": [
     "Search from any app",
@@ -3096,8 +3096,8 @@
     "프로그램, 네트워크, 동작 검색"
   ],
   "searches_programs_networks_and_actions": [
-    "{search} searches programs, networks and actions from anywhere.",
-    "{search, particle, 은/는} 어디서든 프로그램, 네트워크, 동작을 찾습니다."
+    "{search} searches programs, workspaces and actions from anywhere.",
+    "{search, particle, 은/는} 어디서든 프로그램, 워크스페이스, 동작을 찾습니다."
   ],
   "searching_earlier_lines": [
     "Searching earlier lines",
@@ -3748,8 +3748,8 @@
     "타일"
   ],
   "tiles_down_left_edge_are": [
-    "The tiles down the left edge are your networks: click one to switch to it, drop one on another to reorder them, and Add a network… and Manage networks… follow them.",
-    "왼쪽 타일을 누르면 해당 네트워크로 전환됩니다. 순서를 바꾸려면 타일을 다른 타일 위로 끌어 놓으세요. 아래에는 ‘네트워크 추가…’와 ‘네트워크 관리…’가 있습니다."
+    "The tiles down the left edge are your workspaces: click one to switch to it, drop one on another to reorder them. The two buttons after them add a workspace and manage the list.",
+    "왼쪽 타일은 내 워크스페이스입니다. 타일을 누르면 해당 워크스페이스로 전환됩니다. 순서를 바꾸려면 타일을 다른 타일 위로 끌어 놓으세요. 아래의 두 버튼으로 워크스페이스를 추가하고 목록을 관리합니다."
   ],
   "time": [
     "Time",
@@ -4064,8 +4064,8 @@
     "Ducktape가 앞에 있을 때"
   ],
   "while_keys_are_on_network": [
-    "While the keys are on a network in the list.",
-    "목록에서 네트워크를 고른 동안 씁니다."
+    "While the keys are on a workspace in the list.",
+    "목록에서 워크스페이스를 고른 동안 씁니다."
   ],
   "while_you_write": [
     "While you write.",
@@ -4208,8 +4208,8 @@
     "내 이름"
   ],
   "your_name_for_account_menu": [
-    "{marks} your name, for the account menu; and the gear, for Ducktape's settings (appearance, notifications, networks).",
-    "{marks} 계정 메뉴를 여는 내 이름, Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴가 있습니다."
+    "{marks} your name, for the account menu; and the gear, for Ducktape's settings (appearance, notifications, workspaces).",
+    "{marks} 계정 메뉴를 여는 내 이름, Ducktape 설정(모양, 알림, 워크스페이스)을 여는 톱니바퀴가 있습니다."
   ],
   "your_node_runs_apart_from": [
     "Your workspace keeps running when you close the app. If you choose Open at login, Ducktape opens without a window when you log in and restarts the workspace if it stopped. To change this later, turn off “Open Ducktape at login” in Settings.",
