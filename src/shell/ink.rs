@@ -341,6 +341,8 @@ pub(super) fn radio_button(
         .flex()
         .items_start()
         .gap(px(10.))
+        .p(px(4.))
+        .m(px(-4.))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

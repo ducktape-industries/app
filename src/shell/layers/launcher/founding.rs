@@ -516,8 +516,15 @@ impl LauncherLayer {
 
     fn places(&self, chosen: NodeAt, window: &Window, cx: &App, ink: &Ink) -> AnyElement {
         let t = Tongue::of(cx);
-        let pick =
-            |place: NodeAt| self.on_founding(move |founding, cx| founding.pick_place(place, cx));
+        let pick = |place: NodeAt| {
+            let scroll = self.workspace_scroll.clone();
+            self.on_founding(move |founding, cx| {
+                founding.pick_place(place, cx);
+                if place == NodeAt::Elsewhere {
+                    scroll.scroll_to_item(2);
+                }
+            })
+        };
         let place = |place: NodeAt, id: &'static str, title: Words, says: Words| {
             let stop = (chosen == place).then_some(&self.places_stop);
             ink::radio_button(id, title, says, chosen == place, stop, pick(place), ink)
@@ -2320,6 +2327,34 @@ mod tests {
             assert_eq!(input.scroll_offset().x, px(0.));
             assert_eq!(input.selected_range(), 0..0);
         });
+    }
+
+    #[gpui_kit::test]
+    fn choosing_another_computer_brings_both_of_its_fields_into_view(cx: &mut TestAppContext) {
+        use crate::shell::layers::tests::is_in_sight;
+        let (app, _, _, mut native) = open_console(founding(), cx);
+        native.simulate_resize(gpui_kit::size(px(720.), px(480.)));
+        let state = FoundingState {
+            stage: Stage::Names,
+            here: true,
+            ..FoundingState::default()
+        };
+        app.net
+            .founding
+            .update(&mut native, |founding, cx| founding.seed(state, cx));
+        drawn(&mut native);
+        drawn(&mut native);
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        native.simulate_keystrokes("tab");
+        drawn(&mut native);
+        native.simulate_keystrokes("down");
+        let shown = drawn(&mut native);
+        assert!(
+            is_in_sight("setup-endpoint/field", &mut native),
+            "{shown:?}"
+        );
+        assert!(is_in_sight("setup-code/field", &mut native), "{shown:?}");
     }
 
     #[gpui_kit::test]
