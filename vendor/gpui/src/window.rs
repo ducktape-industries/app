@@ -4532,7 +4532,8 @@ impl Window {
         }
     }
 
-    /// Paints an underline excluding absolute device-space horizontal spans.
+    /// Paints an underline excluding absolute device-space horizontal spans, which lie where it is
+    /// laid out. One that is turned is painted whole.
     pub fn paint_underline_with_exclusions(
         &mut self,
         origin: Point<Pixels>,
@@ -4542,12 +4543,15 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
         let underline = self.underline(origin, width, style);
-        if exclusions.is_empty() || underline.transformation != TransformationMatrix::unit() {
+        let through = underline.transformation;
+        if exclusions.is_empty() || through.upright_scale().is_none() {
             self.next_frame.scene.insert_primitive(underline);
             return;
         }
 
-        let bounds = underline.bounds.intersect(&underline.content_mask.bounds);
+        let bounds = through.transform_bounds(underline.bounds);
+        let bounds = bounds.intersect(&underline.content_mask.bounds);
+        let shown = |at: ScaledPixels| ScaledPixels(through.map(point(at.0, 0.)).x);
         if bounds.is_empty() {
             return;
         }
@@ -4555,8 +4559,8 @@ impl Window {
         let mut exclusions = exclusions
             .iter()
             .filter_map(|span| {
-                let start = span.start.max(bounds.left());
-                let end = span.end.min(bounds.right());
+                let start = shown(span.start).max(bounds.left());
+                let end = shown(span.end).min(bounds.right());
                 (start < end).then_some(start..end)
             })
             .collect::<SmallVec<[_; 4]>>();
@@ -6320,9 +6324,8 @@ impl Window {
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
 
-        for strip in self.quad_as_painted(quad).strips() {
-            self.next_frame.scene.insert_primitive(strip);
-        }
+        let quad = self.quad_as_painted(quad);
+        self.next_frame.scene.insert_quad(quad);
     }
 
     /// Paints `quad`, whose corners its box does not hold in yet, over all of the box of the element

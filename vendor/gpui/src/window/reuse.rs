@@ -22,7 +22,7 @@ use crate::{
     key_dispatch::Clip,
     numbered::Number,
     px,
-    scene::{NowAt, Placed, Refit},
+    scene::{NowAt, Placed, Refit, Way},
     taffy::{KeptLayout, LaidAt, LaidWithin, LayingAgain, LayingOut, LayoutScopes},
     view::{LaidOutView, ViewElementState},
 };
@@ -75,6 +75,30 @@ pub(super) struct Surroundings {
 pub(super) struct Pose {
     pub(super) opacity: f32,
     transformation: TransformationMatrix,
+}
+
+impl Pose {
+    /// Where what is laid out at `laid` shows in the window.
+    fn shown(&self, laid: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
+        through(self.transformation, laid, scale_factor)
+    }
+
+    /// Where what shows at `shown` is laid out.
+    fn laid(&self, shown: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
+        through(self.transformation.inverse(), shown, scale_factor)
+    }
+}
+
+fn through(
+    transformation: TransformationMatrix,
+    bounds: Bounds<Pixels>,
+    scale_factor: f32,
+) -> Bounds<Pixels> {
+    if transformation == TransformationMatrix::unit() {
+        return bounds;
+    }
+    let bounds = transformation.transform_bounds(bounds.scale(scale_factor));
+    bounds.map(|side| px(side.0 / scale_factor))
 }
 
 /// What an element is painted through, and the clip that is behind.
@@ -148,6 +172,9 @@ pub(super) const UNCLIPPED: ContentMask<Pixels> = ContentMask {
 pub(super) struct ClippedView {
     pub(super) view: EntityId,
     pub(super) by: ContentMask<Pixels>,
+    /// It is drawn whole in something painted through a transformation, whose clip is kept apart with
+    /// the rest while it is.
+    pub(super) is_lifted: bool,
 }
 
 /// What a view's records lie in: their places count from where its own begin.
@@ -206,7 +233,8 @@ pub(super) struct Reach {
 /// What a view comes to as it is painted.
 #[derive(Clone, Copy, Default)]
 pub(super) struct PaintReach {
-    /// The box around everything painted, what was clipped away too.
+    /// The box around everything painted, what was clipped away too. What is kept of a view has it
+    /// where the view is laid out, before what it is painted through.
     pub(super) bounds: Bounds<Pixels>,
     /// Something painted goes by how much of it is in sight.
     pub(super) asks_sight: bool,
@@ -239,6 +267,7 @@ pub(crate) struct Painted {
     pub(super) range: Range<PaintIndex>,
     /// What it painted, where the view around it holds that.
     pub(super) placed: Placed,
+    /// What it was painted through, wherever that has changed to since ([`Way`]).
     pub(super) pose: Pose,
     pub(super) clip: Clip,
     pub(super) drawn_in: DrawnIn,
@@ -467,6 +496,22 @@ impl PaintReach {
         self.hears = self.hears.and(inner.hears);
     }
 
+    /// What a view comes to in the window, where it is laid out as `pose` paints it.
+    fn laid(self, pose: &Pose, scale_factor: f32) -> Self {
+        Self {
+            bounds: pose.laid(self.bounds, scale_factor),
+            ..self
+        }
+    }
+
+    /// What a view that `pose` paints comes to where it is laid out, in the window.
+    fn shown(self, pose: &Pose, scale_factor: f32) -> Self {
+        Self {
+            bounds: pose.shown(self.bounds, scale_factor),
+            ..self
+        }
+    }
+
     /// This, taken so far.
     pub(super) fn taken(self, by: Point<Pixels>) -> Self {
         Self {
@@ -527,6 +572,14 @@ impl Reach {
     }
 }
 
+impl Painted {
+    /// What it comes to, where `outer` that holds it is laid out.
+    pub(super) fn reach_in(&self, outer: &Self, scale_factor: f32) -> PaintReach {
+        let shown = self.reach.shown(&self.pose, scale_factor);
+        shown.laid(&outer.pose, scale_factor)
+    }
+}
+
 impl Prepainted {
     pub(crate) fn is_drawn_whole(&self) -> bool {
         self.drawn_in.is_whole()
@@ -536,6 +589,14 @@ impl Prepainted {
 impl DrawnIn {
     pub(super) fn is_whole(&self) -> bool {
         self.is_whole
+    }
+
+    /// Whether nothing of a drawing that reaches `reach` was cut away.
+    fn holds_all(&self, reach: &Bounds<Pixels>) -> bool {
+        let clip = &self.clip.bounds;
+        let across = clip.left() <= reach.left() && reach.right() <= clip.right();
+        let down = clip.top() <= reach.top() && reach.bottom() <= clip.bottom();
+        self.is_whole || reach.is_empty() || (across && down)
     }
 
     /// Whether `now` is what cut the drawing, taken `by` from there.
@@ -790,6 +851,29 @@ impl LastDrawing {
             && self.inputs.around == now.around
             && self.is_laid_alike(now)
             && (!goes_by_its_clip || self.inputs.clip == now.clip)
+    }
+
+    /// Whether `now` paints the view through another transformation than it was painted through, and
+    /// its drawing is the one it would have there, taken that way. Where nothing transforms it, it is
+    /// painted anew: an edge is drawn sharp and a letter in its own pixels there. So it is where
+    /// something of it was cut, as another box shows through a transformation, or goes by that box.
+    fn is_shown_through(&self, now: &PrepaintInputs) -> bool {
+        let (was, is) = (&self.inputs.around, &now.around);
+        let (from, to) = (self.painted.pose.transformation, is.pose.transformation);
+        let is_through_another = from != to && to != TransformationMatrix::unit();
+        let was_held = self.drawn_in.holds_all(&self.reach.bounds)
+            && self.painted.drawn_in.holds_all(&self.painted.reach.bounds);
+        is_through_another
+            && Way::between(from, to, Point::default()).is_some()
+            && (was.size == is.size && was.text_style == is.text_style)
+            && (was.rem_size == is.rem_size && was.pose.opacity == is.pose.opacity)
+            && self.is_laid_alike(now)
+            && !self.is_refitted()
+            && self.inner.is_empty()
+            && self.is_all_in_its_place()
+            && !(self.goes_by_sight() || self.reach.stays)
+            && was_held
+            && self.painted.placed.is_all_transformed()
     }
 
     /// Whether nothing of it is drawn or asked for by its place from outside it.
@@ -1440,6 +1524,7 @@ impl Window {
     /// what the view it is in reaches.
     pub(crate) fn reaches_unpainted(&mut self, letter: Bounds<Pixels>) {
         let letter = letter.scale(self.scale_factor());
+        let letter = (self.element_transformation()).transform_bounds(letter);
         let reach = &mut self.next_frame.scene.reach;
         *reach = reach.join(&letter);
     }
@@ -1544,7 +1629,13 @@ impl Window {
             let moves_along = is_in_its_groups && self.moves_along(last, inputs);
             last.moves_to(inputs) && (moves_along || last.is_unseen(inputs))
         };
-        (stands || moves()) && !self.moves_at_pointer(last, inputs) && self.a11y.can_replay(nodes)
+        let is_shown_through = || {
+            let moves_along = is_in_its_groups && self.moves_along(last, inputs);
+            last.is_shown_through(inputs) && moves_along
+        };
+        (stands || moves() || is_shown_through())
+            && !self.moves_at_pointer(last, inputs)
+            && self.a11y.can_replay(nodes)
     }
 
     /// Takes a view's last drawing for this frame, which has it where `now` says.
@@ -1898,15 +1989,16 @@ impl Window {
         let mut reach = own;
         reach.takes_in(inner);
         self.reuse.painted_in.takes_in(reach);
+        let (pose, scale_factor) = (self.pose(), self.scale_factor());
         Painted {
             range: self.in_painting(began.start..end),
             placed,
-            pose: self.pose(),
+            pose,
             clip: self.clips_here(),
             drawn_in: began.drawn_in,
             through: self.element_transform_stack.last().cloned(),
-            reach,
-            own,
+            reach: reach.laid(&pose, scale_factor),
+            own: own.laid(&pose, scale_factor),
             groups: GroupHitboxes::read_around(began.groups_read, cx),
         }
     }
@@ -1930,8 +2022,17 @@ impl Window {
         } = last;
         debug_assert!(!self.is_the_part(view), "a part is drawn, never taken");
         let start = self.paint_index();
-        let clip = self.snapped_content_mask();
-        let placed = (painted.placed).scrolled_to(self.snapped(scrolled), Some(clip));
+        let clip = Some(self.snapped_content_mask());
+        let pose = self.pose();
+        let by = self.snapped(scrolled);
+        let way = match pose == painted.pose {
+            true => None,
+            false => Way::between(painted.pose.transformation, pose.transformation, by),
+        };
+        let placed = match way {
+            Some(way) => painted.placed.taken_to(way, clip),
+            None => painted.placed.scrolled_to(by, clip),
+        };
         let is_whole = inner.is_empty();
         let inner = match is_whole {
             true => {
@@ -1949,30 +2050,34 @@ impl Window {
             }
         };
         let end = self.paint_index();
-        let in_window = |shown: Bounds<ScaledPixels>, window: &Self| {
-            shown.map(|side| Pixels(side.0 / window.scale_factor))
+        let (drawn, scale_factor) = (painted.pose, self.scale_factor());
+        let as_laid = |shown: Bounds<ScaledPixels>| {
+            let shown = shown.map(|side| Pixels(side.0 / scale_factor));
+            drawn.laid(shown, scale_factor)
         };
         if !grounds.is_empty() {
             let boxes = self.refit(grounds);
             match is_whole {
                 true => placed.refit(&boxes),
                 false => {
-                    let shown = in_window(placed.refit_its_own(&boxes), self);
+                    let shown = as_laid(placed.refit_its_own(&boxes));
                     painted.own.bounds = painted.own.bounds.join(&shown);
                 }
             }
         }
         if !is_whole {
             painted.reach = painted.own;
+            let inner = inner.laid(&pose, scale_factor);
             painted.reach.takes_in(inner.taken(-scrolled));
         } else if is_fitted {
-            let shown = in_window(placed.drawn_box(), self);
+            let shown = as_laid(placed.drawn_box());
             painted.reach.bounds = painted.reach.bounds.join(&shown);
             painted.own.bounds = painted.own.bounds.join(&shown);
         }
         self.next_frame.scene.place(placed.clone());
-        (self.reuse.painted_in).takes_in(painted.reach.taken(scrolled));
-        let (pose, clip) = (self.pose(), self.clips_here());
+        let reach = painted.reach.taken(scrolled);
+        (self.reuse.painted_in).takes_in(reach.shown(&pose, scale_factor));
+        let clip = self.clips_here();
         let taken = if is_whole { painted.reach } else { painted.own };
         let is_cut_alike = match taken.asks_sight {
             true => clip == painted.clip,
@@ -1983,14 +2088,18 @@ impl Window {
                     || drawn_in.hides_as(clip.own, &reach.union(&(reach + scrolled)))
             }
         };
-        if pose != painted.pose || !is_cut_alike {
+        let is_posed_alike = pose == painted.pose || {
+            let is_resting = pose.transformation == TransformationMatrix::unit();
+            let is_all_taken = way.is_some() && placed.is_all_transformed();
+            is_all_taken && !is_resting && pose.opacity == painted.pose.opacity
+        };
+        if !is_posed_alike || !is_cut_alike {
             self.draw_again(view);
         }
         GroupHitboxes::read_again(&painted.groups, cx);
         Painted {
             range: self.in_painting(start..end),
             placed,
-            pose,
             clip,
             through: self.element_transform_stack.last().cloned(),
             ..painted
@@ -2069,7 +2178,15 @@ impl Window {
     /// no further from it than it is long, so what is painted out of sight is never more than twice
     /// what can be in it.
     fn draws_whole(&self, bounds: Bounds<Pixels>, inputs: &PrepaintInputs) -> bool {
-        let clip = self.clip_in_view().bounds;
+        let pose = &inputs.around.pose;
+        let scale_factor = self.scale_factor();
+        let clip = match self.element_transform_stack.last() {
+            Some((_, screen)) => {
+                let shown = screen.bounds.map(|side| px(side.0 / scale_factor));
+                pose.laid(shown, scale_factor)
+            }
+            None => self.clip_in_view().bounds,
+        };
         let fits = bounds.size.width <= clip.size.width && bounds.size.height <= clip.size.height;
         let near = Bounds {
             origin: clip.origin - Point::new(clip.size.width, clip.size.height),
@@ -2079,7 +2196,7 @@ impl Window {
             && bounds.left() <= near.right()
             && near.top() <= bounds.bottom()
             && bounds.top() <= near.bottom();
-        fits && is_near && inputs.around.pose.transformation == TransformationMatrix::unit()
+        fits && is_near && pose.transformation.upright_scale().is_some()
     }
 
     pub(super) fn enter_clip(
@@ -2093,11 +2210,25 @@ impl Window {
             false => self.clip_in_view(),
         };
         self.content_mask_stack.push(clip);
-        self.reuse.clips.push(ClippedView { view, by: within });
+        let through = self.element_transform_stack.last().copied();
+        let lifted = through.filter(|_| is_whole).map(|(transformation, _)| {
+            let unclipped = UNCLIPPED.scale(self.scale_factor());
+            (transformation, unclipped)
+        });
+        let is_lifted = lifted.is_some();
+        self.element_transform_stack.extend(lifted);
+        self.reuse.clips.push(ClippedView {
+            view,
+            by: within,
+            is_lifted,
+        });
     }
 
     pub(super) fn leave_clip(&mut self) {
-        self.reuse.clips.pop();
+        let left = self.reuse.clips.pop();
+        if left.is_some_and(|left| left.is_lifted) {
+            self.element_transform_stack.pop();
+        }
         self.content_mask_stack.pop();
     }
 }

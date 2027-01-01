@@ -18,6 +18,7 @@ use std::time::Duration;
 
 mod around;
 mod fit;
+mod through;
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 

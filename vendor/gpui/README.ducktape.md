@@ -340,7 +340,7 @@ Published sources and the Apache-2.0 license retained.
   rule holds for every cached view (`window/reuse.rs`): it draws again when it was marked, or a view in
   it that is not drawn alone (A part of the window is drawn and shown with nothing around it), or when what it took from around it moved (its bounds, a content mask that cut it, text style, rem size,
   opacity, transform, or the hitbox of a group it asked for, also where there was none) otherwise than
-  by a move that nothing in it has to be drawn for, and is taken from the last frame if not, whatever its
+  by a move or a size to be shown at that nothing in it has to be drawn for, and is taken from the last frame if not, whatever its
   parent did: whole, or around the views in it where one of those moved so and it did not. Each view
   compares the text style around it in every frame, so the window's stack holds the whole style at each
   place (`Window::shared_text_style`) and not what refines the one before it.
@@ -415,6 +415,17 @@ Published sources and the Apache-2.0 license retained.
     - The drawing then stands for one made at the size the view has now, and goes on as any other. Until
       it is drawn it counts as moved: it is drawn where it stands before it hears a pointer, and with a
       view in it that is drawn, as nobody told that one where it is laid now.
+  - A view that is shown through another transformation than it was painted through, larger, smaller or
+    elsewhere, keeps its drawing (`LastDrawing::is_shown_through`), and the scene holds which way that
+    goes from where it was painted (`Way`). What is painted is snapped where it is laid out, before the
+    transformation, so the drawing taken that way is the one it would have there. Only a path is binned
+    again, as its tiles hold the curves near them at one size. So what fingers zoom, or a card that comes
+    in larger and larger, draws no view in it from frame to frame. It draws where either transformation
+    turns it; where it was cut, goes by what is in sight or is hit by the pointer otherwise; where it
+    holds a surface or a native view, which no transformation reaches; and where none paints it any more,
+    unless it was drawn so: at rest an edge is as sharp as the screen and a letter stands in its own
+    pixels. What is laid out where it was is pressed there too, so nothing of its prepaint changes. While
+    it is shown so, a view in it that changes is drawn with the window and not alone.
   - A view is taken around the views in it (`window/around.rs`) where all that is its own would do and one of
     those has to be drawn. A list, a field that scrolls and a row that is cut each draw at every size, and without this so
     does each view they lie in, up to the window. What a view reaches, asks and holds is therefore kept
@@ -439,8 +450,10 @@ Published sources and the Apache-2.0 license retained.
     scene it is held beside what the view painted (`Placed`), on its node in the dispatch tree it is
     a `Clip`, and a `Hitbox` holds its clip in the view and which view that is. A view is drawn whole
     (`Window::draws_whole`), with nothing left out for being out of sight, if it fits in what clips
-    it, lies no further from it than that is long, and nothing transforms it. One drawing then does
-    for wherever a scroll takes it. A larger one is painted as far as it shows, so a page of 5,000
+    it, lies no further from it than that is long, and nothing turns it. Painted through a
+    transformation, it is held against what clips it as that lies where the view is laid out, and the
+    clip of the transformation is kept apart too while it is drawn (`ClippedView::is_lifted`). One
+    drawing then does for wherever a scroll takes it. A larger one is painted as far as it shows, so a page of 5,000
     lines paints those in sight, and it draws again as an edge cuts it; one that was drawn further
     away draws once as it comes in sight.
   - `Window::content_mask` answers all that clips an element, and a view in which something asks for
@@ -612,6 +625,15 @@ Published sources and the Apache-2.0 license retained.
   `a_row_kept_at_another_width_hears_the_pointer_as_far_as_it_reaches`,
   `a_place_kept_from_a_drawing_tells_how_wide_its_row_is_now`,
   `a_table_in_the_middle_of_its_room_is_kept_at_every_width_of_that`;
+  `crates/host/src/render/tests/gpui_reuse/through.rs`:
+  `a_view_is_drawn_once_for_whatever_it_is_shown_through`,
+  `what_is_cut_as_it_is_painted_is_as_it_is_painted_there`,
+  `a_view_that_comes_to_rest_is_as_it_is_drawn_there`,
+  `a_view_an_edge_cuts_is_drawn_where_it_does_not_fit_what_shows_it`,
+  `a_view_that_is_turned_is_drawn_for_the_turn`,
+  `a_view_that_goes_by_what_is_in_sight_is_drawn_for_each`,
+  `a_view_that_changes_as_it_is_shown_through_another_is_drawn_for_that`,
+  `a_view_that_the_layout_moved_is_shown_where_it_is_now`;
   `crates/host/src/render/tests/gpui_reuse/around.rs`:
   `a_view_is_kept_around_one_that_is_drawn`,
   `a_view_is_kept_around_a_field_given_another_width`,
@@ -753,8 +775,9 @@ Published sources and the Apache-2.0 license retained.
   matrix (`Quad` is 192 bytes with `transformation` and `pad`), glyph sprites compose with it, an svg's
   own matrix composes under it, and a path keeps its curves as drawn and has them split and binned again
   where the matrix puts them (`PaintedPath::through`, `Path::transformed`), since a curve that rises all
-  the way need not once turned. A quad painted through one is inserted whole: the strips the published
-  crate cuts a quad's border into do not tile once turned. A content mask pushed inside is in the
+  the way need not once turned. A quad painted through one is shown whole: the strips the published
+  crate cuts a quad's border into do not tile once turned. So the scene holds each quad whole, and cuts
+  it as it shows it (`Held::parts`). A content mask pushed inside is in the
   element's own frame and the clip at entry stays exact; the scene orders a primitive by its painted box
   (`Primitive::painted_bounds`). Layout and hit testing are unchanged, and a surface is not transformed.
   Every renderer's shaders read the grown records (`vendor/gpui-apple` Metal, `vendor/gpui-wgpu` WGSL
@@ -796,7 +819,7 @@ Published sources and the Apache-2.0 license retained.
     it is now (`Place::taken`, `Window::place_of`). It was then taken that much less far than the view around
     it since it was drawn (`Prepainted::scrolled`), so what takes them next takes both on together. Only one
     that a transformation paints, or something that clips it at its paint alone, is drawn with what is
-    around it. What lies in a view that the layout took along was not told where it is laid now, so the
+    around it, and one that is shown through another transformation than it was painted through. What lies in a view that the layout took along was not told where it is laid now, so the
     first change in it has that view drawn, once (`Prepainted::is_laid_elsewhere`). So does the first one
     in a view that was cut where it was drawn and that another clip has now, as the clips in it began from
     the one that cut it (`Prepainted::is_cut_elsewhere`).

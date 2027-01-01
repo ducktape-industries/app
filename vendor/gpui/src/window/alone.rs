@@ -579,6 +579,9 @@ impl Window {
         let view = state.view()?;
         let prepainted = state.prepainted.clone()?;
         let painted = state.painted.clone()?;
+        if painted.placed.is_through_another() {
+            return None;
+        }
         let reads = state.reads.clone();
 
         let mut within = prepainted.within;
@@ -588,7 +591,8 @@ impl Window {
             let id = self.rendered_frame.dispatch_tree.kept_as(outer)?;
             let state = self.kept_view(&id)?;
             let (prepainted, painted) = (state.prepainted.as_ref()?, state.painted.as_ref()?);
-            if prepainted.is_laid_elsewhere || prepainted.is_cut_elsewhere {
+            let is_elsewhere = prepainted.is_laid_elsewhere || prepainted.is_cut_elsewhere;
+            if is_elsewhere || painted.placed.is_through_another() {
                 return None;
             }
             let taken = prepainted.scrolled;
@@ -675,7 +679,11 @@ impl Window {
         if let Some(clip) = self.rendered_frame.dispatch_tree.clip(view) {
             let by = clip.within;
             self.content_mask_stack.push(clip.own);
-            self.reuse.clips.push(ClippedView { view, by });
+            self.reuse.clips.push(ClippedView {
+                view,
+                by,
+                is_lifted: false,
+            });
         }
         let inputs = &place.prepainted.inputs.around;
         self.text_style_stack.push(inputs.text_style.clone());
@@ -720,7 +728,11 @@ impl Window {
         self.content_mask_stack.clear();
         self.content_mask_stack.push(place.clip.own);
         self.reuse.clips.clear();
-        self.reuse.clips.push(ClippedView { view, by });
+        self.reuse.clips.push(ClippedView {
+            view,
+            by,
+            is_lifted: false,
+        });
         self.element_opacity = painted.pose.opacity;
         self.element_transform_stack.clear();
         self.element_transform_stack.extend(painted.through);
@@ -1090,6 +1102,7 @@ impl Window {
         let Some(part) = state.painted.clone() else {
             return;
         };
+        let scale_factor = self.scale_factor();
         for Outer { id, taken, .. } in &place.around {
             let Some(state) = self.kept_view(id) else {
                 return;
@@ -1098,7 +1111,8 @@ impl Window {
                 prepainted.reach.takes_in(reach.before(*taken));
             }
             if let Some(painted) = &mut state.painted {
-                painted.reach.takes_in(part.reach.taken(-*taken));
+                let reach = part.reach_in(painted, scale_factor);
+                painted.reach.takes_in(reach.taken(-*taken));
                 for (name, hitbox) in &part.groups {
                     let is_inside = (inside.iter().flatten())
                         .any(|(inner, id)| inner == name && Some(*id) == *hitbox);
