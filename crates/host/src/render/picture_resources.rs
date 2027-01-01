@@ -271,7 +271,45 @@ pub(super) fn bgra(mut pixels: image::RgbaImage) -> image::RgbaImage {
     pixels
 }
 
-fn rendered(pixels: image::RgbaImage) -> RenderImage {
+/// gpui draws a picture at another size by mixing neighbours, their colours apart from how much each
+/// shows. So a clear pixel beside a shown one has that one's colour: with the black it has otherwise,
+/// a dark line stands round a pale shape.
+fn colors_clear_edges(pixels: &mut image::RgbaImage) {
+    let (width, height) = pixels.dimensions();
+    let beside = |at: u32, sides: u32| at.saturating_sub(1)..(at + 2).min(sides);
+    // How much shows in each column of a row and the rows beside it.
+    let mut shows = vec![0_u8; width as usize];
+    for y in 0..height {
+        shows.fill(0);
+        let line = 4 * width as usize;
+        let rows = beside(y, height);
+        let near = &pixels.as_raw()[rows.start as usize * line..rows.end as usize * line];
+        for row in near.chunks_exact(line) {
+            for (shows, pixel) in shows.iter_mut().zip(row.chunks_exact(4)) {
+                *shows |= pixel[3];
+            }
+        }
+        for x in 0..width {
+            let columns = beside(x, width);
+            let is_near = { &shows[columns.start as usize..columns.end as usize] }
+                .iter()
+                .any(|shows| *shows > 0);
+            if !is_near || pixels.get_pixel(x, y).0[3] > 0 {
+                continue;
+            }
+            let around = rows
+                .clone()
+                .flat_map(|y| columns.clone().map(move |x| (x, y)));
+            let [red, green, blue, _] = mean(around.map(|(x, y)| pixels.get_pixel(x, y)));
+            pixels.put_pixel(x, y, image::Rgba([red, green, blue, 0]));
+        }
+    }
+}
+
+fn rendered(mut pixels: image::RgbaImage) -> RenderImage {
+    if pixels.pixels().any(|pixel| pixel.0[3] == 0) {
+        colors_clear_edges(&mut pixels);
+    }
     RenderImage::new(vec![image::Frame::new(bgra(pixels))])
 }
 
@@ -527,6 +565,23 @@ mod resource_limits {
             assert!(held.bytes() <= most.max(4 * 3), "{halvings} halvings");
             assert_eq!(held.size(), sides);
             assert_eq!(held.as_bytes().unwrap()[..4], [9; 4]);
+        }
+    }
+
+    #[test]
+    fn a_clear_pixel_beside_a_shown_one_has_its_colour() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="5"><rect x="2" y="2" width="2" height="1" fill="#ffc247"/></svg>"##;
+        let drawn = decode_image(&wire::ImageData::Encoded(svg.to_vec()), None).unwrap();
+        let bytes = drawn.as_bytes().unwrap();
+        let pixels: Vec<&[u8]> = bytes.chunks_exact(4).collect();
+        for (at, pixel) in pixels.iter().enumerate() {
+            let (x, y) = (at % 6, at / 6);
+            let expected: [u8; 4] = match (x, y) {
+                (2..=3, 2) => [0x47, 0xc2, 0xff, 255],
+                (1..=4, 1..=3) => [0x47, 0xc2, 0xff, 0],
+                _ => [0; 4],
+            };
+            assert_eq!(*pixel, expected, "at {x}, {y}");
         }
     }
 

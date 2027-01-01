@@ -109,6 +109,7 @@ mod style;
 mod supplies;
 mod surfaces;
 mod svg_check;
+mod svg_letters;
 mod svg_limits;
 mod text;
 mod tips;

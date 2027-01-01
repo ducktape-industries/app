@@ -1,27 +1,31 @@
 //! A view's SVG reaches the host's rasterizer only when every image it names is a data-URL raster within
 //! the rasterizer's caps; a file, a nested SVG or gzip refuses the whole document.
+use super::svg_letters;
 use ducktape_locale::Phrase;
 use image::{ImageFormat, ImageReader};
 use std::io::Cursor;
+use std::str;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use usvg::roxmltree::{Document, ParsingOptions};
 
 const MAX_RASTER_SIDE: u32 = 8192;
 const MAX_RASTER_PIXELS: u64 = 1 << 24;
-
-static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-    let mut fonts = usvg::fontdb::Database::new();
-    fonts.load_system_fonts();
-    Arc::new(fonts)
-});
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Phrase> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         return Err(crate::sentences::compressed_svg_data_refused);
     }
+    const UNREADABLE: Phrase = crate::sentences::svg_data_unreadable;
+    let picture = str::from_utf8(bytes).map_err(|_| UNREADABLE)?;
+    let as_usvg_does = ParsingOptions {
+        allow_dtd: true,
+        ..ParsingOptions::default()
+    };
+    let document = Document::parse_with_options(picture, as_usvg_does).map_err(|_| UNREADABLE)?;
+    let (letters, missing) = svg_letters::letters_of(&document);
     let named = Arc::new(AtomicBool::new(false));
     let (by_data, by_string) = (named.clone(), named.clone());
-    let select = usvg::FontResolver::default_font_selector();
     let options = usvg::Options {
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: Box::new(move |mime, data, _| {
@@ -34,19 +38,14 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Phrase> {
                 None
             }),
         },
-        font_resolver: usvg::FontResolver {
-            select_font: Box::new(move |font, fonts| {
-                if fonts.is_empty() {
-                    *fonts = FONTS.clone();
-                }
-                select(font, fonts)
-            }),
-            select_fallback: usvg::FontResolver::default_fallback_selector(),
-        },
+        font_resolver: svg_letters::faces(letters),
         ..usvg::Options::default()
     };
-    let tree = usvg::Tree::from_data(bytes, &options)
-        .map_err(|_| crate::sentences::svg_data_unreadable)?;
+    let tree = match missing.is_empty() {
+        true => usvg::Tree::from_xmltree(&document, &options),
+        false => usvg::Tree::from_str(&svg_letters::without(&missing, picture), &options),
+    }
+    .map_err(|_| UNREADABLE)?;
     if named.load(Ordering::Relaxed) {
         return Err(crate::sentences::svg_naming_file_or_another);
     }
