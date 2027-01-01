@@ -79,6 +79,7 @@ pub(in crate::shell) struct OverlayLayer {
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
+    checking: Option<settings::Checking>,
     text_size: NativeInput,
     text_size_refused: Option<Phrase>,
     text_size_hovered: Entity<Slice<bool>>,
@@ -238,6 +239,7 @@ impl OverlayLayer {
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),
+            checking: None,
             text_size,
             text_size_refused: None,
             text_size_hovered: own.text_size_hovered.clone(),
@@ -494,7 +496,11 @@ impl Render for OverlayLayer {
             cx.emit(Listed);
         }
         let login_ask = self.drawn.read(cx).get().login_ask;
-        let dialog = match self.drawn.read(cx).get().open {
+        let open = self.drawn.read(cx).get().open;
+        if open != Some(Overlay::Settings(SettingsPage::Check)) {
+            self.checking = None;
+        }
+        let dialog = match open {
             Some(Overlay::Spotlight) => Some(self.spotlight(window, cx)),
             Some(Overlay::Settings(page)) => Some(self.settings(page, window, cx)),
             Some(Overlay::Approve) => Some(self.approve(window, cx)),

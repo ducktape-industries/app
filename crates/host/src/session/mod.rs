@@ -13,6 +13,7 @@
 
 mod account;
 mod chain;
+pub mod checks;
 mod down;
 mod endings;
 mod first_step;

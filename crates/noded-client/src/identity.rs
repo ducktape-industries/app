@@ -682,7 +682,18 @@ pub async fn settled(
         .bound(abi::role::IDENTITY)
         .await
         .map_err(|error| Unlanded::Unsent(error.said()))?;
-    let landing = Landing::new(network.as_bytes(), &target, abi::encode(op));
+    settled_at(client, network, signer, &target, abi::encode(op)).await
+}
+
+/// Lands an op of any program, already in its bytes, by `signer`.
+pub async fn settled_at(
+    client: &Client,
+    network: &str,
+    signer: &dyn Signer,
+    target: &str,
+    op: Vec<u8>,
+) -> Result<Vec<u8>, Unlanded> {
+    let landing = Landing::new(network.as_bytes(), target, op);
     let landed = land(client, signer, landing)
         .await
         .map_err(|error| Unlanded::Unknown(error.said()))?;

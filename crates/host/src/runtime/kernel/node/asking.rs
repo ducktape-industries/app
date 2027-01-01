@@ -13,7 +13,8 @@ use super::super::super::consent;
 use super::super::confirming;
 use super::super::labels::labels;
 use super::*;
-use crate::backend::guard::{self, By, Whose};
+use crate::backend::guard::{self, By, Guard, Unsigned, Whose};
+use crate::locale::Phrase;
 use crate::runtime::roster;
 use crate::runtime::view::Press;
 
@@ -45,7 +46,7 @@ impl Asker {
     /// of this view waits, or there is nowhere to ask. The ask goes with its task: aborted with its
     /// view, it is withdrawn.
     pub(super) async fn show(
-        self,
+        &self,
         words: crate::locale::InEach<consent::Card>,
     ) -> Result<(), wire::Error> {
         let refused = |code, message: &str| Err(wire::Error::new(code, message));
@@ -59,6 +60,45 @@ impl Asker {
             Some(true) => Ok(()),
             Some(false) => refused(refusal::CONSENT_REFUSED, "you didn’t approve it"),
             None => refused(refusal::NOT_ASKED, "there is nowhere to ask you about it"),
+        }
+    }
+
+    /// The way they pick on a card that has some, by its place. None where they close it, or it was asked nowhere.
+    async fn way(&self, words: crate::locale::InEach<consent::Card>) -> Option<usize> {
+        let mut told = consent::queue_next_in(self.waiting, self.program, self.view, words);
+        consent::moved();
+        match told.chosen().await {
+            Some(consent::Answer::Way(at)) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// Has `guard` find the person, and where it does not, by whatever else they pick. None where they go on with it on
+    /// another device of theirs, which they may where it `can_go_elsewhere`.
+    async fn finds(
+        &self,
+        guard: &Guard,
+        why: &Phrase,
+        stands: std::time::Duration,
+        can_go_elsewhere: bool,
+    ) -> Result<Option<Arc<dyn noded_client::Signer>>, wire::Error> {
+        let mut way = guard.way;
+        loop {
+            let unfound = match guard.by(way).checked(why, stands).await {
+                Ok(signer) => return Ok(Some(signer)),
+                Err(Unsigned::Unfound(unfound)) => unfound,
+                Err(unsigned) => return Err(guard::refused(&unsigned.said())),
+            };
+            let card = consent::another_way(guard, way, &unfound, can_go_elsewhere);
+            let picked = match card {
+                Some((card, goes)) => self.way(card).await.and_then(|at| goes.get(at).copied()),
+                None => None,
+            };
+            match picked {
+                Some(consent::Goes::By(picked)) => way = picked,
+                Some(consent::Goes::Elsewhere) => return Ok(None),
+                None => return Err(guard::refused(&Unsigned::Unfound(unfound).said())),
+            }
         }
     }
 }
@@ -134,13 +174,24 @@ impl Asking {
             description,
             ..read(node, &signing, weighed.takes, by).await
         };
-        let elsewhere = Elsewhere::of(node, &signing, &read, asker.showing.as_deref())?;
+        let elsewhere = Elsewhere::of(node, &signing, &read, asker.showing.as_deref());
+        if let (By::Elsewhere(keys), None | Some(Elsewhere::IsThere)) = (&read.by, &elsewhere) {
+            return Err(signed_elsewhere(keys));
+        }
         let names = names(node, signing.own, [&signing], [&read]).await;
         let program = asker.program;
         asker.show(signing.words(role, &read, &names)).await?;
-        match elsewhere {
-            Some(elsewhere) => Err(elsewhere.ask(node, program).await),
-            None => checked(&read.by, &signing, &names).await,
+        let asks = Counted {
+            own: signing.own,
+            names: &names,
+            changes_keys: signing.changes_keys(),
+            can_go_elsewhere: elsewhere.is_some(),
+        };
+        let signer = checked(&asker, &read.by, asks).await?;
+        match (signer, elsewhere) {
+            (Some(signer), _) => Ok(signer),
+            (None, Some(elsewhere)) => Err(elsewhere.ask(node, program).await),
+            (None, None) => Err(goes_on_elsewhere()),
         }
     }
 }
@@ -166,57 +217,85 @@ pub(super) async fn signs(
     by.map_err(|why| guard::refused(&why))
 }
 
-/// The signer the person's yes gives, once they passed this device's check where it takes one.
+/// What counts for an account, as its person is checked for it.
+pub(super) struct Counted<'a> {
+    pub own: Option<u64>,
+    pub names: &'a consent::Names,
+    /// Among what asks each time ([`consent::Signing::changes_keys`]).
+    pub changes_keys: bool,
+    /// Another device of theirs can be asked for it.
+    pub can_go_elsewhere: bool,
+}
+
+/// The signer the person's yes gives, once they passed this device's check where it takes one. None where another device
+/// of theirs signs it.
 pub(super) async fn checked(
+    asker: &Asker,
     by: &By,
-    signing: &consent::Signing,
-    names: &consent::Names,
-) -> Result<Signer, wire::Error> {
+    asks: Counted<'_>,
+) -> Result<Option<Signer>, wire::Error> {
     match by {
-        By::TheSeat => Ok(None),
+        By::TheSeat => Ok(Some(None)),
         By::Here(here) => {
-            let name = signing.own.map(|own| names.of(own)).unwrap_or_default();
-            let signer = here.checked(&phrase!(confirm_this_as_name, name)).await;
-            signer.map(Some).map_err(|why| guard::refused(&why.said()))
+            let name = asks.own.map(|own| asks.names.of(own)).unwrap_or_default();
+            let stands = match asks.changes_keys {
+                true => guard::ANEW,
+                false => guard::STANDS,
+            };
+            let why = phrase!(confirm_this_as_name, name);
+            let signer = asker
+                .finds(here, &why, stands, asks.can_go_elsewhere)
+                .await?;
+            Ok(signer.map(Some))
         }
-        By::Elsewhere(keys) => Err(signed_elsewhere(keys)),
+        By::Elsewhere(_) => Ok(None),
     }
+}
+
+/// What the view tells where the person's other device goes on with it.
+pub(super) fn goes_on_elsewhere() -> wire::Error {
+    let waits = &crate::sentences::it_waits_on_your_other_device;
+    refused(refusal::ASKED_ELSEWHERE, waits)
 }
 
 pub(super) fn signed_elsewhere(keys: &[String]) -> wire::Error {
     refused(refusal::GUARD_ELSEWHERE, &guard::elsewhere(keys))
 }
 
-fn refused(code: &str, said: &crate::locale::Phrase) -> wire::Error {
+pub(super) fn refused(code: &str, said: &crate::locale::Phrase) -> wire::Error {
     let said = said.said(crate::contract::os().tongue());
     wire::Error::new(code, said.to_string())
 }
 
-/// An op that only another device of the person signs, asked for there.
-struct Elsewhere {
-    approvals: String,
-    asked: approvals_trait::ToSign,
+/// Where another device of the person signs an op.
+enum Elsewhere {
+    /// The op answers a request, which waits in Approvals on every device of theirs already.
+    IsThere,
+    Asks {
+        approvals: String,
+        asked: approvals_trait::ToSign,
+    },
+}
+
+/// The program that fills the network's approvals role.
+pub(super) fn approvals(node: &Node) -> Option<String> {
+    let roles = node.roster().roles()?;
+    roles.bound(abi::role::APPROVALS).ok().cloned()
 }
 
 impl Elsewhere {
-    /// None where this device signs the op itself. Refused where nothing could ask for it: a network whose approvals
-    /// role nobody fills, or an op of the program that does, whose request waits in Approvals on every device already.
+    /// None where nothing could ask for it: nobody fills the network's approvals role.
     fn of(
         node: &Node,
         signing: &consent::Signing,
         read: &consent::Read,
         showing: Option<&str>,
-    ) -> Result<Option<Self>, wire::Error> {
-        let By::Elsewhere(keys) = &read.by else {
-            return Ok(None);
-        };
-        let roles = node.roster().roles().unwrap_or_default();
-        let approvals = roles.bound(abi::role::APPROVALS).ok();
-        let approvals = approvals.filter(|approvals| **approvals != signing.target);
-        let from = roster::link_to(node.seat()?.chain(), &signing.program, showing);
-        let (Some(approvals), Some(own), Some(from)) = (approvals, signing.own, from) else {
-            return Err(signed_elsewhere(keys));
-        };
+    ) -> Option<Self> {
+        let approvals = approvals(node)?;
+        if approvals == signing.target {
+            return Some(Self::IsThere);
+        }
+        let from = roster::link_to(node.seat().ok()?.chain(), &signing.program, showing)?;
         let why = read.title(crate::contract::os().tongue());
         let asked = approvals_trait::ToSign {
             target: approvals_trait::Target::Op {
@@ -224,20 +303,20 @@ impl Elsewhere {
                 op: signing.body.clone(),
             },
             why: why.unwrap_or_else(|| signing.target.clone()),
-            signers: vec![own],
+            signers: vec![signing.own?],
             from,
         };
-        Ok(Some(Self {
-            approvals: approvals.clone(),
-            asked,
-        }))
+        Some(Self::Asks { approvals, asked })
     }
 
     /// Asks for it by the key seated here, and answers the view that it is signed elsewhere.
     async fn ask(self, node: &Node, program: &'static str) -> wire::Error {
-        let asked = approvals_trait::Op::AskToSign(self.asked);
+        let Self::Asks { approvals, asked } = self else {
+            return goes_on_elsewhere();
+        };
+        let asked = approvals_trait::Op::AskToSign(asked);
         let call = methods::Call {
-            target: self.approvals,
+            target: approvals,
             body: Sealed::of::<approvals_trait::Op>(&asked).bytes(),
         };
         let held = outbox::hold(node.clone(), program, call, None).await;
@@ -245,8 +324,7 @@ impl Elsewhere {
         match submitted {
             Ok(methods::Submitted::Refused { refusal, .. }) | Err(refusal) => refusal,
             Ok(methods::Submitted::Applied { .. } | methods::Submitted::InDoubt { .. }) => {
-                let waits = &crate::sentences::it_waits_on_your_other_device;
-                refused(refusal::ASKED_ELSEWHERE, waits)
+                goes_on_elsewhere()
             }
         }
     }

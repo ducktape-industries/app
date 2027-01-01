@@ -43,7 +43,7 @@ use ducktape_locale::{Phrase, Tongue};
 use gpui_kit::{AppLifecyclePhase, Bounds, Pixels, Window, WindowInsets};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use view_wire::methods::{PersonCheck, SealedNotice, UnsealedNotice};
+use view_wire::methods::{SealedNotice, UnsealedNotice};
 
 /// What a shell gives the host. One impl per shell.
 pub trait OsServices: Send + Sync + 'static {
@@ -838,26 +838,121 @@ pub trait ArtifactFrame {
     fn reload(&self);
 }
 
-/// Keys that a device's security chip makes, never lets out, and signs with only after the face or the finger of its
-/// person passed ([`OsServices::person_keys`]). The passcode opens none of them, nor does a face enrolled later.
+/// How a device checks whether whoever holds it is its person, and keys that its security chip makes, never lets out, and
+/// signs with only once it did ([`OsServices::person_keys`]).
 pub trait PersonKeys: Send + Sync {
-    /// What the chip checks here now; none where no face and no finger is enrolled.
-    fn check(&self) -> rt::Fut<'static, Option<PersonCheck>>;
-    /// A new key, which asks nobody.
-    fn make(&self) -> rt::Fut<'static, Result<PersonKey, Unchecked>>;
-    /// Asks the person once, `why` in the question, and signs with `key` for as long as the signer is held.
+    /// How it checks them now, with none of the keys made here.
+    fn now(&self) -> rt::Fut<'static, CheckHere>;
+    /// Keeps what they chose of it.
+    fn choose(&self, chosen: CheckChosen) -> rt::Fut<'static, ()>;
+    /// A new key, which asks nobody. `by_passcode`: the device's passcode opens it too, and so does a face or a finger
+    /// enrolled later; else one enrolled by now alone does.
+    fn make(&self, by_passcode: bool) -> rt::Fut<'static, Result<PersonKey, Unchecked>>;
+    /// Asks the person, and signs with `key` for as long as the signer is held.
     fn checked(
         &self,
         key: &PersonKey,
-        why: String,
+        question: Question,
     ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, Unchecked>>;
+    /// Asks the person, for nothing to sign.
+    fn finds(&self, question: Question) -> rt::Fut<'static, Result<(), Unchecked>>;
+}
+
+/// How a device checks its person. It is the device's alone: no network and no view is told any of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckHere {
+    /// The ways it has of checking them now, the one it takes unless they choose first. Empty where it has none.
+    pub ways: Vec<CheckWay>,
+    /// It would have some, once it is given a passcode in its own settings.
+    pub wants_passcode: bool,
+    /// What its maker calls a device of this kind, whose passcode goes by that name: `iPhone`, `Mac`. Empty in a browser.
+    pub device: String,
+    /// How it checks them now.
+    pub chosen: CheckChosen,
+    /// Whether the person said so themselves. `chosen` is what the app does by itself until then.
+    pub is_chosen: bool,
+    /// Whether it found somebody once. Whoever holds it from then on may be another.
+    pub has_found: bool,
+    /// The keys it made for the account in front, which sign only after the check.
+    pub keys: Vec<CheckedKey>,
+}
+
+impl CheckHere {
+    /// The device's own key that `key` is.
+    pub fn own(&self, key: &[u8]) -> Option<&CheckedKey> {
+        self.keys.iter().find(|own| own.key == key)
+    }
+
+    /// Whether the device signs with `key` once it checked its person: a key of its own, or a passkey of the account.
+    pub fn signs_with(&self, key: &[u8], is_a_passkey: bool) -> bool {
+        self.own(key).is_some() || (is_a_passkey && self.ways.contains(&CheckWay::Passkey))
+    }
+}
+
+/// How a device checks its person, as they chose it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckChosen {
+    /// What it asks for first. By a face or a finger it goes on to the passcode where that one fails.
+    pub way: CheckWay,
+    /// Whether the passcode opens the keys that approve, too. Off, a face or a finger alone does; always on where `way`
+    /// is the passcode.
+    pub passcode_approves: bool,
+    /// Whether it asks each time the app is opened. `None` where the app has no such lock to turn on or off.
+    pub at_open: Option<bool>,
+}
+
+/// A way a device has of checking who holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CheckWay {
+    /// Face ID.
+    Face,
+    /// Touch ID.
+    Finger,
+    /// What unlocks the device itself: a phone's passcode, a computer's login password.
+    #[default]
+    Passcode,
+    /// By a passkey of the account, in a browser: such a device makes no key of its own.
+    Passkey,
+}
+
+impl CheckWay {
+    /// The name its maker gives it, which is the same in every language. The others have none.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Face => Some("Face ID"),
+            Self::Finger => Some("Touch ID"),
+            Self::Passcode | Self::Passkey => None,
+        }
+    }
+}
+
+/// A key of a device that signs only once its person was checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedKey {
+    /// Its public half.
+    pub key: Vec<u8>,
+    /// Whether the device's passcode opens it, too. Of its own kind for good: another choice makes another key.
+    pub by_passcode: bool,
+}
+
+/// What a device asks of its person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    /// Said in it.
+    pub why: String,
+    /// The passcode straight away, where it does: no face and no finger is looked at.
+    pub by_passcode: bool,
+    /// A check no older than this answers it, and nobody is asked.
+    pub stands: std::time::Duration,
 }
 
 /// Why a key of [`PersonKeys`] was not made or did not sign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unchecked {
-    /// Whoever was asked is not its person, or let it be.
+    /// Whoever was asked is not its person.
     Refused,
+    /// Whoever was asked let it be.
+    LetBe,
     /// After too many tries the device checks nobody until its passcode was given.
     LockedOut,
     /// The chip has the key no more: a face or a finger was enrolled since.
@@ -877,6 +972,8 @@ pub struct PersonKey {
     pub public: Vec<u8>,
     /// What the chip that made it, and no other, reads the key from.
     pub sealed: Vec<u8>,
+    /// Whether the device's passcode opens it, as it was made.
+    pub by_passcode: bool,
 }
 
 /// A shell's passkey touch ([`OsServices::passkeys`]): one WebAuthn ceremony on the auth page's RP ID a call
@@ -1433,6 +1530,7 @@ pub mod testing {
         Workspace,
     };
     use noded_client::fs::{self, Disk, Native};
+    use std::collections::VecDeque;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1885,9 +1983,12 @@ pub mod testing {
     }
 
     struct Person {
-        check: Option<PersonCheck>,
+        now: CheckHere,
+        /// How the next questions end, and how each after them does.
+        next: VecDeque<Result<(), Unchecked>>,
         ends: Result<(), Unchecked>,
-        asked: Vec<String>,
+        asked: Vec<Question>,
+        found: Option<std::time::Instant>,
     }
 
     /// Whom the test host's security chip checks, for as long as a test holds this; no other test's meanwhile.
@@ -1900,42 +2001,124 @@ pub mod testing {
         PERSON.lock().unwrap_or_else(|gone| gone.into_inner())
     }
 
+    thread_local! {
+        static HOLDS_A_PERSON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Whether this thread is a test's that holds no [`TestPerson`]. Of the tests that run at once one alone holds
+    /// somebody, and the others find nobody on their own threads, which carry a test's path for a name; the kernel's
+    /// threads work for whichever test holds one.
+    pub(crate) fn holds_nobody() -> bool {
+        let thread = std::thread::current();
+        let is_a_tests = thread.name().is_some_and(|name| name.contains("::"));
+        is_a_tests && !HOLDS_A_PERSON.get()
+    }
+
+    /// Asks the person there is.
+    fn them<T>(asks: impl FnOnce(&mut Person) -> T) -> Option<T> {
+        person().as_mut().filter(|_| !holds_nobody()).map(asks)
+    }
+
     impl TestPerson {
-        /// A chip that checks them so and finds that it is them.
-        pub fn checked_by(check: PersonCheck) -> Self {
+        /// An iPhone whose chip checks them so, or by its passcode, and finds that it is them.
+        pub fn checked_by(way: CheckWay) -> Self {
             static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let alone = ALONE.lock().unwrap_or_else(|gone| gone.into_inner());
             *person() = Some(Person {
-                check: Some(check),
+                now: CheckHere {
+                    device: "iPhone".into(),
+                    chosen: CheckChosen {
+                        way,
+                        passcode_approves: true,
+                        at_open: Some(true),
+                    },
+                    ..CheckHere::default()
+                },
+                next: VecDeque::new(),
                 ends: Ok(()),
                 asked: Vec::new(),
+                found: None,
             });
-            Self { _alone: alone }
+            HOLDS_A_PERSON.set(true);
+            let this = Self { _alone: alone };
+            this.enrolls(Some(way));
+            this
         }
 
-        /// What each check so far asked them for.
+        /// What each question so far asked them for.
         pub fn asked(&self) -> Vec<String> {
+            self.questions()
+                .into_iter()
+                .map(|asked| asked.why)
+                .collect()
+        }
+
+        /// Those questions, whole.
+        pub fn questions(&self) -> Vec<Question> {
             (person().as_ref()).map_or_else(Vec::new, |person| person.asked.clone())
         }
 
-        /// The system's settings have a face or a finger enrolled for the chip to check from now on, or none.
-        pub fn enrolls(&self, check: Option<PersonCheck>) {
+        /// The system's settings have a face or a finger enrolled for the chip to check from now on, or nothing but
+        /// the passcode, or not even that.
+        pub fn enrolls(&self, way: Option<CheckWay>) {
             if let Some(person) = &mut *person() {
-                person.check = check;
+                let here = &mut person.now;
+                here.ways = way.into_iter().collect();
+                here.wants_passcode = way.is_none();
+                if way.is_some_and(|way| way != CheckWay::Passcode) {
+                    here.ways.push(CheckWay::Passcode);
+                }
+                here.chosen.way = way.unwrap_or_default();
             }
         }
 
-        /// How each check ends from now on.
+        /// What they chose, before anybody asks here.
+        pub fn chose(&self, chosen: CheckChosen) {
+            if let Some(person) = &mut *person() {
+                person.now.chosen = chosen;
+                person.now.is_chosen = true;
+            }
+        }
+
+        /// How each question ends from now on.
         pub fn ends(&self, ended: Result<(), Unchecked>) {
             if let Some(person) = &mut *person() {
                 person.ends = ended;
             }
+        }
+
+        /// How the next ones end before that, one after the other.
+        pub fn ends_first(&self, ended: impl IntoIterator<Item = Result<(), Unchecked>>) {
+            if let Some(person) = &mut *person() {
+                person.next = ended.into_iter().collect();
+            }
+        }
+
+        /// The lock over the app found them just now.
+        pub fn opens_the_app(&self) {
+            if let Some(person) = &mut *person() {
+                person.found = Some(std::time::Instant::now());
+                person.now.has_found = true;
+            }
+        }
+
+        /// They were found here once, longer ago than any check stands.
+        pub fn was_found_long_ago(&self) {
+            if let Some(person) = &mut *person() {
+                person.now.has_found = true;
+            }
+        }
+
+        /// What stands chosen here, by them or by itself.
+        pub fn chosen(&self) -> Option<CheckChosen> {
+            person().as_ref().map(|person| person.now.chosen.clone())
         }
     }
 
     impl Drop for TestPerson {
         fn drop(&mut self) {
             *person() = None;
+            HOLDS_A_PERSON.set(false);
         }
     }
 
@@ -1963,17 +2146,26 @@ pub mod testing {
     struct TestPersonKeys;
 
     impl PersonKeys for TestPersonKeys {
-        fn check(&self) -> rt::Fut<'static, Option<PersonCheck>> {
-            let check = person().as_ref().and_then(|person| person.check);
-            Box::pin(std::future::ready(check))
+        fn now(&self) -> rt::Fut<'static, CheckHere> {
+            let now = them(|person| person.now.clone());
+            Box::pin(std::future::ready(now.unwrap_or_default()))
         }
 
-        fn make(&self) -> rt::Fut<'static, Result<PersonKey, Unchecked>> {
+        fn choose(&self, chosen: CheckChosen) -> rt::Fut<'static, ()> {
+            them(|person| {
+                person.now.chosen = chosen;
+                person.now.is_chosen = true;
+            });
+            Box::pin(std::future::ready(()))
+        }
+
+        fn make(&self, by_passcode: bool) -> rt::Fut<'static, Result<PersonKey, Unchecked>> {
             let public = rand::random::<[u8; 32]>().to_vec();
             let key = PersonKey {
                 scheme: abi::Scheme::Ed25519,
                 sealed: public.clone(),
                 public,
+                by_passcode,
             };
             Box::pin(std::future::ready(Ok(key)))
         }
@@ -1981,15 +2173,28 @@ pub mod testing {
         fn checked(
             &self,
             key: &PersonKey,
-            why: String,
+            question: Question,
         ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, Unchecked>> {
-            let ended = person().as_mut().map(|person| {
-                person.asked.push(why);
-                person.ends.clone()
-            });
             let signer: Arc<dyn noded_client::Signer> = Arc::new(TestPersonKey(key.sealed.clone()));
-            let passed = ended.unwrap_or(Err(Unchecked::Refused)).map(|()| signer);
-            Box::pin(std::future::ready(passed))
+            let found = self.finds(question);
+            Box::pin(async move { found.await.map(|()| signer) })
+        }
+
+        fn finds(&self, question: Question) -> rt::Fut<'static, Result<(), Unchecked>> {
+            let ended = them(|person| {
+                let stands = |found: std::time::Instant| found.elapsed() <= question.stands;
+                if person.found.is_some_and(stands) {
+                    return Ok(());
+                }
+                person.asked.push(question);
+                let ended = person.next.pop_front();
+                ended.unwrap_or_else(|| person.ends.clone()).map(|()| {
+                    person.found = Some(std::time::Instant::now());
+                    person.now.has_found = true;
+                })
+            });
+            let ended = ended.unwrap_or(Err(Unchecked::Refused));
+            Box::pin(std::future::ready(ended))
         }
     }
 

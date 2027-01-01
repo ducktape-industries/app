@@ -191,15 +191,17 @@ impl OverlayLayer {
             refuse: None,
             verb: say!(t, switch),
             danger: false,
+            ways: Vec::new(),
         });
         let head = words.said(t).head.clone();
         let layer = cx.entity().downgrade();
-        let answer = move |yes: bool, cx: &mut App| {
+        let answer = move |answer: consent::Answer, cx: &mut App| {
+            let yes = answer == consent::Answer::Yes;
             let _ = layer.update(cx, |layer, cx| layer.answer_to_use(yes, cx));
         };
         let (approved, left, shut) = (answer.clone(), answer.clone(), answer.clone());
         let palette = ducktape_host::theme::chosen(cx).palette(self.dark(cx));
-        let approved = self.once_in_sight(move |cx: &mut App| approved(true, cx));
+        let approved = self.once_in_sight(move |cx: &mut App| approved(consent::Answer::Yes, cx));
         let question = self.question("settings/spotlight/card", cx);
         let hand = consent::Hand::Pointer;
         let card = consent::card(question, &words, hand, palette, t, approved, answer);
@@ -216,7 +218,7 @@ impl OverlayLayer {
             .border_1()
             .border_color(ink.line)
             .shadow_lg()
-            .on_action(move |_: &keys::CloseOverlay, _, cx| left(false, cx))
+            .on_action(move |_: &keys::CloseOverlay, _, cx| left(consent::Answer::No, cx))
             .child(card);
         let card = crate::a11y::modal(card).focus_trap("settings/spotlight/asks", &self.card);
         let over = div()
@@ -229,7 +231,7 @@ impl OverlayLayer {
             .items_center()
             .justify_center()
             .bg(ink.bg.opacity(0.6))
-            .on_click(move |_, _, cx| shut(false, cx))
+            .on_click(move |_, _, cx| shut(consent::Answer::No, cx))
             .child(card);
         Some(over.into_any_element())
     }

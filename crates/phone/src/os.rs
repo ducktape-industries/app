@@ -1602,84 +1602,38 @@ fn vm_info() -> Option<(mach2::task_info::task_vm_info, usize)> {
         .then_some((info, count as usize * size_of::<natural_t>()))
 }
 
-/// This phone's own lock over the app, as its launcher says it stands (`phone/ios/Lock.swift`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Lock {
-    pub stands: LockStands,
-    pub asks_for: LockAsksFor,
-    /// It covers the app now, so nobody sees what is drawn.
-    pub is_closed: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(test, target_os = "ios")),
-    expect(dead_code, reason = "only a phone's launcher says one")
-)]
-pub(crate) enum LockStands {
-    /// The phone has no passcode, so nobody can be told from its owner.
-    NoPasscode,
-    On,
-    Off,
-}
-
-/// What the OS asks the owner for first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(test, target_os = "ios")),
-    expect(dead_code, reason = "only a phone's launcher says one")
-)]
-pub(crate) enum LockAsksFor {
-    Passcode,
-    Finger,
-    Face,
-}
-
+/// The phone's own lock over the app, as its launcher says it stands (`phone/ios/Lock.swift`).
 struct LockSeat {
-    lock: std::cell::Cell<Option<Lock>>,
+    is_closed: std::cell::Cell<bool>,
     moves: (async_channel::Sender<()>, async_channel::Receiver<()>),
 }
 
 thread_local! {
     /// On the main thread, where the launcher says it and the shell draws it.
     static LOCK: LockSeat = LockSeat {
-        lock: std::cell::Cell::new(None),
+        is_closed: std::cell::Cell::new(false),
         moves: async_channel::bounded(1),
     };
 }
 
-/// None where the phone has none.
-pub(crate) fn lock() -> Option<Lock> {
-    LOCK.with(|seat| seat.lock.get())
+/// Whether it covers the app now, so that nobody sees what is drawn. Never where the phone has none.
+pub(crate) fn lock_is_closed() -> bool {
+    LOCK.with(|seat| seat.is_closed.get())
 }
 
-/// Wakes once the lock moved.
+/// Wakes once the lock closed or opened.
 pub(crate) fn lock_moves() -> async_channel::Receiver<()> {
     LOCK.with(|seat| seat.moves.1.clone())
 }
 
 #[cfg(any(test, target_os = "ios"))]
-pub(crate) fn lock_stands(lock: Lock) {
+pub(crate) fn lock_closes(is_closed: bool) {
     LOCK.with(|seat| {
-        if seat.lock.replace(Some(lock)) != Some(lock) {
+        if seat.is_closed.replace(is_closed) != is_closed {
             // full: a wake is on its way already
             seat.moves.0.try_send(()).ok();
         }
     });
-}
-
-/// Asks the launcher to turn the lock on or off; [`lock_moves`] wakes if it did.
-pub(crate) fn keep_lock(on: bool) {
-    #[cfg(target_os = "ios")]
-    ios::ffi::keep_lock(on);
-    #[cfg(all(test, not(target_os = "ios")))]
-    LOCK_KEPT.with(|kept| kept.borrow_mut().push(on));
-    let _ = on;
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static LOCK_KEPT: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(any(test, target_os = "ios"))]

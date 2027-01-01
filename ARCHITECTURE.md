@@ -628,42 +628,64 @@ programs and then moves the pin here.
   packet. It ends as the linked network's program ended it, and in doubt when
   the link closed first. A guest names its home by the chain its key is seated
   for and keeps no connection to it.
-- **What only its person may sign.** An account may name some of its keys
-  guards: keys that sign only once a face, a finger or a passkey was checked,
-  or that are words on paper. identity keeps which they are, and each program
-  refuses an op of its own that counts, a vote or an approval, unless a guard
-  signed the frame. So the app decides nothing here: it asks identity for the
-  account's guards, and the op's program whether the op counts, which its
-  warning module says beside its words (`describe::Said::counts`). Such an op
-  always has a card, and a yes to it has the person checked
-  (`crates/host/src/runtime/kernel/node/asking.rs`): once for all that the
-  card names where the device's own guard signs, once for each act where a
-  passkey does, since a browser signs one thing at a time. What signs then is
-  this device's own guard (`crates/host/src/backend/guard.rs`), a key that the
-  shell's security chip gives up to a face or a finger
-  (`OsServices::person_keys`), or a passkey of the account. What the chip can
-  check is looked at again each time the person is back at the app
+- **What only its person may sign.** Three layers, each of which asks the one
+  below and knows nothing of the one above. The device checks who holds it and
+  signs with a key that only that check opens, which is this app's part
+  (`OsServices::person_keys`). The account says which of its keys sign only so,
+  its guards, and identity keeps them, whatever each device checks by. A program
+  refuses an op of its own that counts, a vote or an
+  approval, unless a guard signed the frame, and asks identity for that and no
+  device. So no program needs this app to work or to be safe, and the app
+  decides nothing here: it asks identity for the account's guards, and the op's
+  program whether the op counts, which its warning module says beside its words
+  (`describe::Said::counts`). Such an op always has a card, and a yes to it has
+  the person checked (`crates/host/src/runtime/kernel/node/asking.rs`): once for
+  all that the card names where the device's own guard signs, once for each act
+  where a passkey does, since a browser signs one thing at a time.
+
+  What signs then is this device's own guard
+  (`crates/host/src/backend/guard.rs`), a key that the shell's security chip
+  gives up to its person alone, or a passkey of the account. By a face, by a
+  finger, by the passcode or not at all is theirs to choose, on a page that is
+  the app's own (`session::checks`), since all of it is the device's or the
+  account's and no view can say it truer: each shell draws that page its own
+  way, and the phone opens it once by itself. The chip holds each key to what it
+  was made for: one that a face alone opens is another key than one the passcode
+  opens too, so a change between the two names a new key and takes the old one
+  off in one op. A change goes in one order (`guard::changing`): the person is
+  checked, the keys change on the network, and only then is the choice kept, so
+  one that was turned down leaves all as it was.
+
+  A check stands for five minutes (`guard::STANDS`), so nobody who just opened
+  the app is asked again for an op; no op that counts goes by on it unseen,
+  since each still has its card. What changes who can sign, or how they are
+  checked, asks each time (`guard::ANEW`), but for the first choice: the phone
+  asks for it as it opens, which checked them just now. A check that fails is no
+  dead end: a card says what is left (`consent::another_way`), the passcode, the
+  face again, or another device of theirs, where the op goes as a request. What
+  the chip can check is looked at again each time the person is back at the app
   (`guard::look_again`), since the system says nothing of a face enrolled
   meanwhile. The device's own is forgotten only where the chip shows that it
   ended, and nobody is checked but at a press of theirs: recovery words whose
   check was cut short wait for the next one. Where the device's own guard is
   gone and no other device is at hand, recovery words that are a guard name a
   new one, as they add a device or on a page of the app's
-  (`pages::APPROVE_HERE`) that a view sends its reader to. A check that ends
-  without the person, by their Cancel on it too, is `no_check`, whose sentence
-  a view shows (`guard::refused`): only their no on the card is
-  `consent_refused`, of which it says nothing. The frame is signed while the
-  person is there (`noded_client::landing::Landing::signed_by`) and held by
-  the outbox like any other write. Signed again, it is by the everyday key,
-  which the program refuses, so nothing that counts goes out unasked however
-  long it waited. A device that checks nobody asks on another where one op was
-  asked for (`op.submit`): it sends the op as a request to whoever fills the
-  role `approvals`, from the place the view shows (`host.showing`) or, where
+  (`pages::APPROVE_HERE`). Words are no way to approve one thing. A check that
+  ends without the person, by their Cancel on it or on the card after it too, is
+  `no_check`, whose sentence a view shows (`guard::refused`): only their no on
+  the card is `consent_refused`, of which it says nothing. The frame is signed
+  while the person is there (`noded_client::landing::Landing::signed_by`) and
+  held by the outbox like any other write. Signed again, it is by the everyday
+  key, which the program refuses, so nothing that counts goes out unasked
+  however long it waited. A device that checks nobody asks on another where one
+  op was asked for (`op.submit`): it sends the op as a request to whoever fills
+  the role `approvals`, from the place the view shows (`host.showing`) or, where
   it names none, from its program's first screen, and answers the view
-  `asked_elsewhere`. Several (`op.bulk`, `op.submit_each`) and an op nobody
-  could be asked for are refused `guard_elsewhere`, with the names of the keys
-  that sign. What the app signs with nobody at hand, a farewell or an old
-  key's move, is never signed by a guard.
+  `asked_elsewhere`. An op that answers a request is asked nowhere again: it
+  waits on each device of theirs already. Several (`op.bulk`, `op.submit_each`)
+  and an op nobody could be asked for are refused `guard_elsewhere`, with the
+  names of the keys that sign. What the app signs with nobody at hand, a
+  farewell or an old key's move, is never signed by a guard.
 
 ## The entity graph
 

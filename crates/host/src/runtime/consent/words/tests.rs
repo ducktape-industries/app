@@ -25,7 +25,7 @@ fn read(takes: Takes) -> Read {
 }
 
 /// `read`, on an account whose guard is this device's, which checks its person by `check`.
-fn guarded(check: PersonCheck, read: Read) -> Read {
+fn guarded(check: CheckWay, read: Read) -> Read {
     let by = By::Here(Guard::for_test(check, &[9]));
     Read { by, ..read }
 }
@@ -895,16 +895,20 @@ fn what_follows_from_two_different_losses_stays_with_each_step() {
 }
 
 #[test]
-fn what_counts_says_what_it_takes_of_the_person_each_time() {
+fn what_counts_says_how_it_checks_the_person() {
     let roles = bound_roles();
     let votes = signing("approvals", Some(&roles), "valset", &[1]);
-    let face = "It takes your face each time, so nobody else can do it as you.";
-    let finger = "It takes your fingerprint each time, so nobody else can do it as you.";
+    let person = "It checks that it’s you, so nobody else can do it as you.";
     let passkey = "It takes your passkey each time, so nobody else can do it as you.";
     for (check, body, verb) in [
-        (PersonCheck::Face, face, "Confirm with Face ID"),
-        (PersonCheck::Finger, finger, "Confirm with Touch ID"),
-        (PersonCheck::Passkey, passkey, "Confirm with a passkey"),
+        (CheckWay::Face, person, "Confirm with Face ID"),
+        (CheckWay::Finger, person, "Confirm with Touch ID"),
+        (
+            CheckWay::Passcode,
+            person,
+            "Confirm with the iPhone passcode",
+        ),
+        (CheckWay::Passkey, passkey, "Confirm with a passkey"),
     ] {
         let asked = guarded(check, goes_back(true));
         let card = votes.words(votes.role(), &asked, &names());
@@ -920,6 +924,7 @@ fn what_counts_says_what_it_takes_of_the_person_each_time() {
         assert_eq!(warned.head, "scout stops for good", "its program's words");
         assert_eq!(warned.verb, verb);
     }
+    assert_eq!(passcode(Tongue::ENGLISH, "Mac"), "Mac password");
 }
 
 #[test]
@@ -963,7 +968,7 @@ fn a_guard_takes_an_older_everyday_key_off_at_once() {
     };
     let asked = Read {
         account,
-        ..guarded(PersonCheck::Face, read(stops(7)))
+        ..guarded(CheckWay::Face, read(stops(7)))
     };
     let removing = signing(
         "settings",
@@ -981,7 +986,7 @@ fn a_guard_takes_an_older_everyday_key_off_at_once() {
 fn several_acts_are_numbered_on_one_card_which_says_each_goes_by_itself() {
     let approves = signing("approvals", None, "approvals", &[1]);
     let pays = signing("approvals", None, "treasury", &[2]);
-    let by = By::Here(Guard::for_test(PersonCheck::Face, &[9]));
+    let by = By::Here(Guard::for_test(CheckWay::Face, &[9]));
     let pay = described("Pay the rent");
     let record = described("Approve · 12");
     let name = described("Approve · 13");
@@ -1060,7 +1065,7 @@ fn a_card_is_in_one_language() {
             (&identity, &described("Set name")),
             (&identity, &described("Set name")),
         ]),
-        words(None, &guarded(PersonCheck::Face, goes_back(true))),
+        words(None, &guarded(CheckWay::Face, goes_back(true))),
         words(None, &guarded_elsewhere(&["Phone"], goes_back(true))),
         allowing("chat", Some(&roles), "blobs", &names())
             .unwrap()

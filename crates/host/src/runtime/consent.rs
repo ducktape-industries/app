@@ -37,17 +37,21 @@ use crate::locale::InEach;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 
+mod another_way;
 mod apps;
 #[cfg(feature = "ui")]
 mod card;
 mod words;
+pub(super) use another_way::{Goes, another_way};
 pub use apps::{Itself, called};
 #[cfg(feature = "ui")]
 pub use card::{Hand, Question, card};
+#[cfg(feature = "ui")]
+pub(crate) use words::passcode;
 pub use words::{
-    Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, allowing, bulk, devices,
-    filled_field, for_document, for_site, identity_of, inviting, names_of, opening, outside_grant,
-    sharing,
+    Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, Way, allowing, bulk,
+    devices, filled_field, for_document, for_site, identity_of, inviting, names_of, opening,
+    outside_grant, sharing,
 };
 
 /// The request's end of its ask: what its task waits on for the person's
@@ -56,11 +60,34 @@ pub use words::{
 /// view torn down), the ask is withdrawn, and the shell told to sync the
 /// card (`changes_channel`), so no card stays up whose Confirm goes
 /// nowhere.
-pub struct Told(tokio::sync::oneshot::Receiver<bool>);
+pub struct Told(tokio::sync::oneshot::Receiver<Answer>);
+
+/// What a person answers an ask with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    No,
+    Yes,
+    /// One of [`Card::ways`], by its place.
+    Way(usize),
+}
+
+impl From<bool> for Answer {
+    fn from(yes: bool) -> Self {
+        match yes {
+            true => Self::Yes,
+            false => Self::No,
+        }
+    }
+}
 
 impl Told {
-    /// The person's answer; `None` when nobody can answer any more.
+    /// Whether the person said yes; `None` when nobody can answer any more.
     pub async fn answer(&mut self) -> Option<bool> {
+        Some(self.chosen().await? == Answer::Yes)
+    }
+
+    /// As [`Told::answer`], of a card that has ways.
+    pub async fn chosen(&mut self) -> Option<Answer> {
         (&mut self.0).await.ok()
     }
 }
@@ -105,7 +132,7 @@ pub struct Ask {
     pub view: Option<u64>,
     pub words: InEach<Card>,
     signs: bool,
-    tell: tokio::sync::oneshot::Sender<bool>,
+    tell: tokio::sync::oneshot::Sender<Answer>,
 }
 
 #[derive(Default)]
@@ -201,15 +228,15 @@ pub fn words_of(id: u64) -> Option<InEach<Card>> {
         .map(|ask| ask.words.clone())
 }
 
-/// The person's answer to ask `id`: Confirm (`true`) lets the op's task go
-/// on to sign, anything else refuses it. An id nothing waits under is
+/// The person's answer to ask `id`: Confirm lets the op's task go
+/// on to sign, a way of the card's has it go on by that, and a no refuses it. An id nothing waits under is
 /// one already answered, and nothing happens. Answers whether another
 /// ask waits.
-pub fn answer(id: u64, yes: bool) -> bool {
+pub fn answer(id: u64, answer: impl Into<Answer>) -> bool {
     let mut waiting = lock();
     let at = waiting.iter().position(|ask| ask.id == id);
     if let Some(ask) = at.and_then(|at| waiting.remove(at)) {
-        let _ = ask.tell.send(yes);
+        let _ = ask.tell.send(answer.into());
     }
     !waiting.is_empty()
 }
@@ -257,6 +284,19 @@ pub(super) fn queue_in(
     Some(last_in(waiting, asks, true, program, view, words))
 }
 
+/// The card that goes on with what the person said yes to on the one before it, ahead of every ask that waits.
+pub(super) fn queue_next_in(
+    waiting: &'static Queue,
+    program: &'static str,
+    view: Option<u64>,
+    words: InEach<Card>,
+) -> Told {
+    let (ask, told) = ask(true, program, view, words);
+    lock_in(waiting).push_front(ask);
+    waiting.grew();
+    told
+}
+
 pub(super) fn queue_device_in(
     waiting: &'static Queue,
     program: &'static str,
@@ -275,18 +315,24 @@ fn last_in(
     view: Option<u64>,
     words: InEach<Card>,
 ) -> Told {
+    let (ask, told) = ask(signs, program, view, words);
+    asks.push_back(ask);
+    waiting.grew();
+    told
+}
+
+fn ask(signs: bool, program: &'static str, view: Option<u64>, words: InEach<Card>) -> (Ask, Told) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let (tell, told) = tokio::sync::oneshot::channel();
-    asks.push_back(Ask {
+    let ask = Ask {
         id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         program,
         view,
         words,
         signs,
         tell,
-    });
-    waiting.grew();
-    Told(told)
+    };
+    (ask, Told(told))
 }
 
 /// The card of a request from outside the app, behind every ask that waits.

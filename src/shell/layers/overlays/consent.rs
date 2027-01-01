@@ -42,13 +42,13 @@ impl OverlayLayer {
         };
         let title = words.said(t).head.clone();
         let windows = self.app.windows.clone();
-        let answer = move |yes: bool, cx: &mut App| {
-            consent::answer(ask, yes);
+        let answer = move |answer: consent::Answer, cx: &mut App| {
+            consent::answer(ask, answer);
             windows.update(cx, |windows, cx| windows.sync_consent(cx));
         };
         let approved = {
             let answer = answer.clone();
-            self.once_in_sight(move |cx: &mut App| answer(true, cx))
+            self.once_in_sight(move |cx: &mut App| answer(consent::Answer::Yes, cx))
         };
         let theme = ducktape_host::theme::chosen(cx);
         let touch = ducktape_host::contract::os().facts().touch_first;

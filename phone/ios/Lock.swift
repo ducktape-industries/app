@@ -2,19 +2,21 @@ import LocalAuthentication
 import UIKit
 
 /// The person's own lock over the app: nothing of it shows, is pressed or is typed into until iOS says that whoever holds
-/// the phone is its owner, by Face ID or Touch ID, or by the passcode where iOS turns to that. It closes as iOS starts the
-/// app and each time the app leaves the front, before iOS takes the app switcher's picture, once this phone holds a key to
-/// guard. Opened from Ducktape itself, the switcher shows the app as it stands and leaves it in front, so the same cover
-/// goes up as the app turns inactive, and goes again unasked; a question the app itself has iOS ask leaves in sight what
-/// it is about. What goes on without a screen (a ring, a reply on a notice, a widget) neither waits for it nor opens it,
-/// and what loads beneath it counts as unseen: Rust is told while it is closed.
+/// the phone is its owner, by what they chose (`PersonKeys.Choice`): Face ID or Touch ID with the passcode behind it, or
+/// the passcode alone. It closes as iOS starts the app and each time the app leaves the front, before iOS takes the app
+/// switcher's picture, once this phone holds a key to guard. Somebody back within `stands` is not asked again. Opened from
+/// Ducktape itself, the switcher shows the app as it stands and leaves it in front, so the same cover goes up as the app
+/// turns inactive, and goes again unasked; a question the app itself has iOS ask leaves in sight what it is about. What
+/// goes on without a screen (a ring, a reply on a notice, a widget) neither waits for it nor opens it, and what loads
+/// beneath it counts as unseen: Rust is told while it is closed.
 /// `phone/README.md`, The lock.
 final class Lock {
   static let shared = Lock()
-  private static let turnedOff = "industries.ducktape.mobile.lock-off"
+  /// As long as a check stands for what its person signs (`crates/host/src/backend/guard.rs`).
+  private static let stands: TimeInterval = 5 * 60
 
   /// A phone with no passcode has nobody to tell apart.
-  private enum Stands: UInt8 { case noPasscode, on, off }
+  private enum Stands { case noPasscode, on, off }
 
   private var observers: [NSObjectProtocol] = []
   private var stands = Stands.on
@@ -25,17 +27,23 @@ final class Lock {
   private var isClosed = false
   private var asking: LAContext?
   private var isOwedAnAsk = false
-  /// Whether iOS asks the owner about turning it off, over Settings.
-  private var isTurningOff = false
+  /// When the app went behind while it was open.
+  private var leftOpen: TimeInterval?
 
   func follow() {
     observers = [
+      hears(PersonKeys.chose) { lock, _ in lock.look() },
       hears(UIApplication.didFinishLaunchingNotification) { lock, _ in lock.look() },
       hears(UIScene.willConnectNotification) { lock, scene in if let scene { lock.close(over: scene) } },
-      hears(UIScene.didEnterBackgroundNotification) { lock, scene in if let scene { lock.close(over: scene) } },
+      hears(UIScene.didEnterBackgroundNotification) { lock, scene in
+        lock.leftOpen = lock.isClosed ? nil : PersonKeys.now()
+        if let scene { lock.close(over: scene) }
+      },
       hears(UIScene.willEnterForegroundNotification) { lock, scene in
         lock.look()
-        guard lock.stands == .on else { return lock.open() }
+        let isJustBack = lock.leftOpen.map { PersonKeys.now() - $0 <= Lock.stands } ?? false
+        lock.leftOpen = nil
+        guard lock.stands == .on, !isJustBack else { return lock.open() }
         // the phone may have got its passcode while the app was behind
         if let scene { lock.close(over: scene) }
       },
@@ -48,46 +56,16 @@ final class Lock {
     ]
   }
 
-  /// Turned on at a word, and off by the phone's owner alone.
-  func keep(_ on: Bool) {
-    if on { return turned(on: true) }
-    let owner = LAContext()
-    isTurningOff = true
-    owner.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Spoken.says("turn_the_lock_off")) { isOwner, _ in
-      // iOS takes its question back once nothing holds the context
-      withExtendedLifetime(owner) {
-        DispatchQueue.main.async {
-          self.isTurningOff = false
-          if isOwner { self.turned(on: false) }
-        }
-      }
-    }
-  }
-
-  private func turned(on: Bool) {
-    UserDefaults.standard.set(!on, forKey: Lock.turnedOff)
-    look()
-  }
-
   /// A passcode, a face and the leave to ask for one all change outside the app, or as iOS asks.
   private func look() {
-    let owner = LAContext()
-    var why: NSError?
-    let asksOwner = owner.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why)
-    let hasNoPasscode = !asksOwner && why?.code == LAError.Code.passcodeNotSet.rawValue
-    let isOff = UserDefaults.standard.bool(forKey: Lock.turnedOff)
-    stands = hasNoPasscode ? .noPasscode : isOff ? .off : .on
-    let asksBody = owner.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-    switch asksBody || hasNoPasscode ? owner.biometryType : .none {
-    case .faceID: asksFor = 2
-    case .touchID: asksFor = 1
-    default: asksFor = 0
-    }
-    tell()
+    let (checks, choice) = (PersonKeys.checks(), PersonKeys.choice)
+    stands = checks.contains(.wantsPasscode) ? .noPasscode : choice.contains(.opensUnasked) ? .off : .on
+    let looksAtBody = !choice.contains(.byPasscode)
+    asksFor = looksAtBody && checks.contains(.face) ? 2 : looksAtBody && checks.contains(.finger) ? 1 : 0
   }
 
   private func tell() {
-    ducktape_phone_lock(stands.rawValue, asksFor, isClosed ? 1 : 0)
+    ducktape_phone_lock(isClosed ? 1 : 0)
   }
 
   private func close(over scene: UIWindowScene) {
@@ -97,13 +75,12 @@ final class Lock {
     guard guards else { return }
     isOwedAnAsk = true
     isClosed = true
-    laid(over: scene).show(unlock: nil)
+    laid(over: scene).show([])
     tell()
   }
 
   private func veil(_ scene: UIWindowScene) {
-    let isAsAsked = isTurningOff || PersonKeys.isAsking
-    if !isClosed, !isAsAsked, guards { laid(over: scene).veil() }
+    if !isClosed, !PersonKeys.isAsking, guards { laid(over: scene).veil() }
   }
 
   private var guards: Bool { stands == .on && (cover != nil || DeviceKeyStore.holdsAKey()) }
@@ -124,21 +101,36 @@ final class Lock {
     tell()
   }
 
-  private func ask() {
+  private func ask(byPasscode: Bool = PersonKeys.choice.contains(.byPasscode)) {
     guard let cover, asking == nil else { return }
     isOwedAnAsk = false
-    cover.show(unlock: nil)
+    cover.show([])
     let owner = LAContext()
     asking = owner
-    owner.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: Spoken.says("unlock_ducktape")) { [weak self] isOwner, _ in
+    let hears: (Bool, Error?) -> Void = { [weak self] isOwner, why in
       DispatchQueue.main.async {
         guard let self, self.asking === owner else { return }
         self.asking = nil
+        if isOwner { PersonKeys.finds(owner) }
         self.look()
         if isOwner || self.stands != .on { return self.open() }
-        self.cover?.show { [weak self] in self?.ask() }
+        let isNobodyKnown = why.map { PersonKeys.ended(by: $0) == .refused } ?? false
+        self.cover?.show(self.ways(), isNobodyKnown: isNobodyKnown)
       }
     }
+    let why = Spoken.says("unlock_ducktape")
+    if byPasscode { return PersonKeys.asksForPasscode(owner, why: why, then: hears) }
+    owner.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why, reply: hears)
+  }
+
+  /// What is left to press where nobody was found.
+  private func ways() -> [Way] {
+    guard asksFor != 0 else { return [Way(says: Spoken.says("unlock")) { [weak self] in self?.ask() }] }
+    let again = asksFor == 2 ? Spoken.says("try_face_id_again") : Spoken.says("try_touch_id_again")
+    return [
+      Way(says: Spoken.says("open_with_the_passcode")) { [weak self] in self?.ask(byPasscode: true) },
+      Way(says: again) { [weak self] in self?.ask() },
+    ]
   }
 
   private func hears(_ name: NSNotification.Name, _ then: @escaping (Lock, UIWindowScene?) -> Void) -> NSObjectProtocol {
@@ -146,6 +138,12 @@ final class Lock {
       if let self { then(self, note.object as? UIWindowScene) }
     }
   }
+}
+
+/// A press on the cover, by the words on its button.
+private struct Way {
+  let says: String
+  let then: () -> Void
 }
 
 /// What stands over the app while it is locked. It is the key window, so no key reaches the app beneath, whose dialogs and
@@ -169,10 +167,10 @@ private final class Cover: UIWindow {
     isHidden = false
   }
 
-  /// Over all of it, with Unlock where a press has to ask, and without while iOS asks.
-  func show(unlock: (() -> Void)?) {
+  /// Over all of it, with the ways to open it where a press has to ask, and without while iOS asks.
+  func show(_ ways: [Way], isNobodyKnown: Bool = false) {
     looksLikeTheApp()
-    locked.unlock = unlock
+    locked.stands = (ways, isNobodyKnown)
     hush(true)
     if !isKeyWindow { hadTheKeys = UIWindow.ofTheApp }
     makeKeyAndVisible()
@@ -205,9 +203,10 @@ private final class Cover: UIWindow {
 }
 
 private final class Locked: UIViewController {
-  var unlock: (() -> Void)? { didSet { if isViewLoaded { say() } } }
+  /// The ways to open it, and whether iOS looked and knew nobody.
+  var stands: (ways: [Way], isNobodyKnown: Bool) = ([], false) { didSet { if isViewLoaded { say() } } }
   private let said = UILabel()
-  private let button = UIButton(configuration: .filled())
+  private let buttons = UIStackView()
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -221,12 +220,9 @@ private final class Locked: UIViewController {
     said.adjustsFontForContentSizeCategory = true
     said.numberOfLines = 0
     said.textAlignment = .center
-    button.configuration?.baseBackgroundColor = .label
-    button.configuration?.baseForegroundColor = .systemBackground
-    button.configuration?.background.cornerRadius = 0
-    button.configuration?.cornerStyle = .fixed
-    button.addAction(UIAction { [weak self] _ in self?.unlock?() }, for: .primaryActionTriggered)
-    for piece in [icon, said, button] {
+    buttons.axis = .vertical
+    buttons.spacing = 12
+    for piece in [icon, said, buttons] {
       piece.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(piece)
     }
@@ -240,19 +236,36 @@ private final class Locked: UIViewController {
       said.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 16),
       said.leadingAnchor.constraint(equalTo: edges.leadingAnchor, constant: 16),
       said.trailingAnchor.constraint(equalTo: edges.trailingAnchor, constant: -16),
-      button.leadingAnchor.constraint(equalTo: edges.leadingAnchor, constant: 16),
-      button.trailingAnchor.constraint(equalTo: edges.trailingAnchor, constant: -16),
-      button.bottomAnchor.constraint(equalTo: edges.bottomAnchor, constant: -16),
-      button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      buttons.leadingAnchor.constraint(equalTo: edges.leadingAnchor, constant: 16),
+      buttons.trailingAnchor.constraint(equalTo: edges.trailingAnchor, constant: -16),
+      buttons.bottomAnchor.constraint(equalTo: edges.bottomAnchor, constant: -16),
     ])
     say()
   }
 
   private func say() {
-    said.text = Spoken.says("ducktape_is_locked")
-    button.configuration?.title = Spoken.says("unlock")
-    said.isHidden = unlock == nil
-    button.isHidden = unlock == nil
+    said.text = stands.isNobodyKnown ? Spoken.says("nobody_was_recognized") : Spoken.says("ducktape_is_locked")
+    said.isHidden = stands.ways.isEmpty
+    buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+    for (place, way) in stands.ways.enumerated() {
+      buttons.addArrangedSubview(Locked.button(way, isFirst: place == 0))
+    }
+  }
+
+  private static func button(_ way: Way, isFirst: Bool) -> UIButton {
+    var looks = isFirst ? UIButton.Configuration.filled() : .plain()
+    looks.title = way.says
+    looks.baseBackgroundColor = .label
+    looks.baseForegroundColor = isFirst ? .systemBackground : .label
+    looks.background.cornerRadius = 0
+    looks.cornerStyle = .fixed
+    if !isFirst {
+      looks.background.strokeColor = .separator
+      looks.background.strokeWidth = 1
+    }
+    let button = UIButton(configuration: looks, primaryAction: UIAction { _ in way.then() })
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    return button
   }
 
   /// The icon the home screen shows the app by.
@@ -273,11 +286,4 @@ extension UIWindow {
     let own = scenes.flatMap(\.windows).filter(\.isOfTheApp)
     return own.first(where: \.isKeyWindow) ?? own.first
   }
-}
-
-/// The person turned the lock on or off in Settings (`crates/phone/src/shell/lock.rs`); what came of it goes back by
-/// `ducktape_phone_lock`. Any thread.
-@_cdecl("ducktape_phone_lock_keep")
-public func ducktapePhoneLockKeep(_ on: UInt8) {
-  DispatchQueue.main.async { Lock.shared.keep(on != 0) }
 }

@@ -36,6 +36,8 @@
 1 ops/release-linux.sh A release is numbered by the time it was made, and one numbered ahead of the clock would hide every release after it.
 1 ops/testflight-archive.sh A build is numbered by the time it was made, and one numbered ahead of the clock would hide every build after it.
 2 phone/ios/App.swift The ring test's, which plays a caller.
+1 phone/ios/Lock.swift Whoever comes back to the app within five minutes is not asked again that it is them (eddy, task 3577), which only time tells.
+1 phone/ios/PersonKeys.swift One check of the person stands for five minutes, for the same reason.
 1 phone/ios/Widgets/Moment.swift Screen: when drawing a widget, the distance from today tells whether a weekday and time still identify the day or it needs a date.
 2 src/backend/openh264.rs Connection: how long Cisco's server may take to connect and may stay silent.
 1 src/shell/entities/windows.rs A window leaving full screen: X11 tells the state and the frame apart, in either order, and marks neither as the last, so the frame is taken once none follows.

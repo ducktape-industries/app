@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::is_in_office;
 use crate::backend::guard::{self, By};
+use crate::contract::CheckWay;
 use crate::locale::{InEach, Phrase, Tongue, Words};
 use crate::runtime::devices::{Device, Grantee};
 use crate::runtime::kernel;
 use confirming_trait::Said;
-use view_wire::methods::PersonCheck;
 
 /// A card in one language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +35,16 @@ pub struct Card {
     pub verb: Words,
     /// It takes something away, or nobody could tell that it does not.
     pub danger: bool,
+    /// What the person picks from in place of the verb, each a row.
+    pub ways: Vec<Way>,
+}
+
+/// A way to go on, one of several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub icon: &'static str,
+    pub name: Words,
+    pub about: Option<Words>,
 }
 
 /// One row of the card; an identifier's value is set in mono.
@@ -251,6 +261,21 @@ impl Signing {
         }
     }
 
+    /// Whether it changes which keys speak for an account, those that check its person among them.
+    pub fn changes_keys(&self) -> bool {
+        use identity_contract::Op;
+        matches!(
+            self.identity_op::<Op>(),
+            Some(
+                Op::AddKey { .. }
+                    | Op::AddKeyInvited { .. }
+                    | Op::RemoveKey { .. }
+                    | Op::AddGuard { .. }
+                    | Op::SetGuards { .. }
+            )
+        )
+    }
+
     /// The identity program of its network.
     pub fn identity(&self) -> &str {
         identity_of(self.offices.as_ref())
@@ -289,6 +314,7 @@ impl Signing {
             refuse: None,
             verb: confirm(t, &read.by),
             danger: true,
+            ways: Vec::new(),
         })
     }
 
@@ -320,6 +346,7 @@ impl Signing {
             refuse: None,
             verb: confirm(t, &read.by),
             danger,
+            ways: Vec::new(),
         }
     }
 
@@ -475,9 +502,9 @@ fn in_lines(said: impl IntoIterator<Item = Words>) -> Words {
 }
 
 fn confirm(t: Tongue, by: &By) -> Words {
-    let check = match by {
+    let guard = match by {
         By::TheSeat => return say!(t, confirm),
-        By::Here(guard) => guard.check,
+        By::Here(guard) => guard,
         By::Elsewhere(keys) => {
             return match asked_there(keys).as_slice() {
                 [device] => say!(t, ask_on_device, device),
@@ -485,15 +512,27 @@ fn confirm(t: Tongue, by: &By) -> Words {
             };
         }
     };
-    match check {
-        PersonCheck::Face => say!(t, confirm_with_face_id),
-        PersonCheck::Finger => say!(t, confirm_with_touch_id),
-        PersonCheck::Passkey => say!(t, confirm_with_a_passkey),
+    match guard.way {
+        CheckWay::Face => say!(t, confirm_with_face_id),
+        CheckWay::Finger => say!(t, confirm_with_touch_id),
+        CheckWay::Passcode => {
+            let passcode = passcode(t, &guard.device);
+            say!(t, confirm_with_the_passcode, passcode)
+        }
+        CheckWay::Passkey => say!(t, confirm_with_a_passkey),
+    }
+}
+
+/// What unlocks a `device` itself, as its maker calls it.
+pub(crate) fn passcode(t: Tongue, device: &str) -> Words {
+    match device {
+        "Mac" => say!(t, the_password_of_a_mac),
+        device => say!(t, the_passcode_of_a_device, device),
     }
 }
 
 /// The devices among `keys` that sign what is asked of them there: recovery words are on paper.
-fn asked_there(keys: &[String]) -> Vec<&String> {
+pub(super) fn asked_there(keys: &[String]) -> Vec<&String> {
     let on_a_device = |key: &&String| key.as_str() != identity::RECOVERY_KEY_LABEL;
     keys.iter().filter(on_a_device).collect()
 }
@@ -501,10 +540,11 @@ fn asked_there(keys: &[String]) -> Vec<&String> {
 fn meant(t: Tongue, by: &By) -> Words {
     match by {
         By::TheSeat => say!(t, confirm_only_if_you_meant),
-        By::Here(guard) => match guard.check {
-            PersonCheck::Face => say!(t, it_takes_your_face_each_time),
-            PersonCheck::Finger => say!(t, it_takes_your_fingerprint_each_time),
-            PersonCheck::Passkey => say!(t, it_takes_your_passkey_each_time),
+        By::Here(guard) => match guard.way {
+            CheckWay::Face | CheckWay::Finger | CheckWay::Passcode => {
+                say!(t, it_checks_that_its_you)
+            }
+            CheckWay::Passkey => say!(t, it_takes_your_passkey_each_time),
         },
         By::Elsewhere(keys) => {
             let keys: Vec<String> = keys.iter().map(|key| clip(key)).collect();
@@ -660,6 +700,7 @@ impl Removed {
             refuse: None,
             verb,
             danger: true,
+            ways: Vec::new(),
         }
     }
 }
@@ -687,6 +728,7 @@ pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> InEach<Card> {
             refuse: Some(say!(t, dont_allow)),
             verb: say!(t, allow),
             danger: false,
+            ways: Vec::new(),
         }
     })
 }
@@ -814,6 +856,7 @@ pub fn opening(asking: &str, kept_by: &str, what: &str) -> InEach<Card> {
             refuse: None,
             verb: say!(t, open),
             danger: false,
+            ways: Vec::new(),
         }
     })
 }
@@ -902,6 +945,7 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], by: &By, names: &Names) 
         refuse: None,
         verb: confirm(t, by),
         danger,
+        ways: Vec::new(),
     }
 }
 
@@ -1015,6 +1059,7 @@ pub fn allowing(
         refuse: None,
         verb: confirm(t, &By::TheSeat),
         danger: false,
+        ways: Vec::new(),
     })))
 }
 
@@ -1030,6 +1075,7 @@ pub fn outside_grant(session: &str, (name, what): (Phrase, Phrase)) -> InEach<Ca
         refuse: None,
         verb: say!(t, allow),
         danger: false,
+        ways: Vec::new(),
     })
 }
 

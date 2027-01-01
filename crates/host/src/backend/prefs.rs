@@ -229,6 +229,17 @@ pub fn save_debug(on: bool) -> Landing {
     edit_prefs(move |prefs| prefs["debug"] = serde_json::json!(on))
 }
 
+/// Whether this device asked its person, once, how it is to check them.
+pub fn has_asked_how_it_checks() -> bool {
+    read_prefs().unwrap_or_default()["asked_how_it_checks"]
+        .as_bool()
+        .unwrap_or(false)
+}
+
+pub fn asked_how_it_checks() -> Landing {
+    edit_prefs(|prefs| prefs["asked_how_it_checks"] = serde_json::json!(true))
+}
+
 pub fn load_haptics() -> Haptics {
     let prefs = read_prefs().unwrap_or_default();
     let first = Haptics::default();

@@ -1,8 +1,9 @@
 //! The consent card, the same on every device: what a yes does first, what follows from it, whose words those are,
 //! the facts, the exact values behind them, folded, then the no (Cancel, unless the card words it) and the verb, in the
-//! danger fill where it takes something away. The words scroll when they outgrow the room, with a bar that says so; the
-//! two buttons stay. Each shell docks it in its own dialog or sheet.
-use super::{Card, Fact};
+//! danger fill where it takes something away. A card with ways has a row for each in place of the verb. The words scroll
+//! when they outgrow the room, with a bar that says so; the two buttons stay. Each shell docks it in its own dialog or
+//! sheet.
+use super::{Answer, Card, Fact, Way};
 use crate::a11y::Control as _;
 use crate::fonts::{FAMILY_MONO, FAMILY_UI};
 use crate::haptics::Pressed as _;
@@ -310,8 +311,8 @@ impl RenderOnce for Yes {
     }
 }
 
-/// The card for `said`: Cancel answers no (`answer(false)`), the verb `approved`. Said in each language the app brings,
-/// it holds no network's words.
+/// The card for `said`: Cancel answers no and a way itself (`answer`), the verb `approved`. Said in each language the app
+/// brings, it holds no network's words.
 pub fn card(
     question: Question,
     said: &InEach<Card>,
@@ -319,8 +320,9 @@ pub fn card(
     palette: design::Palette,
     t: Tongue,
     approved: impl Fn(&mut App) + 'static,
-    answer: impl Fn(bool, &mut App) + 'static,
+    answer: impl Fn(Answer, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let answer = Rc::new(answer);
     let (said, t) = (said.said(t).clone(), t.asking());
     let sizes = Sizes::of(hand);
     let inset = px(sizes.inset as f32);
@@ -365,8 +367,19 @@ pub fn card(
         &sizes,
         palette,
         None,
-        move |_, _, cx| answer(false, cx),
+        {
+            let answer = answer.clone();
+            move |_, _, cx| answer(Answer::No, cx)
+        },
     );
+    let picks = !said.ways.is_empty();
+    let ways = (said.ways.into_iter().enumerate()).map(|(at, way)| {
+        let answer = answer.clone();
+        way_row(at, way, &sizes, palette, move |cx| {
+            answer(Answer::Way(at), cx)
+        })
+    });
+    let ways = div().flex().flex_col().children(ways);
     let ground = match said.danger {
         true => palette.danger,
         false => palette.primary,
@@ -385,6 +398,8 @@ pub fn card(
         .gap(px(design::spacing::SM as f32))
         .p(inset);
     buttons = match (sizes.stacked, sizes.spread) {
+        (_, true) if picks => buttons.child(cancel.flex_1()),
+        (_, false) if picks => buttons.justify_end().child(cancel),
         (true, _) => buttons.flex_col().child(verb).child(cancel),
         (false, true) => buttons
             .child(cancel.w(relative(1. / 3.)).flex_none())
@@ -406,7 +421,8 @@ pub fn card(
                 .px(inset)
                 .when(!sizes.spread, |said| said.pt(inset))
                 .child(words)
-                .child(div().flex().flex_col().children(facts).children(exact)),
+                .child(div().flex().flex_col().children(facts).children(exact))
+                .when(picks, |said| said.child(ways)),
         ))
         .child(buttons)
 }
@@ -419,6 +435,60 @@ fn face(set: Set, weight: f64, mono: bool) -> Div {
         })
         .font_weight(FontWeight(weight as f32))
         .set_in(set)
+}
+
+/// A way to go on, and what comes of it.
+fn way_row(
+    at: usize,
+    way: Way,
+    sizes: &Sizes,
+    palette: design::Palette,
+    run: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    let sign = |path: &'static str, size: f64| {
+        svg()
+            .path(path)
+            .flex_none()
+            .size(px(size as f32))
+            .text_color(color(palette.muted))
+    };
+    let Way { icon, name, about } = way;
+    let about = about.map(|about| {
+        face(sizes.small, design::weight::REGULAR, false)
+            .text_color(color(palette.muted))
+            .child(about)
+    });
+    let row = div()
+        .id(("consent-way", at))
+        .control(Role::Button, name.clone())
+        .min_h(px(sizes.button as f32))
+        .py(px(design::spacing::LG as f32))
+        .flex()
+        .items_center()
+        .gap(px(design::spacing::LG as f32))
+        .border_t_1()
+        .border_color(color(palette.border))
+        .cursor_pointer()
+        .on_press(move |_, _, cx| {
+            cx.stop_propagation();
+            run(cx)
+        })
+        .child(sign(icon, sizes.body.line.unwrap_or(sizes.body.size)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    face(sizes.body, design::weight::MEDIUM, false)
+                        .text_color(color(palette.foreground))
+                        .child(name),
+                )
+                .children(about),
+        )
+        .child(sign("icons/chevron-right.svg", sizes.body.size));
+    crate::a11y::keyboard(row, color(palette.foreground))
 }
 
 /// A fact, read as one: its value next to its label.

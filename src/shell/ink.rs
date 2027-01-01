@@ -822,7 +822,7 @@ pub(super) fn check_mark(on: bool, ink: &Ink) -> Div {
         .when(on, |mark| mark.bg(ink.ink))
 }
 
-fn track(on: bool, ink: &Ink) -> Div {
+pub(super) fn track(on: bool, ink: &Ink) -> Div {
     div()
         .w(px(36.))
         .h(px(20.))

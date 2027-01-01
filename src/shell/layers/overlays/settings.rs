@@ -18,12 +18,14 @@ use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod checking;
 mod halo;
 mod networks;
 mod node;
 mod shortcuts;
 mod spotlight;
 mod text_size;
+pub(super) use checking::Checking;
 pub(super) use shortcuts::Listening;
 
 type Pick = Rc<dyn Fn(&mut App)>;
@@ -175,6 +177,7 @@ impl OverlayLayer {
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
             SettingsPage::Spotlight => self.spotlight_page(&ink, cx),
             SettingsPage::Shortcuts => self.shortcuts_page(&ink, cx),
+            SettingsPage::Check => self.check_page(&ink, cx),
             SettingsPage::Networks => self.networks_page(&ink, cx),
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Updates => self.updates_page(&ink, cx),

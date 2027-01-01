@@ -8,6 +8,7 @@
 use super::{Session, SessionState, Windows};
 use ducktape_host::backend::{NetworkPlace, SpotlightFrom};
 use ducktape_host::locale::Phrase;
+use ducktape_host::runtime::pages;
 use gpui_kit::{App, Context, Entity, Subscription};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +108,8 @@ pub(crate) enum SettingsPage {
     #[cfg(not(target_arch = "wasm32"))]
     Sessions,
     Devices,
+    /// How this computer checks that it is its person.
+    Check,
     About,
 }
 
@@ -120,6 +123,7 @@ impl SettingsPage {
         Self::Updates,
         #[cfg(not(target_arch = "wasm32"))]
         Self::Sessions,
+        Self::Check,
         Self::Devices,
         Self::Networks,
         Self::About,
@@ -127,8 +131,11 @@ impl SettingsPage {
 
     /// The pages this app offers.
     pub(crate) fn every() -> impl Iterator<Item = Self> {
-        let keeps_networks = ducktape_host::session::keeps_networks();
-        (Self::EVERY.iter().copied()).filter(move |page| keeps_networks | (*page != Self::Networks))
+        (Self::EVERY.iter().copied()).filter(|page| match page {
+            Self::Networks => ducktape_host::session::keeps_networks(),
+            Self::Check => pages::check().is_some(),
+            _ => true,
+        })
     }
 
     pub(crate) fn slug(self) -> &'static str {
@@ -138,6 +145,7 @@ impl SettingsPage {
             Self::Spotlight => "spotlight",
             Self::Shortcuts => "shortcuts",
             Self::Devices => "devices",
+            Self::Check => pages::CHECK.key,
             Self::Networks => "networks",
             Self::Updates => "updates",
             #[cfg(not(target_arch = "wasm32"))]
@@ -158,6 +166,7 @@ impl SettingsPage {
             Self::Spotlight => crate::sentences::spotlight,
             Self::Shortcuts => crate::sentences::shortcuts,
             Self::Devices => crate::sentences::camera_and_mic,
+            Self::Check => pages::CHECK.name,
             Self::Networks => crate::sentences::networks,
             Self::Updates => crate::sentences::updates,
             #[cfg(not(target_arch = "wasm32"))]
@@ -173,6 +182,7 @@ impl SettingsPage {
             Self::Spotlight => crate::sentences::how_what_is_found_is,
             Self::Shortcuts => crate::sentences::keys,
             Self::Devices => crate::sentences::programs_you_allowed,
+            Self::Check => pages::CHECK.beside,
             Self::Networks => crate::sentences::add_leave_order,
             Self::Updates => crate::sentences::version_channel,
             #[cfg(not(target_arch = "wasm32"))]

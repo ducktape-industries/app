@@ -236,12 +236,13 @@ pub use prefs::hold_pictures_in;
 #[cfg(any(test, feature = "test-support"))]
 pub use prefs::prefs_reads;
 pub use prefs::{
-    Appearance, Layout, device_view_bytes, edit_prefs, layouts, load_appearance, load_debug,
-    load_intro_waits, load_launcher_shortcut, load_layout, load_login_asked, load_motion,
-    load_open_groups, load_sidebar_width, load_text_size, load_view_bytes, memory_bounds,
-    read_prefs, save_appearance, save_debug, save_group_open, save_intro_passed,
-    save_launcher_shortcut, save_layout, save_login_asked, save_motion, save_sidebar_width,
-    save_text_size, save_view_bytes, seat_views_in, view_bytes,
+    Appearance, Layout, asked_how_it_checks, device_view_bytes, edit_prefs,
+    has_asked_how_it_checks, layouts, load_appearance, load_debug, load_intro_waits,
+    load_launcher_shortcut, load_layout, load_login_asked, load_motion, load_open_groups,
+    load_sidebar_width, load_text_size, load_view_bytes, memory_bounds, read_prefs,
+    save_appearance, save_debug, save_group_open, save_intro_passed, save_launcher_shortcut,
+    save_layout, save_login_asked, save_motion, save_sidebar_width, save_text_size,
+    save_view_bytes, seat_views_in, view_bytes,
 };
 pub use prefs::{load_haptics, load_openh264, save_haptics, save_openh264};
 pub use session::{

@@ -144,6 +144,7 @@ mod tests {
             Address::Settings(Some(SettingsPage::Spotlight)),
             Address::Settings(Some(SettingsPage::Shortcuts)),
             Address::Settings(Some(SettingsPage::Devices)),
+            Address::Settings(Some(SettingsPage::Check)),
             Address::Settings(Some(SettingsPage::Networks)),
             Address::Settings(Some(SettingsPage::Updates)),
             Address::Settings(Some(SettingsPage::Sessions)),

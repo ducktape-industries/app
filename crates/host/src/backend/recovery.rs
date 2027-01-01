@@ -228,9 +228,9 @@ impl Unadded {
 
 impl From<Unsigned> for Unadded {
     fn from(unsigned: Unsigned) -> Self {
-        match unsigned {
-            Unsigned::No(said) => Self::Never(said),
-            Unsigned::NotNow(said) => Self::ForAPress(said),
+        match unsigned.is_no() {
+            true => Self::Never(unsigned.said()),
+            false => Self::ForAPress(unsigned.said()),
         }
     }
 }
@@ -397,8 +397,9 @@ async fn settle(
                     )));
                 }
                 By::Here(guard) => {
-                    let guard = guard.checked(&phrase!(add_your_recovery_words)).await?;
-                    let added = add_guarding(client, seat, account, adds, &*guard).await;
+                    let why = phrase!(add_your_recovery_words);
+                    let signer = guard.checked(&why, guard::ANEW).await?;
+                    let added = add_guarding(client, seat, account, adds, &*signer).await;
                     added.map_err(Unadded::once_asked)?;
                 }
                 By::Elsewhere(keys) => return Err(Unadded::Never(guard::elsewhere(&keys))),
@@ -600,7 +601,7 @@ pub async fn join_with_recovery_key(
     }
     let approves = async {
         let signs = guard::is_one(client, seat, account, &recovery.public_key()).await?;
-        match signs && guard::check().await.is_some() {
+        match signs && guard::checks().await {
             true => guard::join_by(client, seat, account, recovery).await,
             false => Ok(()),
         }

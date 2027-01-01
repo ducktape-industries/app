@@ -110,6 +110,17 @@ async fn act(
     })
 }
 
+/// Whether each act answers a request, whatever else it sends with the answer: Approve sends the op that was asked for
+/// and, behind it, that it ran. Those requests wait in Approvals on every device of the person's, so any of them goes on
+/// there; what nobody asked for waits nowhere.
+fn each_answers(steps: &[Step], approvals: &str) -> bool {
+    let acts = steps.last().map_or(0, |step| step.act + 1);
+    (0..acts).all(|act| {
+        let mut own = steps.iter().filter(|step| step.act == act);
+        own.any(|step| step.signing.target == approvals)
+    })
+}
+
 fn bulk_of(steps: Vec<methods::BulkStep>) -> methods::Call {
     let bulk = abi::bulk::Bulk {
         steps: steps.into_iter().map(step_of).collect(),
@@ -285,7 +296,15 @@ impl Asked {
             .collect();
         let card = consent::bulk(&first, &shown, &by, &names);
         asker.show(card).await?;
-        let signer = asking::checked(&by, &first, &names).await?;
+        let approvals = asking::approvals(node);
+        let asks = asking::Counted {
+            own,
+            names: &names,
+            changes_keys: (steps.iter()).any(|step| step.signing.changes_keys()),
+            can_go_elsewhere: approvals.is_some_and(|approvals| each_answers(&steps, &approvals)),
+        };
+        let signer = asking::checked(&asker, &by, asks).await?;
+        let signer = signer.ok_or_else(asking::goes_on_elsewhere)?;
         Ok((acts_of(steps), signer))
     }
 }

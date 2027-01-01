@@ -1,8 +1,8 @@
 //! What counts, from the view that asks for it to the frame that goes out: who is checked, when, and whose key signs.
 use super::*;
 use crate::backend::guard::{self, Whose};
-use crate::contract::Unchecked;
 use crate::contract::testing::TestPerson;
+use crate::contract::{CheckChosen, CheckWay, Unchecked};
 use crate::runtime::kernel::describe::tests::{
     HI, NOTHING, asking, list_marking, saying, serving_sections,
 };
@@ -96,7 +96,7 @@ impl Stand {
     /// Ada's device, whose security chip checks her face, on a network of its own: her account's guards are `others`
     /// and, where it is one, this device's.
     fn new(chain: &str, is_a_guard: bool, others: &[&str]) -> Self {
-        let person = TestPerson::checked_by(PersonCheck::Face);
+        let person = TestPerson::checked_by(CheckWay::Face);
         let chain = format!("checked-{chain}-0a1b2c3d");
         let mut guards: Vec<Key> = (others.iter().enumerate())
             .map(|(at, label)| Key {
@@ -233,8 +233,15 @@ fn op_to(target: &str, byte: u8) -> methods::Call {
 fn this_guard(chain: &str) -> Vec<u8> {
     let name = format!("host-secret:guard:checked-{chain}-0a1b2c3d:{ACCOUNT}");
     let kept = crate::contract::testing::secrets_kept();
-    let key: crate::contract::PersonKey = abi::decode(&kept[&name]).unwrap();
-    key.public
+    let keys: Vec<crate::contract::PersonKey> = abi::decode(&kept[&name]).unwrap();
+    keys.last().unwrap().public.clone()
+}
+
+/// The card where the chip did not find its person, and the ways on it.
+fn other_ways() -> (u64, Vec<String>) {
+    let (ask, card) = asked();
+    let ways = card.ways.iter().map(|way| way.name.to_string());
+    (ask, ways.collect())
 }
 
 #[test]
@@ -284,6 +291,9 @@ fn nothing_is_signed_for_somebody_else() {
         stand.submits(id, COUNTS);
         let (ask, _) = asked();
         assert!(!consent::answer(ask, true));
+        let (ask, ways) = other_ways();
+        assert_eq!(ways[0], "Enter the iPhone passcode");
+        assert!(!consent::answer(ask, false));
         let told = Some(refusal::NO_CHECK.to_owned());
         assert_eq!(outcome(&mut stand.view), (id, told));
         assert!(stand.holds_nothing());
@@ -294,6 +304,116 @@ fn nothing_is_signed_for_somebody_else() {
     let refused = Some(refusal::CONSENT_REFUSED.to_owned());
     assert_eq!(outcome(&mut stand.view), (4, refused));
     assert_eq!(stand.person.asked().len(), 3, "a no asks for no face");
+}
+
+#[test]
+fn a_face_that_is_not_known_goes_on_by_the_passcode_to_the_same_op() {
+    let mut stand = Stand::new("passcode", true, &[]);
+    stand.person.ends_first([Err(Unchecked::Refused)]);
+    stand.submits(1, COUNTS);
+    let (ask, _) = asked();
+    assert!(!consent::answer(ask, true));
+    let (ask, ways) = other_ways();
+    assert_eq!(ways, ["Enter the iPhone passcode", "Try Face ID again"]);
+    assert!(!consent::answer(ask, consent::Answer::Way(0)));
+    let signers = stand.goes_out(1, |_| applied(Vec::new()));
+    assert_eq!(signers, [this_guard("passcode")]);
+    let by_passcode = (stand.person.questions().iter())
+        .map(|asked| asked.by_passcode)
+        .collect::<Vec<_>>();
+    assert_eq!(by_passcode, [false, true]);
+}
+
+#[test]
+fn a_face_that_is_not_known_hands_the_op_to_another_device() {
+    let mut stand = Stand::new("hands-on", true, &["MacBook Pro", "Recovery key"]);
+    let roles = abi::Roles::from_iter([(abi::role::APPROVALS, APPROVALS)]);
+    own_network().roster.bind(Some(roles));
+    stand.person.ends(Err(Unchecked::Refused));
+    stand.submits(1, COUNTS);
+    let (ask, _) = asked();
+    assert!(!consent::answer(ask, true));
+    let (ask, ways) = other_ways();
+    assert_eq!(ways[2..], ["Approve on MacBook Pro"]);
+    assert!(!consent::answer(ask, consent::Answer::Way(2)));
+    let write = stand.next_write();
+    assert_eq!(write.call.target, APPROVALS);
+    let landed = methods::Submitted::Applied {
+        frame: [0; 32],
+        until: 9,
+        output: Vec::new(),
+    };
+    let told = write.answer.unwrap().send(Ok(wire::encode(&landed)));
+    assert!(told.is_ok());
+    let waits_there = Some(refusal::ASKED_ELSEWHERE.to_owned());
+    assert_eq!(outcome(&mut stand.view), (1, waits_there));
+    own_network().roster.bind(None);
+}
+
+#[test]
+fn one_check_stands_for_the_next_op_whose_card_still_comes_first() {
+    let mut stand = Stand::new("stands", true, &[]);
+    for id in [1, 2] {
+        stand.submits(id, COUNTS);
+        let (ask, _) = asked();
+        assert!(!consent::answer(ask, true));
+        let signers = stand.goes_out(1, |_| applied(Vec::new()));
+        assert_eq!(signers, [this_guard("stands")]);
+        assert_eq!(outcome(&mut stand.view), (id, None));
+    }
+    assert_eq!(stand.person.asked().len(), 1);
+    assert_eq!(stand.person.questions()[0].stands, guard::STANDS);
+}
+
+#[test]
+fn a_key_from_before_the_passcode_signs_still_and_asks_for_a_face_alone() {
+    let mut stand = Stand::new("before", true, &[]);
+    let name = format!("host-secret:guard:checked-before-0a1b2c3d:{ACCOUNT}");
+    let guard = this_guard("before");
+    let before = abi::encode(&(abi::Scheme::Ed25519, guard.clone(), guard.clone()));
+    waited(crate::secrets::keep(&name, Some(before))).unwrap();
+    stand.person.ends_first([Err(Unchecked::Refused)]);
+    stand.submits(1, COUNTS);
+    let (ask, _) = asked();
+    assert!(!consent::answer(ask, true));
+    let (ask, ways) = other_ways();
+    assert_eq!(
+        ways,
+        ["Try Face ID again"],
+        "the passcode opens no such key"
+    );
+    assert!(!consent::answer(ask, consent::Answer::Way(0)));
+    assert_eq!(stand.goes_out(1, |_| applied(Vec::new())), [guard]);
+}
+
+#[test]
+fn a_key_of_the_other_kind_takes_its_place_beside_the_one_that_signs() {
+    let mut stand = Stand::new("swap", true, &[]);
+    let before = this_guard("swap");
+    stand.person.chose(CheckChosen {
+        way: CheckWay::Face,
+        passcode_approves: false,
+        at_open: Some(true),
+    });
+    press(&mut stand.view);
+    stand.asks::<methods::NewGuard>(1, &Vec::new());
+    assert_eq!(outcome(&mut stand.view), (1, None));
+    let after = this_guard("swap");
+    assert_ne!(before, after);
+    let whose = Whose {
+        chain: "checked-swap-0a1b2c3d",
+        account: ACCOUNT,
+    };
+    let here = waited(guard::here(Some(whose)));
+    let keys: Vec<_> = (here.keys.into_iter())
+        .map(|own| (own.key, own.by_passcode))
+        .collect();
+    assert_eq!(keys, [(before.clone(), true), (after, false)]);
+    stand.submits(3, COUNTS);
+    let (ask, _) = asked();
+    assert!(!consent::answer(ask, true));
+    let signers = stand.goes_out(1, |_| applied(Vec::new()));
+    assert_eq!(signers, [before], "the account knows the one before alone");
 }
 
 #[test]
@@ -327,7 +447,7 @@ fn a_face_enrolled_while_the_app_was_away_is_told_once_as_its_person_is_back() {
     stand.asks::<methods::WatchGuard>(1, &());
     assert_eq!(stand.heard(1), [(1, here(None))]);
     guard::look_again();
-    stand.person.enrolls(Some(PersonCheck::Face));
+    stand.person.enrolls(Some(CheckWay::Face));
     guard::look_again();
     assert_eq!(stand.heard(1), [(1, here(Some(PersonCheck::Face)))]);
 }
@@ -442,6 +562,46 @@ fn a_bulk_with_one_step_that_counts_is_signed_by_the_guard() {
     assert_eq!(signers, [this_guard("bulk")]);
 }
 
+/// Approve sends the answer and, behind it, that what was asked for ran.
+#[test]
+fn an_answer_to_a_request_goes_on_where_the_request_waits_too() {
+    let mut stand = Stand::new("answers", true, &["MacBook Pro"]);
+    let roles = abi::Roles::from_iter([(abi::role::APPROVALS, COUNTS)]);
+    own_network().roster.bind(Some(roles));
+    stand.person.ends(Err(Unchecked::Refused));
+    let act = |targets: &[&str]| -> Vec<methods::BulkStep> {
+        let calls = targets.iter().map(|target| op_to(target, 1));
+        let steps = calls.map(|call| methods::BulkStep {
+            target: call.target,
+            body: call.body,
+            fills: Vec::new(),
+        });
+        steps.collect()
+    };
+    let here = ["Enter the iPhone passcode", "Try Face ID again"];
+
+    press(&mut stand.view);
+    stand.asks::<methods::OpBulk>(1, &act(&[COUNTS, PLAIN]));
+    let (ask, _) = asked();
+    assert!(!consent::answer(ask, true));
+    let (ask, ways) = other_ways();
+    assert_eq!(ways, [&here[..], &["Approve on MacBook Pro"]].concat());
+    assert!(!consent::answer(ask, consent::Answer::Way(2)));
+    let waits_there = Some(refusal::ASKED_ELSEWHERE.to_owned());
+    assert_eq!(outcome(&mut stand.view), (1, waits_there));
+
+    press(&mut stand.view);
+    let and_one_more = vec![act(&[COUNTS, PLAIN]), act(&[PLAIN])];
+    stand.asks::<methods::OpSubmitEach>(2, &and_one_more);
+    let (ask, _) = asked();
+    assert!(!consent::answer(ask, true));
+    let (ask, ways) = other_ways();
+    assert_eq!(ways, here, "nobody was asked for the other one");
+    assert!(!consent::answer(ask, false));
+    assert!(stand.holds_nothing());
+    own_network().roster.bind(None);
+}
+
 /// A farewell goes once the view is gone, when nobody is there to be checked.
 #[test]
 fn a_farewell_that_counts_is_refused_as_it_is_left() {
@@ -479,7 +639,11 @@ fn this_device_makes_its_guard_at_a_press_that_still_stands_for_the_op_that_name
         panic!("no guard is added")
     };
     assert_eq!(named, beside);
-    assert!(label.is_some_and(|label| label.ends_with(" (Face ID)")));
+    assert_eq!(
+        label.as_deref(),
+        Some("iPhone"),
+        "the passcode opens it too"
+    );
     let admission = identity::Admission {
         network: b"checked".to_vec(),
         scheme,
@@ -495,6 +659,7 @@ fn this_device_makes_its_guard_at_a_press_that_still_stands_for_the_op_that_name
     let again = stand.view.activation.as_ref();
     assert!(again.is_some_and(|press| press.fresh()));
     stand.person.ends(Err(Unchecked::Refused));
+    press(&mut stand.view);
     stand.asks::<methods::NewGuard>(3, &beside);
     let refused = Some(refusal::NO_CHECK.to_owned());
     assert_eq!(outcome(&mut stand.view), (3, refused));

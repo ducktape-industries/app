@@ -76,43 +76,52 @@ the store make a key or delete one; anything else refuses that one ask, changes 
   both, and for good in a process started before that unlock: `true` there still counts, and `false` is settled by
   reading the preferences file itself.
 
-**The key that signs only for its person** is another one (`ios/PersonKeys.swift`): the Secure Enclave makes it, an
-ML-DSA-65 key from iOS 26 on and a P-256 one before, and signs with it once Face ID or Touch ID passed, never by the
-passcode. What the Enclave gives to read it from again, which is of no use anywhere else, is one of the app's secrets, by
-network and account, and goes with them. A face or a finger enrolled later ends the key, and the phone finds that out as
-it next signs: the key has ended where another one made on the spot signs after the same check and it does not. Any other
-failure leaves it kept. A Mac's app has the same file in its bundle's library (`packaging/widgets/project.yml`, Shelf), and
-`ARCHITECTURE.md`, What only its person may sign, says what such a key is for.
+**The keys that sign only for their person** are others (`ios/PersonKeys.swift`): the Secure Enclave makes them, ML-DSA-65
+keys from iOS 26 on and P-256 ones before, and signs with one once Face ID, Touch ID or the phone's passcode passed. What
+opens a key is set in the Enclave as it is made, so there are two kinds: one the passcode opens too, and one only a face or
+a finger enrolled by then opens, for a person who turned *Approve with the passcode, too* off. What the Enclave gives to
+read a key from again, which is of no use anywhere else, is one of the app's secrets, by network and account, and goes with
+them. A face or a finger enrolled later ends a key of the second kind, and the phone finds that out as it next signs: the
+key has ended where another one made on the spot signs after the same check and it does not. Any other failure leaves it
+kept. The same file holds what the person chose (`Choice`), since the lock asks before Rust runs, and the last check they
+passed, which answers for five minutes so that nobody is asked twice for one thing. A Mac's app has the same file in its
+bundle's library (`packaging/widgets/project.yml`, Shelf), and `ARCHITECTURE.md`, What only its person may sign, says what
+such a key is for.
 
 ## The lock
 
 Once this phone holds a device key, Ducktape opens for the phone's owner alone (`ios/Lock.swift`). The lock closes as iOS
-starts the app and each time the app leaves the front, and iOS asks for a face, a finger or the phone's passcode
-(`deviceOwnerAuthentication`) as it comes back. It is on unless somebody turned it off in Settings, which asks the owner too.
+starts the app and each time the app leaves the front, and iOS asks for its owner as it comes back after more than five
+minutes, by the way they chose: a face or a finger with the phone's passcode behind it, or the passcode straight away. It is
+on unless somebody turned it off, and whom iOS found here once is asked for before that.
 
 - **What it is.** A window of the launcher's own over all of the app, so whoever holds an unlocked phone sees nothing of
   Ducktape, presses nothing in it and types nothing into it. It stands before iOS takes the picture the app switcher
   shows. Opened from Ducktape itself, the switcher has no picture and shows the app as it stands, so the same window veils
   an app that is only inactive: it takes no keys then, asks nothing and goes as the app is active again. It stays down
-  where the app itself has iOS ask for the person, to turn the lock off or to sign with the key above, since the screen
-  says what they are asked about; the switcher shows that screen until the app goes behind. It is no lock on the device
-  key: the app signs a reply on a notice, a press on a widget and an answered call with no screen, and those
-  would wait for the owner to open the app.
+  where the app itself has iOS ask for the person, to sign with the key above or to change how they are checked, since
+  the screen says what they are asked about; the switcher shows that screen until the app goes behind. It is no lock on the
+  device key: the app signs a reply on a notice, a press on a widget and an answered call with no screen, and those would
+  wait for the owner to open the app.
 - **What goes on beneath.** Everything: a link, a notice or a call that opens the app loads there and shows once it is
   unlocked. Nobody sees it meanwhile, so no program counts as in front and a message that loads there stays unread. The key
   window is the lock's while it is closed, so whatever the launcher, gpui or the views' page puts in a window goes in one at
   the normal level (`UIWindow.ofTheApp`), and the launcher's swipes and pinch go on such a one alone (`isOfTheApp`).
 - **When it asks.** At a return to the front and at nothing else: a pulled-down notice, Control Center, the switcher, a
   sheet of the phone's own and iOS's question itself only make the app inactive. Refused or cancelled, it asks again at a
-  press on Unlock.
+  press: one button opens with the passcode, the other looks at the face or the finger again.
 - **Who is never locked out.** A new face, or one Ducktape may not ask for, falls back to the passcode, which is iOS's
-  doing. A phone with no passcode has nobody to tell apart: it opens, and Settings says so.
+  doing. A phone with no passcode has nobody to tell apart: it opens, and the page below says so.
 
-Rust draws the row in Settings (`crates/phone/src/shell/lock.rs`) from what the launcher tells it, and keeps nothing of it.
+All of it is chosen on one page of the app's own, which a row in Settings leads to and which opens once by itself
+(`crates/phone/src/shell/check.rs`, `lock.rs`): what it says is the same on every device (`session::checks` in
+`crates/host`). Of the lock Rust is told only whether it covers the app.
+
 iOS tells no app of its own Require Face ID, so whoever turns both on is asked twice.
 
 Verify it on a simulator with Face ID enrolled (Features › Face ID), whose Matching Face and Non-matching Face answer
-iOS's question. Walk it with a page, a sheet and the keyboard open, since those stand over gpui's own view.
+iOS's question. A simulator has no passcode to ask for and no Enclave that checks anybody, so what comes of the passcode is
+seen on a phone alone. Walk it with a page, a sheet and the keyboard open, since those stand over gpui's own view.
 
 ## The launcher's own words
 

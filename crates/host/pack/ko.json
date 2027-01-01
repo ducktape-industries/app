@@ -1,4 +1,8 @@
 {
+  "a_request_comes_there": [
+    "A request comes up there.",
+    "그 기기에 요청이 뜹니다."
+  ],
   "account": [
     "Account",
     "계정"
@@ -34,6 +38,14 @@
   "allow": [
     "Allow",
     "허용"
+  ],
+  "allow_on_another_device": [
+    "Allow on another device",
+    "다른 기기에서 허용"
+  ],
+  "allow_on_device": [
+    "Allow on {device}",
+    "{device}에서 허용"
   ],
   "also": [
     "Also",
@@ -111,6 +123,34 @@
     "The app stopped looking after its nodes.",
     "앱에서 노드 관리를 중단했습니다."
   ],
+  "approve_here_too": [
+    "Approve on this {device}, too?",
+    "이 {device}에서도 승인할까요?"
+  ],
+  "approve_it_there": [
+    "Approve the request there. After that you can approve on this device too.",
+    "그 기기에서 요청을 승인하면 이 기기에서도 승인할 수 있습니다."
+  ],
+  "approve_it_with_one_of_these": [
+    "Approve it with one of these. After that you can approve on this device too.",
+    "아래 기기 중 하나에서 승인하면 이 기기에서도 승인할 수 있습니다."
+  ],
+  "approve_on_another_device": [
+    "Approve on another device",
+    "다른 기기에서 승인"
+  ],
+  "approve_on_device": [
+    "Approve on {device}",
+    "{device}에서 승인"
+  ],
+  "approve_with_the_passcode_too": [
+    "Approve with the passcode, too",
+    "암호로도 승인"
+  ],
+  "approve_with_the_password_too": [
+    "Approve with the password, too",
+    "암호로도 승인"
+  ],
   "apr": [
     "Apr",
     "4월"
@@ -118,6 +158,14 @@
   "artifact": [
     "Artifact",
     "아티팩트"
+  ],
+  "as_you_approve": [
+    "When you approve",
+    "승인할 때"
+  ],
+  "as_you_open_ducktape": [
+    "When you open Ducktape",
+    "Ducktape를 열 때"
   ],
   "ask_on_another_device": [
     "Ask on another device",
@@ -227,6 +275,10 @@
     "by tomorrow then",
     "그럼 내일까지"
   ],
+  "by_what_and_when": [
+    "By Face ID, Touch ID or the passcode, or not at all, and when.",
+    "Face ID, Touch ID, 암호 중 무엇으로 확인할지, 언제 확인할지 정합니다."
+  ],
   "bytes_app_cannot_read": [
     "{count, plural, one {# byte} other {# bytes}} the app cannot read",
     "앱이 읽을 수 없는 {count}바이트"
@@ -238,6 +290,10 @@
   "call_did_not_start_error": [
     "the call did not start: {error}",
     "통화를 시작하지 못했습니다: {error}"
+  ],
+  "calls_and_replies_ask_nobody": [
+    "Answering a call or replying from the lock screen doesn’t ask.",
+    "잠금 화면에서 전화를 받거나 답장할 때는 묻지 않습니다."
   ],
   "camera": [
     "Camera",
@@ -279,9 +335,29 @@
     "the change ended unanswered",
     "변경 요청에 응답이 없었습니다"
   ],
+  "change_how_ducktape_checks_its_you": [
+    "change how Ducktape checks that it’s you",
+    "Ducktape 본인 확인 방법 변경"
+  ],
   "chat_documents_code_and_tasks": [
     "Chat, documents, code and tasks on one network. Humans and agents work in the same place.",
     "사람과 에이전트가 한 네트워크에서 대화하고 문서와 코드, 할 일을 공유합니다."
+  ],
+  "check_another_way": [
+    "Check another way",
+    "다른 방법으로 확인"
+  ],
+  "check_as_i_approve": [
+    "Check as I approve",
+    "승인할 때도 확인"
+  ],
+  "check_as_you_approve_too": [
+    "Check as you approve, too?",
+    "승인할 때도 확인할까요?"
+  ],
+  "check_its_you": [
+    "Check it’s you",
+    "본인 확인"
   ],
   "check_word_number_again": [
     "Check word {number} again.",
@@ -331,9 +407,17 @@
     "Confirm with Face ID",
     "Face ID로 확인"
   ],
+  "confirm_with_the_passcode": [
+    "Confirm with the {passcode}",
+    "{passcode}로 확인"
+  ],
   "confirm_with_touch_id": [
     "Confirm with Touch ID",
     "Touch ID로 확인"
+  ],
+  "continue_on": [
+    "Continue",
+    "계속"
   ],
   "copied": [
     "Copied",
@@ -395,6 +479,14 @@
     "This {here} drops the nodes and notification choices it keeps for {name}. The network, your account on it and this {here}'s key stay, so you can join again with its link or the address of any of its nodes.",
     "이 {here}에 저장된 {name} 네트워크의 노드와 알림 설정을 삭제합니다. 네트워크와 계정, 이 {here}의 키는 유지됩니다. 네트워크 링크나 노드 주소로 언제든 다시 참여할 수 있습니다."
   ],
+  "device_in_text": [
+    "device",
+    "기기"
+  ],
+  "device_index": [
+    "Device {index}",
+    "기기 {index}"
+  ],
   "device_leaves_and_drops": [
     "This {here} leaves {name} and drops its nodes and notification choices. The network, your account on it and this {here}'s key stay, so you can join again with its link or the address of any of its nodes.",
     "이 {here}에서 {name} 네트워크를 나가고 저장된 노드와 알림 설정을 삭제합니다. 네트워크와 계정, 이 {here}의 키는 유지됩니다. 네트워크 링크나 노드 주소로 언제든 다시 참여할 수 있습니다."
@@ -455,6 +547,10 @@
     "Engine (yours)",
     "엔진 (여러분 것)"
   ],
+  "enter_the_passcode": [
+    "Enter the {passcode}",
+    "{passcode} 입력"
+  ],
   "every_wall_between_tools_is": [
     "Every wall between tools is context an agent never sees.",
     "도구가 나뉘면 에이전트는 일의 맥락을 놓칩니다."
@@ -468,8 +564,8 @@
     "바깥 SVG 경로는 표시하지 않습니다"
   ],
   "faces_or_fingers_here_changed": [
-    "The faces or fingerprints on this device changed, so it signs for you no more. Turn it on again in Settings, under Approvals.",
-    "등록된 얼굴이나 지문이 바뀌어 이 기기에서 더 이상 승인할 수 없습니다. 설정 › 승인에서 다시 켜세요."
+    "The faces or fingerprints on this device changed, so it approves for you no more. Turn it on again in Settings, under Check it’s you.",
+    "등록된 얼굴이나 지문이 바뀌어 이 기기에서 더 이상 승인할 수 없습니다. 설정 › 본인 확인에서 다시 켜세요."
   ],
   "failed": [
     "Failed",
@@ -503,6 +599,10 @@
     "Getting the newest node: {percent}%.",
     "최신 노드를 받는 중: {percent}%."
   ],
+  "give_it_a_passcode_first": [
+    "This {device} has no passcode, so it can’t check that it’s you. Make one in the {device}’s settings, and you can choose it here.",
+    "이 {device}에는 암호가 없어서 본인 확인을 할 수 없습니다. {device} 설정에서 암호를 만들면 여기서 고를 수 있습니다."
+  ],
   "grab_it_and_turn_it": [
     "(grab it and turn it)",
     "(잡고 돌려 보세요)"
@@ -522,6 +622,10 @@
   "host_image_resource_unavailable": [
     "Host image resource unavailable",
     "이미지를 불러올 수 없습니다"
+  ],
+  "how_should_it_check": [
+    "How should Ducktape check that it’s you?",
+    "본인 확인을 어떻게 할까요?"
   ],
   "human_and_agent_in_print": [
     "HUMAN+AGENT",
@@ -558,6 +662,18 @@
   "it_can_no_longer_sign": [
     "It can no longer sign as you.",
     "이 키로는 더 이상 내 계정으로 서명할 수 없습니다."
+  ],
+  "it_checks_as_you_open_and_approve": [
+    "It checks when you open Ducktape and when you approve.",
+    "Ducktape를 열 때와 승인할 때 확인합니다."
+  ],
+  "it_checks_that_its_you": [
+    "It checks that it’s you, so nobody else can do it as you.",
+    "본인인지 확인하므로 다른 사람이 대신 승인할 수 없습니다."
+  ],
+  "it_checks_you_there_too": [
+    "It checks that it’s you there, too, before you approve. Until you approve this, you approve on the devices that can already.",
+    "그 기기에서도 본인 확인을 한 뒤에 승인합니다. 이 요청을 승인하기 전까지는 기존 기기에서만 승인할 수 있습니다."
   ],
   "it_could_not_be_brought": [
     "It could not be brought back, and stays as it was.",
@@ -610,14 +726,6 @@
   "it_stopped_answering": [
     "it stopped answering",
     "응답이 멈췄습니다"
-  ],
-  "it_takes_your_face_each_time": [
-    "It takes your face each time, so nobody else can do it as you.",
-    "다른 사람이 대신 승인할 수 없도록 매번 얼굴을 확인합니다."
-  ],
-  "it_takes_your_fingerprint_each_time": [
-    "It takes your fingerprint each time, so nobody else can do it as you.",
-    "다른 사람이 대신 승인할 수 없도록 매번 지문을 확인합니다."
   ],
   "it_takes_your_passkey_each_time": [
     "It takes your passkey each time, so nobody else can do it as you.",
@@ -706,6 +814,10 @@
   "let_a_device_into_your_account": [
     "let a new device into your account",
     "새 기기를 내 계정에 추가"
+  ],
+  "let_device_approve_as_you": [
+    "Let {device} approve as you",
+    "{device}에서도 승인 허용"
   ],
   "let_screen_use_your_named": [
     "Let {screen} use your {named}?",
@@ -887,6 +999,14 @@
     "No account on {network} has those recovery words.",
     "{network}에 이 복구 단어를 쓰는 계정이 없습니다."
   ],
+  "no_check": [
+    "Don’t check",
+    "확인 안 함"
+  ],
+  "no_device_asks": [
+    "No device asks any more.",
+    "어느 기기에서도 묻지 않습니다."
+  ],
   "no_file_is_at_path": [
     "No file is at {path}.",
     "{path}에 파일이 없습니다."
@@ -898,6 +1018,10 @@
   "no_network_was_found_for": [
     "No network was found by this name or link. Check the letters and numbers after the name. If they are right, the network's computer may need an update.",
     "이 이름이나 링크로 찾은 네트워크가 없습니다. 이름 뒤의 글자와 숫자를 확인해 보세요. 맞다면 그 네트워크의 컴퓨터를 업데이트해야 할 수 있습니다."
+  ],
+  "no_other_device_can_approve_now": [
+    "No other device can approve it right now.",
+    "지금 승인할 수 있는 다른 기기가 없습니다."
   ],
   "no_picture_shown_newer_app": [
     "no picture shown: a newer app sent it",
@@ -951,9 +1075,9 @@
     "No way through to {network}",
     "{network}에 연결할 수 없습니다"
   ],
-  "nobody_was_checked_nothing_signed": [
-    "You weren’t checked, so nothing was signed.",
-    "본인 확인이 되지 않아 아무것도 서명하지 않았습니다."
+  "nobody_was_checked_nothing_done": [
+    "You weren’t checked, so nothing was done.",
+    "본인 확인이 되지 않아 아무 작업도 하지 않았습니다."
   ],
   "node": [
     "the node",
@@ -1003,9 +1127,21 @@
     "Not fetched: {why}",
     "다운로드 실패 원인: {why}"
   ],
+  "not_now": [
+    "Not now",
+    "나중에"
+  ],
   "not_running": [
     "Not running",
     "꺼짐"
+  ],
+  "nothing_here_can_check": [
+    "Nothing here can check that it’s you, so you can’t approve on this device. Approve on one of these.",
+    "이 기기에서는 본인 확인을 할 수 없어 승인할 수 없습니다. 아래 기기에서 승인하세요."
+  ],
+  "nothing_is_approved_yet": [
+    "Nothing is approved yet.",
+    "아직 승인되지 않았습니다."
   ],
   "nov": [
     "Nov",
@@ -1015,6 +1151,14 @@
     "Oct",
     "10월"
   ],
+  "off_only_your_face_approves": [
+    "Off, not even someone who knows it can approve. When your face isn’t recognized, you have to approve on another device.",
+    "끄면 내 암호를 아는 사람도 승인할 수 없습니다. 얼굴이 안 되면 다른 기기에서 승인해야 합니다."
+  ],
+  "off_only_your_fingerprint_approves": [
+    "Off, not even someone who knows it can approve. When your fingerprint isn’t recognized, you have to approve on another device.",
+    "끄면 내 암호를 아는 사람도 승인할 수 없습니다. 지문이 안 되면 다른 기기에서 승인해야 합니다."
+  ],
   "ok": [
     "OK",
     "확인"
@@ -1022,6 +1166,22 @@
   "on_it": [
     "on it",
     "네, 고치겠습니다"
+  ],
+  "on_this_kind_of_device": [
+    "On this {device}",
+    "이 {device}에서"
+  ],
+  "once_a_device_lets_it": [
+    "Confirm once on another device of yours, and you can approve with {check} on this {device}.",
+    "내 다른 기기에서 한 번 확인하면 이 {device}에서 {check}로 승인할 수 있습니다."
+  ],
+  "once_a_device_or_words_let_it": [
+    "Confirm once on another device of yours or with your recovery words, and you can approve with {check} on this {device}.",
+    "내 다른 기기나 복구 단어로 한 번 확인하면 이 {device}에서 {check}로 승인할 수 있습니다."
+  ],
+  "once_holds_a_while": [
+    "Once it has checked, it doesn’t ask again for 5 minutes. Changing these settings or your devices asks each time.",
+    "한 번 확인하면 5분 동안은 다시 묻지 않습니다. 이 설정이나 내 기기를 바꿀 때는 매번 묻습니다."
   ],
   "once_it_is_back_network": [
     "Once it is back, {network} opens by itself.",
@@ -1079,6 +1239,10 @@
     "Other computers run {network} than the ones this {device} knows, so nothing was opened. Ask someone on {network}. If all of its computers were replaced, forget {network} on this {device}, then open a new invite link from them.",
     "{network} 네트워크를 운영하는 컴퓨터가 이 {device}에 저장된 정보와 달라 연결하지 않았습니다. {network} 구성원에게 확인하세요. 컴퓨터가 모두 교체됐다면 이 {device}의 목록에서 {network} 네트워크를 지운 뒤 그 구성원에게 새 초대 링크를 받아 여세요."
   ],
+  "others_check_too": [
+    "{others} checks, too. Turning it off takes {check} once.",
+    "{others}에서도 확인하고 있습니다. 끄려면 {check}로 한 번 확인합니다."
+  ],
   "page": [
     "Page",
     "페이지"
@@ -1090,6 +1254,14 @@
   "page_would_see_your_screen": [
     "This page is open in {screen}, a screen {network} sends to this device. It would see everything on your screen, including other windows and notifications. You are asked each time.",
     "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 다른 창과 알림을 포함해 화면에 보이는 모든 것을 볼 수 있습니다. 공유할 때마다 다시 묻습니다."
+  ],
+  "passkey": [
+    "Passkey",
+    "패스키"
+  ],
+  "passkey_in_text": [
+    "passkey",
+    "패스키"
   ],
   "passkey_step_cancelled": [
     "Passkey step cancelled",
@@ -1191,6 +1363,10 @@
     "the read stopped before it answered",
     "답이 오기 전에 읽기가 멈췄습니다"
   ],
+  "reading_how_it_checks": [
+    "Reading how it checks",
+    "확인 방법을 읽는 중"
+  ],
   "reading_it_now": [
     "reading it now",
     "다시 볼게요"
@@ -1202,6 +1378,10 @@
   "recovery_key_for_when_no": [
     "a recovery key, for when no other device is at hand",
     "다른 기기가 없을 때 쓰는 복구 키"
+  ],
+  "recovery_words": [
+    "Recovery words",
+    "복구 단어"
   ],
   "recovery_words_get_you_back": [
     "With recovery words you can get back into your account even if you lose this device. The button below shows them once, for you to write down.",
@@ -1495,6 +1675,18 @@
     "That was a different passkey than the first one. Use the same passkey both times.",
     "처음과 다른 패스키입니다. 두 번 모두 같은 패스키를 쓰세요."
   ],
+  "the_passcode": [
+    "the {passcode}",
+    "{passcode}"
+  ],
+  "the_passcode_of_a_device": [
+    "{device} passcode",
+    "{device} 암호"
+  ],
+  "the_password_of_a_mac": [
+    "Mac password",
+    "Mac 암호"
+  ],
   "the_second_one": [
     "the second one",
     "두 번째요"
@@ -1502,6 +1694,10 @@
   "the_type_is_too_small": [
     "the type is too small",
     "글씨가 너무 작아요"
+  ],
+  "these_approve_as_you": [
+    "These approve as you",
+    "내 계정으로 승인할 수 있는 대상"
   ],
   "these_words_open_old_messages": [
     "These words open old messages, and this link alone doesn't show that it leads to the {network} they are from. Open an invite link from someone on {network}, then type the words again.",
@@ -1727,6 +1923,10 @@
     "This network changed this screen, so the people who make Ducktape can't mend it. Copy it for whoever runs this network.",
     "이 네트워크가 고쳐서 쓰는 화면이라 Ducktape를 만드는 사람들은 손볼 수 없습니다. 복사해서 이 네트워크를 운영하는 사람에게 전해 주세요."
   ],
+  "this_network_checks_nobody": [
+    "This network can’t ask for a check before you approve yet.",
+    "이 네트워크는 아직 승인할 때 본인 확인을 요구할 수 없습니다."
+  ],
   "this_network_didnt_answer_properly": [
     "This network didn't answer properly.",
     "이 네트워크가 제대로 답하지 않았습니다."
@@ -1775,6 +1975,10 @@
     "This network can't be reached right now. This page opens by itself once it can.",
     "현재 네트워크에 연결할 수 없습니다. 다시 연결되면 이 페이지가 자동으로 열립니다."
   ],
+  "this_request_goes_there": [
+    "This request goes there.",
+    "이 요청을 그 기기로 보냅니다."
+  ],
   "this_screen_could_not_be": [
     "This screen could not be loaded",
     "이 화면을 불러오지 못했습니다"
@@ -1790,6 +1994,10 @@
   "this_screen_was_made_for": [
     "This screen was made for a newer version of Ducktape and stopped",
     "더 새로운 Ducktape에 맞춘 화면이 멈췄습니다"
+  ],
+  "this_very_device": [
+    "This device",
+    "이 기기"
   ],
   "this_view_runs_path_from": [
     "This view runs {path} from DUCKTAPE_VIEWS_DIR, not this network's code.",
@@ -1828,8 +2036,8 @@
     "{half} {hour}:{minute}"
   ],
   "too_many_tries_unlock_this_device": [
-    "Too many tries. Unlock this device with its passcode, then try again.",
-    "시도 횟수를 넘었습니다. 암호로 기기 잠금을 푼 다음 다시 시도하세요."
+    "Too many tries. Lock this device and unlock it again with its passcode or password, then try again.",
+    "시도 횟수를 넘었습니다. 기기를 잠갔다가 암호로 푼 다음 다시 시도하세요."
   ],
   "track_shared": [
     "Track (shared)",
@@ -1843,9 +2051,33 @@
     "Try again in a moment.",
     "잠시 뒤 다시 시도하세요."
   ],
+  "try_face_id_again": [
+    "Try Face ID again",
+    "Face ID 다시 시도"
+  ],
+  "try_touch_id_again": [
+    "Try Touch ID again",
+    "Touch ID 다시 시도"
+  ],
   "trying_again": [
     "Trying again…",
     "다시 시도하는 중…"
+  ],
+  "turn_it_on_elsewhere": [
+    "This device can’t check that it’s you. You can turn it on in Ducktape on an iPhone or a Mac.",
+    "이 기기에서는 본인 확인을 할 수 없습니다. iPhone이나 Mac의 Ducktape에서 켤 수 있습니다."
+  ],
+  "turn_off_here_only": [
+    "Turn off on this {device} only",
+    "이 {device}에서만 끄기"
+  ],
+  "turn_off_on_every_device": [
+    "Turn off on every device",
+    "모든 기기에서 끄기"
+  ],
+  "turn_the_check_off": [
+    "Turn the check off?",
+    "확인을 끌까요?"
   ],
   "type_all_words_words": [
     "Type all {words, number} words.",
@@ -1858,6 +2090,10 @@
   "type_nodes_address_first": [
     "Enter the computer’s address first.",
     "먼저 컴퓨터 주소를 입력하세요."
+  ],
+  "type_recovery_words": [
+    "Type recovery words",
+    "복구 단어 입력"
   ],
   "type_the_words_on_your_paper": [
     "Type the words on your paper, in order. If it has {other_length, number} words, press Type {other_length, number} words below.",
@@ -1891,13 +2127,21 @@
     "Unpacking {zip_path} stopped before it was done.",
     "{zip_path} 압축 해제가 중단됐습니다."
   ],
+  "unsent_changes_stay_here": [
+    "Unsent changes stay on this device. Others won't see them until the app reconnects and sends them.",
+    "보내지 못한 내용은 이 기기에만 보입니다. 다시 연결되면 앱이 자동으로 보냅니다."
+  ],
   "until_its_window_closes": [
     "Until its window closes. {meaning}",
     "창을 닫을 때까지만 허용됩니다. {meaning}"
   ],
-  "unsent_changes_stay_here": [
-    "Unsent changes stay on this device. Others won't see them until the app reconnects and sends them.",
-    "보내지 못한 내용은 이 기기에만 보입니다. 다시 연결되면 앱이 자동으로 보냅니다."
+  "until_then_as_you_open": [
+    "Until then it checks only when you open Ducktape.",
+    "그때까지는 Ducktape를 열 때만 확인합니다."
+  ],
+  "until_then_nothing_checks": [
+    "Until then nothing is checked when you approve.",
+    "그때까지는 승인할 때 확인하지 않습니다."
   ],
   "until_this_is_fixed_what": [
     "Until this is fixed, what you change may be gone the next time you open Ducktape: {why}",
@@ -1943,6 +2187,10 @@
     "What arrived is not what this network lists",
     "받은 내용이 네트워크에 등록된 내용과 다릅니다"
   ],
+  "what_asks_as_you_approve": [
+    "Also when you vote, invite somebody, hand over what is yours, or change your devices, agents or apps. It counts on all your devices.",
+    "투표, 초대, 소유권 이전, 내 기기·에이전트·앱 변경 때도 확인합니다. 내 모든 기기에 적용됩니다."
+  ],
   "what_is_asked": [
     "What is asked",
     "요청 내용"
@@ -1950,6 +2198,10 @@
   "what_you_write_stays_here": [
     "What you write stays here.",
     "쓰신 내용은 여기 남아 있습니다."
+  ],
+  "when_to_check": [
+    "When to check",
+    "언제 확인할까요"
   ],
   "which_document": [
     "which page?",
@@ -1979,6 +2231,30 @@
     "who has this?",
     "이거 누가 하나요?"
   ],
+  "whoever_holds_it_opens": [
+    "Anyone holding this {device} while it’s unlocked can open Ducktape.",
+    "잠금이 풀린 이 {device}만 있으면 누구나 Ducktape를 열 수 있습니다."
+  ],
+  "whoever_holds_it_opens_and_approves": [
+    "Anyone holding this {device} while it’s unlocked can open Ducktape and approve as you.",
+    "잠금이 풀린 이 {device}만 있으면 누구나 Ducktape를 열고 내 이름으로 승인할 수 있습니다."
+  ],
+  "whoever_knows_it_approves_or_face_alone": [
+    "Anyone who knows the {passcode} can approve as you. You can change this in Settings at any time, and have only your face count.",
+    "{passcode}를 아는 사람은 내 이름으로 승인할 수 있습니다. 설정에서 언제든 바꿀 수 있고, 얼굴만 쓰게 할 수도 있습니다."
+  ],
+  "whoever_knows_it_approves_or_finger_alone": [
+    "Anyone who knows the {passcode} can approve as you. You can change this in Settings at any time, and have only your fingerprint count.",
+    "{passcode}를 아는 사람은 내 이름으로 승인할 수 있습니다. 설정에서 언제든 바꿀 수 있고, 지문만 쓰게 할 수도 있습니다."
+  ],
+  "whoever_knows_it_can_approve": [
+    "Anyone who knows it can approve as you.",
+    "암호를 아는 사람은 내 이름으로 승인할 수 있습니다."
+  ],
+  "whoever_sits_at_it_approves": [
+    "Anyone at this {device} while it’s unlocked can approve as you.",
+    "잠금이 풀린 이 {device} 앞에 앉은 사람은 누구나 내 이름으로 승인할 수 있습니다."
+  ],
   "whole_number_from_14_to": [
     "A whole number from 14 to 53.",
     "14부터 53까지의 정수를 입력하세요."
@@ -1999,6 +2275,14 @@
     "Word {number}",
     "{number}번째 단어"
   ],
+  "words_are_there_if_you_lose_it": [
+    "You have a way back now: if you lose this {device}, you can set up another one and approve there.",
+    "이제 이 {device} 없이도 다른 기기를 설정해 다시 승인할 수 있습니다."
+  ],
+  "words_let_you_approve_again": [
+    "From now on, approving takes this {device} checking that it’s you. If you lose it, your recovery words let you approve again.",
+    "이제 승인하려면 이 {device}에서 본인 확인을 해야 합니다. {device} 없이도 복구 단어가 있으면 다시 승인할 수 있습니다."
+  ],
   "words_you_wrote_down_do_not_open": [
     "The recovery words you wrote down don't open your account on {network}: {why}",
     "적어 둔 복구 단어로는 {network} 계정을 열 수 없습니다: {why}"
@@ -2015,6 +2299,14 @@
     "Write an answer first.",
     "먼저 답을 적으세요."
   ],
+  "write_down_your_recovery_words": [
+    "Write down your recovery words",
+    "복구 단어를 적어 두세요"
+  ],
+  "write_these_down_first": [
+    "Write these down first. If you lose this device without them, nobody can approve as you again, not even you.",
+    "먼저 복구 단어를 적어 두세요. 복구 단어 없이 이 기기를 잃어버리면 본인을 포함해 누구도 다시는 이 계정으로 승인할 수 없습니다."
+  ],
   "write_these_words_down": [
     "Write these words down",
     "이 단어들을 적어 두세요"
@@ -2022,6 +2314,10 @@
   "yes_is_for_this_page_alone": [
     "This page is open in {screen}, a screen {network} sends to this device. Your yes is for this page alone and ends when you leave or close it.",
     "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 지금 열린 이 페이지에만 허용되고, 페이지를 떠나거나 닫으면 끝납니다."
+  ],
+  "you_approve_on": [
+    "You approve on {others}.",
+    "승인은 {others}에서 합니다."
   ],
   "you_can_close_this_tab": [
     "You can close this tab.",
@@ -2043,6 +2339,10 @@
     "You took the microphone back in Settings. Try again to be asked again.",
     "설정에서 마이크 사용 권한을 취소했습니다. 다시 시도하면 권한을 요청합니다."
   ],
+  "you_were_not_checked": [
+    "It wasn’t confirmed that it’s you.",
+    "본인 확인을 마치지 못했습니다."
+  ],
   "your_account_on_network_is": [
     "Your account on {network} is deleted.",
     "{network} 계정이 삭제되었습니다."
@@ -2054,6 +2354,34 @@
   "your_chats_and_files_stay": [
     "Your chats and files stay on your own computers. Start with one room. (The rest awaits your ambition)",
     "대화와 파일은 팀의 컴퓨터에 남습니다. 대화방 하나로 시작해 원하는 만큼 확장하세요."
+  ],
+  "your_computers_can_approve_now": [
+    "Your computers can approve changes to this network for you now. With this on they can’t: each change waits for you, or for whoever you let approve it as you.",
+    "현재는 내 컴퓨터가 네트워크 변경을 대신 승인할 수 있습니다. 이 설정을 켜면 컴퓨터의 자동 승인이 중단되고, 변경할 때마다 직접 승인하거나 위임받은 계정이 승인해야 합니다."
+  ],
+  "your_face_failing_asks_for": [
+    "If your face isn’t recognized, it asks for the {passcode}.",
+    "얼굴이 안 맞으면 {passcode}로 확인합니다."
+  ],
+  "your_face_is_never_used": [
+    "Your face is never used.",
+    "얼굴은 한 번도 쓰지 않습니다."
+  ],
+  "your_face_was_not_recognized": [
+    "Your face wasn’t recognized.",
+    "얼굴을 알아보지 못했습니다."
+  ],
+  "your_finger_failing_asks_for": [
+    "If your fingerprint isn’t recognized, it asks for the {passcode}.",
+    "지문이 안 맞으면 {passcode}로 확인합니다."
+  ],
+  "your_fingerprint_is_never_used": [
+    "Your fingerprint is never used.",
+    "지문은 한 번도 쓰지 않습니다."
+  ],
+  "your_fingerprint_was_not_recognized": [
+    "Your fingerprint wasn’t recognized.",
+    "지문을 알아보지 못했습니다."
   ],
   "your_network_account_has_only": [
     "Your {network} account has only this browser's key.",

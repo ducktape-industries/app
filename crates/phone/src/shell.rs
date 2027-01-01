@@ -35,6 +35,7 @@ mod about;
 mod account;
 pub(crate) mod app_icon;
 mod approve;
+mod check;
 mod covers;
 mod debug;
 mod direct;
@@ -754,6 +755,8 @@ enum Page {
     About(&'static str),
     Group(&'static str),
     Network(&'static str),
+    /// How this phone checks that it is its person.
+    Check,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,13 +805,16 @@ impl Page {
             Page::Network(network) => {
                 format!("screen::network/{}", ducktape_host::runtime::slug(network)).into()
             }
+            Page::Check => "screen::check".into(),
         }
     }
 
     fn instance(self) -> Option<u64> {
         match self {
             Page::Program(_, instance) => Some(instance),
-            Page::Root(_) | Page::About(_) | Page::Group(_) | Page::Network(_) => None,
+            Page::Root(_) | Page::About(_) | Page::Group(_) | Page::Network(_) | Page::Check => {
+                None
+            }
         }
     }
 
@@ -984,6 +990,7 @@ pub struct Root {
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<Phrase>,
+    checks: Option<check::Open>,
     devices_shown: bool,
     app_log: Option<&'static Launches>,
     shares_log: bool,
@@ -1163,6 +1170,9 @@ impl Root {
         subscriptions.extend(keys_come_and_go);
         let drawn = drawn::Drawn::new(&shared, cx);
         subscriptions.push(drawn.as_networks_change(Self::keep_listed_pages, cx));
+        subscriptions.push(drawn.as_networks_change(lock::asks_once, cx));
+        let account = cx.observe(&shared.account, |root, _, cx| lock::asks_once(root, cx));
+        subscriptions.push(account);
         let mut root = Self {
             shared,
             window: window.window_handle(),
@@ -1206,6 +1216,7 @@ impl Root {
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
+            checks: None,
             devices_shown: false,
             app_log: crate::os::app_log(),
             shares_log: false,
@@ -1464,7 +1475,7 @@ impl Root {
                 .iter()
                 .any(|row| row.group_name().as_deref() == Some(*group)),
             Page::Network(network) => self.known_network(network, cx).is_some(),
-            Page::Root(_) | Page::Program(..) => true,
+            Page::Root(_) | Page::Program(..) | Page::Check => true,
         };
         let ahead = self.pages_ahead.iter().copied().filter(listed).collect();
         let beneath = self.pages.iter().take(self.beneath);
@@ -1901,7 +1912,9 @@ impl Root {
                 let tree = self.back_goes_to(cx)?.read(cx).tree()?;
                 return Some(BackMoves::PageInView(tree, Uncovers::Parent));
             }
-            Page::About(_) | Page::Group(_) | Page::Network(_) => return Some(BackMoves::Screen),
+            Page::About(_) | Page::Group(_) | Page::Network(_) | Page::Check => {
+                return Some(BackMoves::Screen);
+            }
             Page::Program(..) => {}
         }
         let Some(seat) = self.seat_on_screen(cx) else {
@@ -2898,6 +2911,7 @@ impl Root {
             None if key == ducktape_host::runtime::pages::RECOVERY_WORDS.key => {
                 self.show_recovery_words(cx)
             }
+            None if key == ducktape_host::runtime::pages::CHECK.key => self.show_checks(cx),
             None if key == ducktape_host::runtime::pages::APPROVE_HERE => {
                 let shows = ducktape_host::session::Account::approve_here_show;
                 self.shared.account.update(cx, shows)
@@ -3209,6 +3223,7 @@ impl Root {
             self.paging = None;
         }
         self.networks_settled(cx);
+        self.checks_settle();
         self.keys_follow(frame.page, window, cx);
         let on_first = (frame.page).is_some_and(|page| self.at_first(page, cx));
         if on_first {
@@ -3406,15 +3421,15 @@ impl Root {
         let t = Tongue::of(cx);
         let title = words.said(t).head.clone();
         let this = cx.weak_entity();
-        let answer = move |yes: bool, cx: &mut App| {
-            consent::answer(ask, yes);
+        let answer = move |answer: consent::Answer, cx: &mut App| {
+            consent::answer(ask, answer);
             // the window may have closed: the next one shows the queue's
             // front
             this.update(cx, |root, cx| root.consent_moved(cx))
                 .unwrap_or_default();
         };
         let approve = answer.clone();
-        let approved = move |cx: &mut App| approve(true, cx);
+        let approved = move |cx: &mut App| approve(consent::Answer::Yes, cx);
         let colors = ducktape_host::theme::palette(cx);
         let letters = palette.letters().by();
         let hand = consent::Hand::Finger { letters };
@@ -3741,6 +3756,10 @@ impl Root {
                 let page = self.network_page(network, edges.bottom, palette, cx);
                 let body = safe().flex().flex_col().children(page);
                 layer.child(body)
+            }
+            Page::Check => {
+                let page = self.check_page(edges.bottom, palette, cx);
+                layer.child(safe().flex().flex_col().child(page))
             }
             Page::Program(program, instance) => {
                 let seat = self.shared.seats.read(cx).seat(instance);
@@ -6875,19 +6894,14 @@ mod tests {
             "the keys and the pages back with the sheet gone"
         );
 
-        let lock = |is_closed| crate::os::Lock {
-            stands: crate::os::LockStands::On,
-            asks_for: crate::os::LockAsksFor::Face,
-            is_closed,
-        };
-        crate::os::lock_stands(lock(true));
+        crate::os::lock_closes(true);
         cx.run_until_parked();
         assert_eq!(
             placed(cx),
             (false, true, false, false),
             "nobody sees it under the closed lock, so it is not in front"
         );
-        crate::os::lock_stands(lock(false));
+        crate::os::lock_closes(false);
         cx.run_until_parked();
         assert_eq!(
             placed(cx),

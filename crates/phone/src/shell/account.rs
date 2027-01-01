@@ -166,7 +166,8 @@ impl Part {
 
 pub(super) fn tell_own_pages(cx: &gpui_kit::App) {
     let named = Part::every().map(Part::named);
-    pages::publish(named.chain(pages::recovery_words()), Tongue::of(cx));
+    let named = named.chain(pages::check()).chain(pages::recovery_words());
+    pages::publish(named, Tongue::of(cx));
 }
 
 const THE_MOST: Phrase = crate::sentences::this_phones_most;

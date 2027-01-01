@@ -363,10 +363,6 @@
     "Ducktape is locked",
     "Ducktape가 잠겨 있습니다"
   ],
-  "each_time_you_open_ducktape": [
-    "Each time you open Ducktape. Calls and replies from the lock screen still go through.",
-    "Ducktape를 열 때마다 본인 확인을 요청합니다. 잠금 화면에서도 전화를 받고 답장을 보낼 수 있습니다."
-  ],
   "emphasis": [
     "Emphasis",
     "강조"
@@ -715,6 +711,10 @@
     "There is no window to show the files in.",
     "파일들을 보여 줄 창이 없습니다."
   ],
+  "nobody_was_recognized": [
+    "You weren’t recognized",
+    "알아보지 못했습니다"
+  ],
   "node_asks_its_router_for": [
     "The node asks its router for nothing",
     "노드가 공유기에 외부 접속 허용을 요청하지 않습니다"
@@ -843,6 +843,10 @@
     "1. Open this on the new device",
     "1. 새 기기에서 여세요"
   ],
+  "open_with_the_passcode": [
+    "Open with the iPhone passcode",
+    "iPhone 암호로 열기"
+  ],
   "or_enter_address": [
     "Or enter a workspace name, link or address",
     "또는 워크스페이스 이름, 링크, 주소 입력"
@@ -866,10 +870,6 @@
   "phone": [
     "phone",
     "휴대폰"
-  ],
-  "phone_has_no_passcode": [
-    "This phone has no passcode, so anyone who holds it can open Ducktape. Set one in iOS Settings.",
-    "이 휴대폰에는 암호가 없어서 누구든 Ducktape를 열 수 있습니다. iOS 설정에서 암호를 정하세요."
   ],
   "photo_library": [
     "Photo Library",
@@ -1223,6 +1223,14 @@
     "Try again",
     "다시 시도"
   ],
+  "try_face_id_again": [
+    "Try Face ID again",
+    "Face ID 다시 시도"
+  ],
+  "try_touch_id_again": [
+    "Try Touch ID again",
+    "Touch ID 다시 시도"
+  ],
   "trying_to_link_straight_to": [
     "Trying to link straight to the node…",
     "노드에 직접 연결하는 중…"
@@ -1230,10 +1238,6 @@
   "turn_it_on_in_settings": [
     "Turn it on in Settings to scan.",
     "설정에서 켜면 찍을 수 있습니다."
-  ],
-  "turn_the_lock_off": [
-    "Turn off the lock on Ducktape",
-    "Ducktape 잠금 끄기"
   ],
   "type_code_again": [
     "Type the code again",
@@ -1254,18 +1258,6 @@
   "unlock_ducktape": [
     "Unlock Ducktape",
     "Ducktape 잠금 해제"
-  ],
-  "unlock_with_face_id": [
-    "Unlock with Face ID",
-    "Face ID로 잠금 해제"
-  ],
-  "unlock_with_passcode": [
-    "Unlock with the passcode",
-    "암호로 잠금 해제"
-  ],
-  "unlock_with_touch_id": [
-    "Unlock with Touch ID",
-    "Touch ID로 잠금 해제"
   ],
   "use_passkey": [
     "Use a passkey",

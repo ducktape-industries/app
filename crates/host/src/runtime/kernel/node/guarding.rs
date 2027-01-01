@@ -1,5 +1,6 @@
 //! `host.guard`, how this device checks its person and the key of its own that signs only then, and `op.guard`, which
-//! makes that key for the account in front and hands the view the op that names it a guard (`backend::guard`).
+//! makes that key for the account in front and hands the view the op that names it a guard (`backend::guard`). How they are
+//! checked is theirs to choose on the app's own page (`session::Checks`), so a view has no say in it.
 use super::*;
 use crate::backend::guard::{self, Whose};
 
@@ -25,7 +26,7 @@ pub(in crate::runtime::kernel) fn follow_guard(
         let mut told = None;
         loop {
             made.borrow_and_update();
-            let state = wire::encode(&guard::here(whose).await);
+            let state = wire::encode(&guard::told_to_views(guard::here(whose).await));
             let is_news = told.as_ref() != Some(&state);
             let is_heard = !is_news || items.send(Ok(state.clone())).await;
             if !is_heard || made.changed().await.is_err() {
@@ -67,7 +68,8 @@ pub(in crate::runtime::kernel) fn make_guard(
                 chain: seat.chain(),
                 account,
             };
-            let op = guard::joining(&node.client, &seat, whose, beside).await?;
+            let joining = guard::joining(&node.client, &seat, whose, beside, None, guard::ANEW);
+            let op = joining.await.map_err(|unmade| unmade.told())?.op;
             if let Some(press) = press {
                 press.renew();
             }

@@ -42,8 +42,8 @@
 //!   not, let go with `ducktape_phone_text_free(text)`. Any thread but the
 //!   main one: it waits for the network.
 //! - `ducktape_phone_call_audio(active)`: CallKit's audio session up or down.
-//! - `ducktape_phone_lock(stands, asks_for, closed)`: how the lock over the
-//!   app stands (`Lock.swift`), at launch and each time it changes.
+//! - `ducktape_phone_lock(closed)`: whether the lock over the app covers it
+//!   (`Lock.swift`), each time that changes.
 //! - `ducktape_phone_app_icon(set, length) -> png`: the picture of an icon
 //!   the app ships. Any thread.
 //! - `ducktape_phone_battery(percent, charging, saves_power)`: how full the
@@ -81,8 +81,6 @@
 //! - `ducktape_phone_banner(json) -> handed`: this phone's own banner of a
 //!   notice, its payload as JSON (`os::banner_payload`). Any thread (the
 //!   host's banner queue's).
-//! - `ducktape_phone_lock_keep(on)` (`Lock.swift`): the lock over the app
-//!   turned on, or off once the phone's owner says so. Any thread.
 //! - `ducktape_phone_pick(multiple, ticket)`: the sheet of Photo Library and
 //!   Files to pick from (`Files.pick`); `ducktape_phone_keep(path, ticket)`:
 //!   a file to keep, in the share sheet (`Files.keep`). `ducktape_phone_share(link)` hands the app's own link to
@@ -187,36 +185,10 @@ unsafe extern "C" {
     fn ducktape_phone_speaks(words: *const c_char);
 }
 
-unsafe extern "C" {
-    fn ducktape_phone_lock_keep(on: u8);
-}
-
-/// Turns the lock over the app on, or off once the phone's owner says so (`Lock.swift`).
-pub(crate) fn keep_lock(on: bool) {
-    // SAFETY: a Swift `@_cdecl` entry taking a byte, any thread (it hands on to the main queue).
-    unsafe { ducktape_phone_lock_keep(u8::from(on)) }
-}
-
-/// How the lock over the app stands: `stands` 0 where the phone has no passcode, 1 on, else off; `asks_for` what iOS
-/// asks for, 1 Touch ID, 2 Face ID, else the passcode; `closed` whether it covers the app now. Main thread.
+/// Whether the lock over the app covers it now: `closed` 1, else 0. Main thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn ducktape_phone_lock(stands: u8, asks_for: u8, closed: u8) {
-    use crate::os::{Lock, LockAsksFor, LockStands};
-    let stands = match stands {
-        0 => LockStands::NoPasscode,
-        1 => LockStands::On,
-        _ => LockStands::Off,
-    };
-    let asks_for = match asks_for {
-        1 => LockAsksFor::Finger,
-        2 => LockAsksFor::Face,
-        _ => LockAsksFor::Passcode,
-    };
-    crate::os::lock_stands(Lock {
-        stands,
-        asks_for,
-        is_closed: closed != 0,
-    });
+pub extern "C" fn ducktape_phone_lock(closed: u8) {
+    crate::os::lock_closes(closed != 0);
 }
 
 /// The picture of the icon `set` (null the one the app comes with) as a PNG, its size in `length`; null where the app

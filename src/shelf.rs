@@ -9,7 +9,9 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use ducktape_host::person_keys::{Checked, Checks, LetGo, Make, Sign, Swift};
+use ducktape_host::person_keys::{
+    Checked, Checks, Choice, Choose, Device, Exports, LetGo, Make, Sign, Swift,
+};
 
 pub(crate) struct Shelf(*mut c_void);
 
@@ -83,19 +85,26 @@ impl Shelf {
 
     fn person_keys(&self) -> Result<Swift, String> {
         let checks = self.named(c"ducktape_person_checks")?;
+        let choice = self.named(c"ducktape_person_choice")?;
+        let choose = self.named(c"ducktape_person_choose")?;
         let make = self.named(c"ducktape_person_key_make")?;
         let checked = self.named(c"ducktape_person_key_checked")?;
         let sign = self.named(c"ducktape_person_key_sign")?;
         let let_go = self.named(c"ducktape_person_key_let_go")?;
-        // SAFETY: `PersonKeys.swift` exports the five under these names with these types, by the contract
+        // SAFETY: `PersonKeys.swift` exports each under this name with this type, by the contract
         // `ducktape_host::person_keys` states, and the library stays loaded.
         Ok(unsafe {
             Swift::new(
-                std::mem::transmute::<*mut c_void, Checks>(checks),
-                std::mem::transmute::<*mut c_void, Make>(make),
-                std::mem::transmute::<*mut c_void, Checked>(checked),
-                std::mem::transmute::<*mut c_void, Sign>(sign),
-                std::mem::transmute::<*mut c_void, LetGo>(let_go),
+                Device::Mac,
+                Exports {
+                    checks: std::mem::transmute::<*mut c_void, Checks>(checks),
+                    choice: std::mem::transmute::<*mut c_void, Choice>(choice),
+                    choose: std::mem::transmute::<*mut c_void, Choose>(choose),
+                    make: std::mem::transmute::<*mut c_void, Make>(make),
+                    checked: std::mem::transmute::<*mut c_void, Checked>(checked),
+                    sign: std::mem::transmute::<*mut c_void, Sign>(sign),
+                    let_go: std::mem::transmute::<*mut c_void, LetGo>(let_go),
+                },
             )
         })
     }
@@ -120,6 +129,8 @@ mod tests {
         let exports = include_str!("../phone/ios/PersonKeys.swift");
         for name in [
             "checks",
+            "choice",
+            "choose",
             "key_make",
             "key_checked",
             "key_sign",

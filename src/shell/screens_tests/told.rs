@@ -251,6 +251,7 @@ fn what_a_pointer_presses_is_as_large_as_a_pointer_needs(cx: &mut TestAppContext
         SettingsPage::Shortcuts,
         SettingsPage::Networks,
         SettingsPage::Devices,
+        SettingsPage::Check,
         SettingsPage::About,
     ] {
         let page = Overlay::Settings(page);

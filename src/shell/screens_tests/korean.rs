@@ -141,6 +141,7 @@ fn the_desk_and_what_opens_over_it_speak_korean(cx: &mut TestAppContext) {
         Some(Overlay::Settings(SettingsPage::Updates)),
         Some(Overlay::Settings(SettingsPage::Sessions)),
         Some(Overlay::Settings(SettingsPage::Devices)),
+        Some(Overlay::Settings(SettingsPage::Check)),
         Some(Overlay::Settings(SettingsPage::About)),
     ];
     let mut left = Vec::new();

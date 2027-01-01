@@ -210,6 +210,15 @@ impl Row {
             .child(toggle)
     }
 
+    /// One of several that stand below each other, marked where it is the one that is on.
+    pub fn choice(self, is_on: bool) -> Stateful<Div> {
+        let mark =
+            at_the_end("icons/check.svg", self.palette).text_color(self.palette.foreground());
+        self.pressed(Role::RadioButton)
+            .aria_toggled(is_on.into())
+            .children(is_on.then_some(mark))
+    }
+
     fn pressed(self, role: Role) -> Stateful<Div> {
         let title = self.title.clone();
         self.named(role, title)

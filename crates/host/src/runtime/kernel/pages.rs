@@ -18,14 +18,29 @@ pub const RECOVERY_WORDS: Named = Named {
     beside: crate::sentences::recovery_key_for_when_no,
 };
 
+/// How this device checks that it is its person, and when (`session::checks`).
+pub const CHECK: Named = Named {
+    key: "check",
+    name: crate::sentences::check_its_you,
+    beside: crate::sentences::by_what_and_when,
+};
+
 /// Where recovery words are typed that let this device approve as its person (`backend::recovery::approve_here`). No
 /// list names it, since it is for a device that could and doesn't yet, which the view that shows it knows.
 pub const APPROVE_HERE: &str = "approve-here";
 
-/// [`RECOVERY_WORDS`], which no app that only reads has: it opens no key.
-pub fn recovery_words() -> Option<Named> {
+/// `page`, which no app that only reads has: it opens no key.
+fn of_a_key(page: Named) -> Option<Named> {
     let opens_a_key = !crate::contract::os().reads_only();
-    opens_a_key.then_some(RECOVERY_WORDS)
+    opens_a_key.then_some(page)
+}
+
+pub fn recovery_words() -> Option<Named> {
+    of_a_key(RECOVERY_WORDS)
+}
+
+pub fn check() -> Option<Named> {
+    of_a_key(CHECK)
 }
 
 type Watch = tokio::sync::watch::Sender<HostPages>;
