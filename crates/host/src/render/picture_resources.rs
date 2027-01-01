@@ -8,7 +8,7 @@ use gpui_kit::DevicePixels;
 use image::ImageDecoder;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
-use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::tiny_skia::Transform;
 
 fn picture_bytes() -> u64 {
     crate::backend::memory_bounds().picture_bytes
@@ -189,9 +189,8 @@ fn drawn_svg(bytes: &[u8], fit: Option<RasterFit>, budget: u64) -> Option<image:
         _ => budget,
     };
     let (drawn_width, drawn_height) = svg_dimensions(width, height, fit, available)?;
-    let mut pixmap = Pixmap::new(drawn_width, drawn_height)?;
     let transform = Transform::from_scale(drawn_width as f32 / width, drawn_height as f32 / height);
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let pixmap = super::svg_check::draw(&tree, transform, (drawn_width, drawn_height))?;
     let pixels = (pixmap.pixels().iter())
         .flat_map(|pixel| {
             let color = pixel.demultiply();

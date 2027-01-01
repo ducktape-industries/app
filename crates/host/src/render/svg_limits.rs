@@ -3,7 +3,7 @@
 //! charged its frame and atlas tile, and those no frame still shows leave with `drop_image`.
 use super::*;
 use gpui_kit::{Corners, Global, RenderImage, Rgba, SMOOTH_SVG_SCALE_FACTOR, WindowId, relative};
-use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::tiny_skia::Transform;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::LazyLock;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -85,6 +85,16 @@ impl WindowSvgLedger {
         held.drawn = self.tick;
         held.pins += usize::from(pin);
         true
+    }
+
+    fn place(&mut self, raster: &Raster, placed: Option<Placed>) {
+        let Some(held) = self.rasters.get_mut(raster) else {
+            return;
+        };
+        if placed.is_none() {
+            self.bytes -= std::mem::take(&mut held.charge);
+        }
+        held.placed = placed;
     }
 
     fn fits(&self, charge: u64, budget: u64) -> bool {
@@ -199,8 +209,7 @@ fn plan(tree: usvg::Tree, width: f32, scale: f32, turn: &wire::SvgTransformation
 
 fn tinted(plan: &Plan, tint: u32) -> Option<Arc<RenderImage>> {
     let (width, height) = plan.pixels;
-    let mut pixmap = Pixmap::new(width, height)?;
-    resvg::render(&plan.tree, plan.transform, &mut pixmap.as_mut());
+    let pixmap = super::svg_check::draw(&plan.tree, plan.transform, plan.pixels)?;
     let [red, green, blue, alpha] = tint.to_be_bytes();
     let alpha = u16::from(alpha);
     let pixels = (pixmap.data().chunks_exact(4))
@@ -361,9 +370,7 @@ impl SvgGlyph {
             origin: plan.origin,
             extent: plan.extent,
         });
-        if let Some(held) = ledger.borrow_mut().rasters.get_mut(&pin.raster) {
-            held.placed = placed;
-        }
+        ledger.borrow_mut().place(&pin.raster, placed);
         (Drawn::Held, Some(pin))
     }
 }
@@ -675,6 +682,24 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_glyph_keeps_its_place_but_leaves_the_pixels_for_other_glyphs(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(10.), px(10.)), |_, _| Blank);
+        cx.update_window(window.into(), |_, window, cx| {
+            let charge = pixels_charge((100, 100));
+            admission_ledgers(cx).budget = charge + 2 * ENTRY_BYTES;
+            let failed = admit_key(key(1, 100), charge, window, cx).unwrap();
+            failed.ledger.borrow_mut().place(&failed.raster, None);
+            assert!(pinned(&failed.ledger, &failed.raster).is_some());
+            assert!(admit_key(key(2, 100), charge, window, cx).is_some());
+            assert_eq!(failed.ledger.borrow().bytes, charge);
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

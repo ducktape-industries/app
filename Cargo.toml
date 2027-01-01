@@ -458,7 +458,7 @@ opt-level = 2
 [profile.dev.package.fontdb]
 opt-level = 2
 
-[profile.dev.package.rustybuzz]
+[profile.dev.package.harfrust]
 opt-level = 2
 
 [profile.dev.package.ttf-parser]

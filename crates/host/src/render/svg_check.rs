@@ -1,9 +1,12 @@
 //! A view's SVG reaches the host's rasterizer only when every image it names is a data-URL raster within
-//! the rasterizer's caps; a file, a nested SVG or gzip refuses the whole document.
+//! the rasterizer's caps; a file, a nested SVG or gzip refuses the whole document. An unwind in either
+//! the reader or the rasterizer loses that picture alone.
 use super::svg_letters;
 use ducktape_locale::Phrase;
 use image::{ImageFormat, ImageReader};
+use resvg::tiny_skia::{Pixmap, PixmapMut, Transform};
 use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, UnwindSafe, catch_unwind};
 use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,11 +15,16 @@ use usvg::roxmltree::{Document, ParsingOptions};
 const MAX_RASTER_SIDE: u32 = 8192;
 const MAX_RASTER_PIXELS: u64 = 1 << 24;
 
+const UNREADABLE: Phrase = crate::sentences::svg_data_unreadable;
+
 pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Phrase> {
+    catch_unwind(|| read(bytes)).unwrap_or(Err(UNREADABLE))
+}
+
+fn read(bytes: &[u8]) -> Result<usvg::Tree, Phrase> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         return Err(crate::sentences::compressed_svg_data_refused);
     }
-    const UNREADABLE: Phrase = crate::sentences::svg_data_unreadable;
     let picture = str::from_utf8(bytes).map_err(|_| UNREADABLE)?;
     let as_usvg_does = ParsingOptions {
         allow_dtd: true,
@@ -50,6 +58,23 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, Phrase> {
         return Err(crate::sentences::svg_naming_file_or_another);
     }
     Ok(tree)
+}
+
+pub(super) fn draw(tree: &usvg::Tree, transform: Transform, pixels: (u32, u32)) -> Option<Pixmap> {
+    let tree = AssertUnwindSafe(tree);
+    painted(pixels, |target| resvg::render(&tree, transform, target))
+}
+
+fn painted(
+    (width, height): (u32, u32),
+    paint: impl FnOnce(&mut PixmapMut<'_>) + UnwindSafe,
+) -> Option<Pixmap> {
+    catch_unwind(|| {
+        let mut picture = Pixmap::new(width, height)?;
+        paint(&mut picture.as_mut());
+        Some(picture)
+    })
+    .ok()?
 }
 
 fn raster_fits(width: u32, height: u32) -> bool {
@@ -137,6 +162,34 @@ mod tests {
     const SUB_SVG: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiLz48L3N2Zz4=";
     const SUB_SVGZ: &str = "H4sIAAAAAAACA7MpLktXqMjNySu2VcooKSmw0tcvLy/XKzfWyy9K1zcyMDDQB6pQUijPTCnJsFUyUVLISM1MzygBMe1silKTS7BK6dvZgPTZAQAT6jFqXwAAAA==";
     const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn an_interrupted_draw_leaves_no_pixels_and_the_next_picture_draws() {
+        let failed = painted((4, 4), |target| {
+            target.data_mut()[3] = 255;
+            panic!("interrupted");
+        });
+        assert!(failed.is_none());
+        let next = painted((4, 4), |target| target.data_mut()[7] = 255).unwrap();
+        assert_eq!(&next.data()[..8], &[0, 0, 0, 0, 0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_filter_of_two_pictures_draws_where_its_layer_is_cut_short() {
+        let square = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+            <filter id="both">
+                <feFlood flood-color="red" result="flood"/>
+                <feComposite in="flood" in2="SourceGraphic" operator="arithmetic" k1="1"/>
+            </filter>
+            <rect x="2" y="2" width="100" height="100" fill="red" filter="url(#both)"/>
+        </svg>"##;
+        let tree = parse(square).unwrap();
+        let corner = draw(&tree, Transform::identity(), (8, 8)).unwrap();
+        assert_eq!(corner.pixel(0, 0).unwrap().alpha(), 0);
+        let inside = corner.pixel(7, 7).unwrap();
+        assert_eq!((inside.red(), inside.alpha()), (255, 255));
+    }
 
     fn find_image(group: &usvg::Group) -> Option<&usvg::Image> {
         group.children().iter().find_map(|node| match node {

@@ -19,6 +19,13 @@ program shipped. The app ships one view alone, the default Spotlight, since
 ⌘K opens with no node as well (What lays Spotlight out); with no node there
 is no other.
 
+The host reads and draws SVGs from views and attachments in
+`crates/host/src/render/svg_check.rs`. Both a picture in its own colours and
+an icon in the text colour get pixels only after the whole draw succeeds.
+Where panics unwind, one in the reader or renderer loses only that picture.
+On the phone and the web a panic aborts, so the renderer itself must handle
+filters that extend past their layer. The host and GPUI use the same renderer.
+
 ## Between a view and the app: three channels
 
 Three things cross between a view and the app, and only these three. Their

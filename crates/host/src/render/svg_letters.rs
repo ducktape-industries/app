@@ -214,8 +214,8 @@ fn rows(faces: &Database, face: ID) -> Rows {
 #[cfg(test)]
 mod tests {
     use super::{ALL, CARRIED, faces, has};
-    use crate::render::svg_check::parse;
-    use resvg::tiny_skia::{Pixmap, Transform};
+    use crate::render::svg_check::{draw, parse};
+    use resvg::tiny_skia::Transform;
     use unicode_segmentation::UnicodeSegmentation;
 
     fn drawn(set: &str, words: &str) -> Vec<u8> {
@@ -223,9 +223,7 @@ mod tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="30"><text x="2" y="22" font-size="20" {set}>{words}</text></svg>"#
         );
         let tree = parse(svg.as_bytes()).unwrap();
-        let mut drawn = Pixmap::new(90, 30).unwrap();
-        resvg::render(&tree, Transform::identity(), &mut drawn.as_mut());
-        drawn.take()
+        draw(&tree, Transform::identity(), (90, 30)).unwrap().take()
     }
 
     const UI: &str = r#"font-family="Instrument Sans""#;
