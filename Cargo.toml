@@ -370,6 +370,17 @@ opt-level = 3
 [profile.web.package.leb128fmt]
 opt-level = 3
 
+# The page has one thread, and on it an SVG is made into pixels: a shape of Canvas that gpui has no paint for, an icon.
+# One as large as the window held the page for 225 ms with the smallest code, and holds it for 82 with this.
+[profile.web.package.resvg]
+opt-level = 3
+
+[profile.web.package.tiny-skia]
+opt-level = 3
+
+[profile.web.package.tiny-skia-path]
+opt-level = 3
+
 # No check, test or local run reads debug info, and writing it is a good part of every test build's time and
 # size; the page's test runner reads a module whole to drop it. Whoever opens a debugger, or wants lines in
 # a backtrace, asks for it on that build: CARGO_PROFILE_DEV_DEBUG=2.
