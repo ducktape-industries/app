@@ -13,6 +13,11 @@ to it or down, where it asks the view to dismiss it; a cancelled gesture puts it
 it stood (`crates/host/src/render/sheet.rs`). The shell's own sheets are pulled down the same
 way and have no detents (`crates/phone/src/shell/sheet.rs`).
 
+On Add a device and the recovery words page, the shell scrolls the focused field and its
+label into view. iOS tells the app where the keyboard will stop before the page has shrunk
+to fit. So the field asks to be seen again as the page changes size, not when the page just
+moves. Once the keyboard is up, you can scroll back to the QR code without losing your place.
+
 ## The checks a change gets
 
 - **Swift:** `make -C phone ios-check` type-checks the app (`App.swift` and the files beside it against `Phone.h`) and each extension, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.

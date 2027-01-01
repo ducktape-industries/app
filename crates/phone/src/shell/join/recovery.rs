@@ -243,7 +243,9 @@ impl Join {
                 .relative()
                 .child(field.ruled(number, palette))
                 .child(TextInput::element(keys))
-                .children(is_typed_in.then(look::asks_for_the_whole_of_its_box));
+                .children(
+                    is_typed_in.then(|| look::asks_for_the_whole_of_its_box(&self.recovery.page)),
+                );
             field.spoken(cell, cx).into_any_element()
         });
         let across = match palette.stacked() {

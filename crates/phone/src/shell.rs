@@ -3350,9 +3350,16 @@ impl Root {
                     false => self.adding.as_ref().map(|it| it.read(cx).get().clone()),
                 }?;
                 let focused = self.code.read(cx).focus_handle(cx).is_focused(window);
-                let code = &self.code;
-                let content = approve::content(&self.shared, &shown, code, focused, palette, cx)
-                    .child(TextInput::element(&self.code_keys));
+                let content = approve::content(
+                    &self.shared,
+                    &shown,
+                    &self.code,
+                    focused,
+                    &self.sheet_scroll,
+                    palette,
+                    cx,
+                )
+                .child(TextInput::element(&self.code_keys));
                 (say!(t, add_device), content.into_any_element())
             }
             // the address screen's own scroller shrinks under the room

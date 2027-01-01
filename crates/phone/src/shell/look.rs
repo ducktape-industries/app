@@ -9,7 +9,7 @@ use ducktape_host::letters::Lettered as _;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
     App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Rgba, ScrollHandle, SharedString, Stateful,
+    ParentElement as _, Pixels, Rgba, ScrollHandle, SharedString, Size, Stateful,
     StatefulInteractiveElement as _, Styled, Window, canvas, div, px, svg,
 };
 use view_wire::manifest::Tint;
@@ -202,11 +202,15 @@ pub fn brings_the_typed_field_into_sight(page: &ScrollHandle) -> impl IntoElemen
                 let seen = page.bounds();
                 let over_the_top = (seen.top() - asked.top()).max(px(0.));
                 let under_the_bottom = (asked.bottom() - seen.bottom()).max(px(0.));
-                let mut offset = page.offset();
-                offset.y += match over_the_top > px(0.) {
+                let by = match over_the_top > px(0.) {
                     true => over_the_top,
                     false => -under_the_bottom,
                 };
+                if by == px(0.) {
+                    return;
+                }
+                let mut offset = page.offset();
+                offset.y += by;
                 page.set_offset(offset);
                 cx.notify(view);
             });
@@ -216,10 +220,18 @@ pub fn brings_the_typed_field_into_sight(page: &ScrollHandle) -> impl IntoElemen
     after_the_page.absolute().size_0()
 }
 
-pub fn asks_for_the_whole_of_its_box() -> impl IntoElement {
+pub fn asks_for_the_whole_of_its_box(page: &ScrollHandle) -> impl IntoElement + use<> {
+    let page = page.clone();
     let after_the_field = canvas(
-        |bounds, window, _| {
-            if window.take_autoscroll().is_some() {
+        move |bounds, window, _| {
+            let size = page.bounds().size;
+            let resized = window.with_global_id("typed-field/page".into(), |id, window| {
+                window.with_element_state(id, |previous: Option<Size<Pixels>>, _| {
+                    (previous.is_some_and(|old| old != size), size)
+                })
+            });
+            let reveal = window.take_autoscroll().is_some() || resized;
+            if reveal {
                 window.request_autoscroll(bounds.dilate(px(gap::XS)));
             }
         },

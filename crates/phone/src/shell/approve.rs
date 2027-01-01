@@ -19,8 +19,9 @@ use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     App, AppContext as _, Autocapitalize, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TextInputConfiguration, Window, div, px,
+    InteractiveElement as _, ParentElement as _, Role, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TextInputConfiguration, Window,
+    div, px,
 };
 
 const CODE: f32 = 190.;
@@ -72,6 +73,7 @@ pub fn content(
     adding: &Adding,
     code: &Entity<InputState>,
     focused: bool,
+    page: &ScrollHandle,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
@@ -129,7 +131,7 @@ pub fn content(
             let field = div()
                 .relative()
                 .child(field.drawn(palette, cx))
-                .children(focused.then(look::asks_for_the_whole_of_its_box));
+                .children(focused.then(|| look::asks_for_the_whole_of_its_box(page)));
             let body = match &adding.brings {
                 Some(brings) => body
                     .child(step("approve/opens", say!(t, open_this_on_new_device)))
