@@ -5415,6 +5415,39 @@ fn a_view_starts_on_what_its_account_left_once_its_reader_is_known(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_card_neither_restarts_a_spare_nor_takes_the_panes_saved_place(cx: &mut TestAppContext) {
+    use super::first_frame_tests::{frames_wat, open_in};
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "card-beside-pane";
+    lock(&network.connection).chain = "card-beside-pane-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let frames = frames_wat(&[keyed("card")]);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let spare = lock(&network.seats)[&(PROGRAM, 0)].clone();
+    let hash = mark_its_code(&spare, &runner);
+    let on = lock(&network.connection).clone();
+    let path = crate::runtime::left::located(&on, PROGRAM, "", &None).expect("kept on disk");
+    crate::runtime::left::a_pane_left(path, b"\x80the place");
+    let (seat, _, mounted, opened) = open_in(&network, cx, PROGRAM, Some((400., 300.)), None, true);
+    let mut native = opened.native;
+    assert!(matches!(&lock(&mounted).slot, Slot::Ready(_)));
+    pump.hold();
+    park_a_start(&network, &mounted, PROGRAM, &runner, hash);
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+    let asked = asked_until_at_rest(&pump, &native);
+    let waits = crate::runtime::left::waits(&on, PROGRAM, 999, &None);
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert_eq!(asked.first().map(String::as_str), Some("Seated"));
+    assert!(!asked.iter().any(|kind| kind == "Restored"));
+    assert!(waits, "the next pane lost its place to the card");
+}
+
+#[gpui_kit::test]
 fn a_spare_that_runs_already_starts_again_for_a_pane_a_state_waits_for(cx: &mut TestAppContext) {
     use super::first_frame_tests::frames_wat;
     let network = crate::runtime::Network::new();

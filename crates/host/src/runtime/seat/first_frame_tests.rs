@@ -60,7 +60,7 @@ pub(super) fn open(
     open_in(network, cx, program, Some(WINDOW), None, false)
 }
 
-fn open_in(
+pub(super) fn open_in(
     network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
@@ -74,7 +74,11 @@ fn open_in(
     let told: Rc<RefCell<Vec<Intent>>> = Default::default();
     let tells = told.clone();
     let window = cx.open_window(size(px(WINDOW.0), px(WINDOW.1)), |window, cx| {
-        let seat = cx.new(|cx| Seat::on(network.clone(), program, instance(), cx));
+        let placed = Placed {
+            card,
+            ..Placed::default()
+        };
+        let seat = cx.new(|cx| Seat::at(network.clone(), program, instance(), placed, cx));
         let key = seat.read(cx);
         let mounted = network.seats.lock().unwrap()[&(key.program(), key.instance())].clone();
         if let Some(route) = route {
@@ -82,13 +86,6 @@ fn open_in(
         }
         seat.update(cx, |seat, cx| {
             seat.place(window.window_handle(), body, true, cx);
-            seat.set_placed(
-                Placed {
-                    card,
-                    ..Placed::default()
-                },
-                cx,
-            );
         });
         Root {
             seat: seat.clone(),
@@ -231,6 +228,27 @@ fn a_card_knows_its_frame_before_it_draws_and_only_once(cx: &mut TestAppContext)
     assert!(ticks[0].contains(&wire::Event::InCard));
     assert_eq!(facts(&ticks[1]).1, Some((420., WINDOW.1)));
     assert!(!ticks[1].contains(&wire::Event::InCard));
+}
+
+#[gpui_kit::test]
+fn closing_a_card_opened_by_route_leaves_no_state_for_the_list(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "closed-card-over-list";
+    lock(&network.connection).chain = "closed-card-over-list-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let home = hearing_routes(full(boxed("list")));
+    frames_in_order(&network, PROGRAM, 320, &[home, full(boxed("invite"))]);
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Host]);
+    let opened = open_in(&network, cx, PROGRAM, Some(WINDOW), Some("invite"), true);
+    let (seat, drawn, _, Opened { mut native, .. }) = opened;
+    assert_eq!(*drawn.borrow(), vec![(2, 2)]);
+    let on = lock(&network.connection).clone();
+    assert!(crate::runtime::left::located(&on, PROGRAM, "", &None).is_some());
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    native.run_until_parked();
+    let opens_on_card = crate::runtime::left::waits(&on, PROGRAM, 999, &None);
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert!(!opens_on_card, "the list would open on the dismissed card");
 }
 
 fn hearing_routes(frame: wire::Frame) -> wire::Frame {

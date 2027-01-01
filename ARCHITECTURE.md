@@ -1831,10 +1831,15 @@ given back: the view's state is asked first (`Mounted::leave_state`), or as the
 step that runs ends. A pane opened at that place meanwhile waits for the state
 (`left::Coming`).
 
+A card the shell opens over a window has no place on the desk. The shell says
+so when it seats the view (`Placed::card`, `Mounted::card`), before the first
+start. A card neither starts from a pane's state nor leaves one for a pane on
+close, on quit or when the app goes into the background.
+
 What a pane showed outlives the app the same way. The quit hook asks the state of
-every open view, and of each closed one still at work (`Seats::quit`), and waits
+every open pane, and of each closed one still at work (`Seats::quit`), and waits
 until it is on disk. A phone ends
-an app behind without a word, so there each view is asked as the app loses the
+an app behind without a word, so there each pane is asked as the app loses the
 front (`MayEnd`, `Seat::put_by`), and what was kept is forgotten when it is in
 front again. The next launch reopens the route it was at, and its view starts
 from that state, whether or not a node answers. The state waits until a view

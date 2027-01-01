@@ -290,7 +290,7 @@ impl Seats {
             let network = &self.network;
             let routed = self.map.entry(instance).or_insert_with(|| {
                 came = true;
-                let seat = cx.new(|cx| Seat::on(network.clone(), program, instance, cx));
+                let seat = cx.new(|cx| Seat::at(network.clone(), program, instance, placed, cx));
                 let intents = cx.subscribe(&seat, move |this, _, turn: &Turn, cx| {
                     let mut intents = turn.0.clone();
                     if this.leaving.contains_key(&instance) {

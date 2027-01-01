@@ -395,6 +395,16 @@ impl Seat {
         instance: u64,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::at(network, program, instance, Placed::default(), cx)
+    }
+
+    pub(crate) fn at(
+        network: Arc<crate::runtime::Network>,
+        program: &'static str,
+        instance: u64,
+        placed: Placed,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let theme = cx.observe_global::<gpui_kit::component::Theme>(|this, cx| this.turn(cx));
         let languages = cx.observe_global::<crate::locale::Languages>(|this, cx| this.turn(cx));
         let shortcuts = cx.observe_global::<Chosen>(|this, cx| this.turn(cx));
@@ -404,7 +414,7 @@ impl Seat {
             this.turn(cx);
         });
         let program = crate::runtime::current_id(&network, program);
-        let mounted = mounted(&network, program, instance);
+        let mounted = mount(&network, program, instance, placed.card);
         // a seat claimed with its code compiled starts here and now
         let starts_at_once = {
             let locked = lock(&mounted);
@@ -424,7 +434,7 @@ impl Seat {
             }
         });
         let notice = Notice::of(&lock(&mounted));
-        Self {
+        let mut seat = Self {
             program,
             instance,
             mounted,
@@ -498,7 +508,9 @@ impl Seat {
             stands_apart: false,
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
-        }
+        };
+        seat.set_placed(placed, cx);
+        seat
     }
 
     /// A seat for `code`, which this device hands over itself, on a network of its own that reaches
@@ -1811,6 +1823,9 @@ impl Seat {
     }
 
     fn holds(&self, locked: &Mounted) -> Option<Holds> {
+        if locked.card {
+            return None;
+        }
         let Slot::Ready(view) = &locked.slot else {
             let on = lock(&self.network.connection).clone();
             let (program, pane) = (self.program(), self.instance);

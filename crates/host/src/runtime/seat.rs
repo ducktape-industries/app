@@ -7,6 +7,7 @@ use std::task::Poll;
 
 pub(super) struct Mounted {
     pub(super) instance: u64,
+    card: bool,
     /// Its code is this device's own to hand over ([`Network::given`]): no list of the network's
     /// programs loads it or retires it.
     pub(super) is_given: bool,
@@ -75,6 +76,7 @@ impl Mounted {
     pub(super) fn seat() -> Arc<Mutex<Self>> {
         Arc::new(Mutex::new(Self {
             instance: 0,
+            card: false,
             is_given: false,
             rev: 0,
             slot: Slot::Loading,
@@ -280,6 +282,7 @@ impl Mounted {
             view.stop();
         }
         self.instance = 0;
+        self.card = false;
         self.generation += 1;
         self.swap = None;
         self.to_start = None;
@@ -765,10 +768,20 @@ pub(super) fn hold_code(mounted: &Arc<Mutex<Mounted>>) {
     }
 }
 
+#[cfg(test)]
 pub(super) fn mounted(
     network: &Network,
     program: &'static str,
     instance: u64,
+) -> Arc<Mutex<Mounted>> {
+    mount(network, program, instance, false)
+}
+
+fn mount(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    card: bool,
 ) -> Arc<Mutex<Mounted>> {
     let program = current_id(network, program);
     let is_given = network.given(program).is_some();
@@ -777,7 +790,7 @@ pub(super) fn mounted(
     }
     let snapshot = lock(&network.connection).clone();
     let session = network.props.borrow().clone();
-    let a_state_waits = super::left::waits(&snapshot, program, instance, &session);
+    let a_state_waits = !card && super::left::waits(&snapshot, program, instance, &session);
     let mut registry = lock(&network.seats);
     let listing = network.roster.program_listing(program);
     let code = listing.code();
@@ -792,6 +805,7 @@ pub(super) fn mounted(
         locked.starts_again();
     }
     locked.instance = instance;
+    locked.card = card;
     locked.is_given = is_given;
     if let Slot::Ready(view) = &mut locked.slot {
         view.placed_in(instance);
@@ -1784,7 +1798,7 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
 }
 
 pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str) {
-    let (pending, instance) = {
+    let (pending, instance, card) = {
         let mut locked = lock(&mounted);
         let Some(pending) = locked.to_start.take() else {
             return;
@@ -1792,7 +1806,7 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         if pending.generation != locked.generation {
             return;
         }
-        (pending, locked.instance)
+        (pending, locked.instance, locked.card)
     };
     let Parked {
         code,
@@ -1807,7 +1821,9 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         let on = asked_of.current();
         let fresh = View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
         let session = on.on.session_of_its_reader().await;
-        left = super::left::found(&on, program, instance, &session).await;
+        if !card {
+            left = super::left::found(&on, program, instance, &session).await;
+        }
         let state = left.as_ref().map(|left| left.state.clone());
         fresh.started_from(state, &shown, &mut timing).await
     };
