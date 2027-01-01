@@ -1010,15 +1010,23 @@ fn colour_where_the_cards_scrollbar_rests(native: &mut VisualTestContext) -> gpu
         .expect("the card");
     let edge = |n: usize| card["bounds"][n].as_f64().unwrap() as f32;
     let (right, top) = (edge(2), edge(1));
-    let (quads, scale) = native.update(|window, _| (window.painted_quads(), window.scale_factor()));
-    let at = gpui_kit::point(px(right - 8.), px(top + 16.)).scale(scale);
-    let there = quads.iter().rev().filter(|quad| {
-        let seen = quad.bounds.intersect(&quad.content_mask.bounds);
-        seen.contains(&at)
-    });
-    let mut filled = there.filter_map(|quad| quad.background.as_solid());
-    filled
-        .find(|colour| colour.a > 0.)
+    let at = gpui_kit::point(px(right - 8.), px(top + 16.));
+    native.update(|window, _| ground_at(window, at.scale(window.scale_factor())).1)
+}
+
+fn ground_at(
+    window: &Window,
+    at: gpui_kit::Point<gpui_kit::ScaledPixels>,
+) -> (gpui_kit::Bounds<gpui_kit::ScaledPixels>, gpui_kit::Hsla) {
+    let quads = window.painted_quads();
+    quads
+        .iter()
+        .rev()
+        .find_map(|quad| {
+            let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+            let colour = quad.background.as_solid()?;
+            (seen.contains(&at) & (colour.a > 0.)).then_some((seen, colour))
+        })
         .expect("the card's ground")
 }
 
@@ -1156,6 +1164,40 @@ fn a_question_that_comes_up_under_a_press_is_not_answered_by_it(cx: &mut TestApp
         Some(true),
         "once the person came to it"
     );
+}
+
+#[gpui_kit::test]
+fn a_dangerous_verb_keeps_its_colour_when_it_comes_up_under_a_finger(cx: &mut TestAppContext) {
+    let (view, mut native) = open(seeds::desk(), cx);
+    super::activate(&mut native);
+    let ask = |native: &mut VisualTestContext| {
+        let words = InEach::made(|_| consent::Card {
+            head: Words::as_is("Revoke this agent?"),
+            verb: Words::as_is("Confirm"),
+            danger: true,
+            ..Default::default()
+        });
+        let told = consent::queue("chat", 0, words).expect("queued");
+        sync(&view, native);
+        told
+    };
+    let first = ask(&mut native);
+    let at = bar_button(&mut native, "consent-approve");
+    let middle = native.update(|window, _| at.scale(window.scale_factor()));
+    let (button, danger) = native.update(|window, _| ground_at(window, middle));
+    let edge = gpui_kit::point(middle.x, button.top());
+    drop(first);
+    sync(&view, &mut native);
+    taps(at, &mut native);
+    let mut told = ask(&mut native);
+    native.update(|window, _| {
+        assert_ne!(ground_at(window, middle).1, danger, "not filled yet");
+        assert_eq!(ground_at(window, edge).1, danger, "the red outline");
+    });
+    taps(at, &mut native);
+    assert_eq!(answered(&mut told), None);
+    taps(at, &mut native);
+    assert_eq!(answered(&mut told), Some(true));
 }
 
 #[gpui_kit::test]

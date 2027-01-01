@@ -280,7 +280,7 @@ fn follows(came: &Entity<Came>, is_in_sight: bool) -> Canvas<()> {
 #[derive(IntoElement)]
 struct Yes {
     verb: Words,
-    ground: design::Color,
+    tone: design::Color,
     is_in_sight: bool,
     sizes: Sizes,
     palette: design::Palette,
@@ -290,7 +290,10 @@ struct Yes {
 impl RenderOnce for Yes {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let came = window.use_keyed_state("consent-came", cx, |_, _| Came::default());
-        let ground = Some(self.ground).filter(|_| came.read(cx).takes_a_press());
+        let paint = match came.read(cx).takes_a_press() {
+            true => Paint::Filled(self.tone),
+            false => Paint::Outline(self.tone),
+        };
         let follows = follows(&came, self.is_in_sight);
         let (pressed, read) = (self.approved.clone(), self.approved);
         let fills = self.sizes.spread & !self.sizes.stacked;
@@ -303,7 +306,7 @@ impl RenderOnce for Yes {
             }
         };
         let (id, sizes) = ("consent-approve", &self.sizes);
-        button(id, self.verb, sizes, self.palette, ground, run)
+        button(id, self.verb, sizes, self.palette, paint, run)
             .relative()
             .when(fills, |verb| verb.flex_1())
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| read(cx))
@@ -366,7 +369,7 @@ pub fn card(
         said.refuse.unwrap_or_else(|| say!(t, cancel)),
         &sizes,
         palette,
-        None,
+        Paint::Cancel,
         {
             let answer = answer.clone();
             move |_, _, cx| answer(Answer::No, cx)
@@ -380,13 +383,13 @@ pub fn card(
         })
     });
     let ways = div().flex().flex_col().children(ways);
-    let ground = match said.danger {
+    let tone = match said.danger {
         true => palette.danger,
         false => palette.primary,
     };
     let verb = Yes {
         verb: said.verb,
-        ground,
+        tone,
         is_in_sight: question.is_in_sight,
         sizes,
         palette,
@@ -524,18 +527,24 @@ fn row(id: &str, at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette)
     crate::a11y::read_as(row, said)
 }
 
-/// A button filled with `ground`, or an outline.
+enum Paint {
+    Cancel,
+    Outline(design::Color),
+    Filled(design::Color),
+}
+
 fn button(
     id: &'static str,
     label: Words,
     sizes: &Sizes,
     palette: design::Palette,
-    ground: Option<design::Color>,
+    paint: Paint,
     run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let (edge, ink) = match ground {
-        Some(ground) => (ground, palette.background),
-        None => (palette.border_strong, palette.foreground),
+    let (edge, ink, ground) = match paint {
+        Paint::Cancel => (palette.border_strong, palette.foreground, None),
+        Paint::Outline(tone) => (tone, tone, None),
+        Paint::Filled(tone) => (tone, palette.background, Some(tone)),
     };
     let button = face(sizes.body, design::weight::MEDIUM, false)
         .id(id)
