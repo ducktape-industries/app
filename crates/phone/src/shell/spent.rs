@@ -1,6 +1,8 @@
 //! What the app takes of this phone, kept for when the phone runs hot: a line of JSON in `spent.log` each time the
 //! screen on show, the heat, the battery, its cable, power saving or the app's place in front changes, saying how the
-//! phone stood until then and what was spent meanwhile. It goes on over launches, and [`super::share_log`] hands it over.
+//! phone stood until then, what was spent meanwhile and how it stands from there. Each launch begins with a line of its
+//! own, so a run that says last that it stands in front ended there, and nobody put it away. It goes on over launches,
+//! and [`super::share_log`] hands it over.
 
 use super::Phone;
 use super::stack::{Stack, Tab};
@@ -53,10 +55,11 @@ struct Stands {
 
 impl Stands {
     fn now(stack: &Entity<Stack>, battery: Option<Battery>, cx: &App) -> Self {
-        let behind = cx.try_global::<Backgrounded>().is_some_and(|it| it.0);
+        // a launch stands behind until the scene says that it came to the front: iOS launches the app there too, for a push
+        let in_front = cx.try_global::<Backgrounded>().is_some_and(|it| !it.0);
         Self {
             screen: on_show(stack.read(cx)),
-            in_front: !behind,
+            in_front,
             heat: match cx.thermal_state() {
                 ThermalState::Nominal => "nominal",
                 ThermalState::Fair => "fair",
@@ -100,13 +103,23 @@ impl Taken {
     }
 }
 
-/// How the phone stood `until` (Unix seconds) for `awake_ms`, and what the app took then.
+/// A launch: when it `began` (Unix seconds), of which build, and how the phone stands from there.
+#[derive(Serialize)]
+struct Began<'a> {
+    began: u64,
+    build: &'static str,
+    stands: &'a Stands,
+}
+
+/// How the phone stood `until` (Unix seconds) for `awake_ms`, what the app took then, and how the phone `stands` from there.
 #[derive(Serialize)]
 struct Line<'a> {
     until: u64,
     awake_ms: u64,
     #[serde(flatten)]
     stood: &'a Stands,
+    stands: &'a Stands,
+    memory: Option<u64>,
     processor_ms: u64,
     main_thread_ms: u64,
     frames_drawn: u64,
@@ -125,8 +138,20 @@ struct ViewLine {
     renders: u64,
 }
 
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
 impl<'a> Line<'a> {
-    fn of(stood: &'a Stands, awake: Duration, before: &Taken, now: &Taken) -> Self {
+    fn of(
+        stood: &'a Stands,
+        stands: &'a Stands,
+        awake: Duration,
+        before: &Taken,
+        now: &Taken,
+    ) -> Self {
         let ms = |time: Duration| time.as_millis() as u64;
         let views = now.views.iter().filter_map(|(program, spent)| {
             let spent = spent.since(before.views.get(program).copied().unwrap_or_default());
@@ -139,11 +164,11 @@ impl<'a> Line<'a> {
             (spent != Spent::default()).then_some((*program, line))
         });
         Self {
-            until: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs()),
+            until: unix_seconds(),
             awake_ms: ms(awake),
             stood,
+            stands,
+            memory: crate::os::footprint_bytes().0,
             processor_ms: ms(now.processor.saturating_sub(before.processor)),
             main_thread_ms: ms(now.main_thread.saturating_sub(before.main_thread)),
             frames_drawn: now.frames.drawn - before.frames.drawn,
@@ -152,11 +177,17 @@ impl<'a> Line<'a> {
             draws: draws::so_far(),
         }
     }
+}
 
-    fn write_to(&self, log: &mut Log) -> std::io::Result<()> {
-        let mut text = serde_json::to_vec(self)?;
-        text.push(b'\n');
-        log.write_all(&text)
+fn write(line: &impl Serialize, log: &mut Log) {
+    let written = serde_json::to_vec(line)
+        .map_err(std::io::Error::from)
+        .and_then(|mut text| {
+            text.push(b'\n');
+            log.write_all(&text)
+        });
+    if let Err(error) = written {
+        tracing::warn!(target: "ducktape::phone", %error, "what the app took of this phone was not written");
     }
 }
 
@@ -173,7 +204,7 @@ struct Record {
 
 impl Record {
     fn new(
-        log: Log,
+        mut log: Log,
         battery_moves: async_channel::Receiver<Battery>,
         stack: Entity<Stack>,
         cx: &mut Context<Self>,
@@ -195,10 +226,17 @@ impl Record {
                 }
             }
         });
+        let stands = Stands::now(&stack, None, cx);
+        let began = Began {
+            began: unix_seconds(),
+            build: crate::os::COMMIT.unwrap_or("unknown"),
+            stands: &stands,
+        };
+        write(&began, &mut log);
         Self {
             log,
             battery: None,
-            stands: Stands::now(&stack, None, cx),
+            stands,
             since: cx.background_executor().now(),
             taken: Taken::now(),
             stack,
@@ -214,10 +252,8 @@ impl Record {
         }
         let (now, taken) = (cx.background_executor().now(), Taken::now());
         let awake = now.saturating_duration_since(self.since);
-        let line = Line::of(&self.stands, awake, &self.taken, &taken);
-        if let Err(error) = line.write_to(&mut self.log) {
-            tracing::warn!(target: "ducktape::phone", %error, "what the app took of this phone was not written");
-        }
+        let line = Line::of(&self.stands, &stands, awake, &self.taken, &taken);
+        write(&line, &mut self.log);
         (self.stands, self.since, self.taken) = (stands, now, taken);
     }
 }

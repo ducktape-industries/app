@@ -329,8 +329,17 @@ of JSON each time one of these changes, about the time since the line before: th
 is in front, the heat iOS reports, the battery and its cable, and power saving. No clock writes one: a phone left alone
 on one screen writes one as its battery moves, and the time the app was ended in goes unwritten.
 
+Each launch begins with a line of its own: `began` (Unix seconds), the `build`'s commit, and how the phone `stands`,
+with `in_front` false until iOS says that the app came to the front, for a push may launch it behind. It says how the run
+before it ended. A person who closes the app puts it behind first, so the line above says `stands` with `in_front` false.
+Where that says true, the app ended on screen: it crashed, iOS ended it or the phone went off, and the line above has the
+heat, the processor's time and the memory until then. iOS ends an app that is behind whenever it likes, and a launch with
+nothing after it ended before it ever came to the front.
+
 - `until` (Unix seconds) and `awake_ms`: when that time ended, and how much of it the phone was awake.
-- `screen`, `in_front`, `heat`, `battery`, `charging`, `saves_power`: how the phone stood all through it.
+- `screen`, `in_front`, `heat`, `battery`, `charging`, `saves_power`: how the phone stood all through it, and the same
+  six under `stands`, how it stands from there.
+- `memory`: what iOS counts against the app's limit, in bytes, as that time ended.
 - `processor_ms`, `main_thread_ms`: the processor's time the app's process took, and its main thread's share, where
   screens are drawn. Views run in WebKit's own process on iOS and are in neither.
 - `frames_drawn`, `frames_shown`: how often the window, or a part of it alone, was laid out and painted anew, and how

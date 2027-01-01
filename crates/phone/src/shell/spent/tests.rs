@@ -15,6 +15,10 @@ fn stood(line: &Value) -> Value {
     json!([line["screen"], line["battery"], line["in_front"]])
 }
 
+fn is_a_launch(line: &Value) -> bool {
+    line["began"].is_u64() && line["build"].is_string()
+}
+
 #[gpui_kit::test]
 fn a_line_says_how_the_phone_stood_and_what_was_spent_as_it_stands_otherwise(
     cx: &mut TestAppContext,
@@ -39,6 +43,8 @@ fn a_line_says_how_the_phone_stood_and_what_was_spent_as_it_stands_otherwise(
     };
 
     let record = kept(cx);
+    cx.update(|cx| cx.set_global(Backgrounded(false)));
+    cx.run_until_parked();
     stack.update(cx, |stack, cx| {
         stack.push(NOW);
         cx.notify();
@@ -53,22 +59,31 @@ fn a_line_says_how_the_phone_stood_and_what_was_spent_as_it_stands_otherwise(
     battery(82, cx);
     cx.update(|cx| cx.set_global(Backgrounded(true)));
     cx.run_until_parked();
-    let written = lines(dir.path());
+    let mut written = lines(dir.path());
+    let began = written.remove(0);
+    assert!(is_a_launch(&began), "{began}");
+    assert_eq!(stood(&began["stands"]), json!(["home", null, false]));
     let expected = [
+        json!(["home", null, false]),
         json!(["home", null, true]),
         json!([NOW, null, true]),
         json!([NOW, 83, true]),
         json!([NOW, 82, true]),
     ];
     assert_eq!(written.iter().map(stood).collect::<Vec<_>>(), expected);
-    assert_eq!(written[2]["awake_ms"], 60_000);
+    let stands = written.iter().map(|line| stood(&line["stands"]));
+    let from_there = [&expected[1..], &[json!([NOW, 82, false])]].concat();
+    assert_eq!(stands.collect::<Vec<_>>(), from_there);
+    assert_eq!(written[3]["awake_ms"], 60_000);
     let took = json!({ "ticks": 1, "ticking_ms": 7, "fuel": 90, "renders": 0 });
-    assert_eq!(written[2]["views"][NOW], took);
-    assert_eq!(written[3]["views"][NOW], Value::Null);
+    assert_eq!(written[3]["views"][NOW], took);
+    assert_eq!(written[4]["views"][NOW], Value::Null);
 
     drop(record);
     let _next_launch = kept(cx);
     cx.update(|cx| cx.set_global(Backgrounded(false)));
     cx.run_until_parked();
-    assert_eq!(lines(dir.path()).len(), 5, "the launch before's lines went");
+    let written = lines(dir.path());
+    assert_eq!(written.len(), 8, "the launch before's lines went");
+    assert!(is_a_launch(&written[6]));
 }

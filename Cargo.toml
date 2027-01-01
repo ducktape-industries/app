@@ -319,6 +319,8 @@ commonware-p2p = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf23
 commonware-resolver = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
 # a peer hears that this computer's halo stopped (core's vendor/README.md)
 quinn-proto = { git = "duck://duckpond-725bcad1/forge/core", rev = "fde85cf239fc5e3b33bfa273965f42e6bd093f74" }
+# a halo whose sockets iOS took away ends, and another is begun; from the commit that brought it, until the pin above passes it
+quinn = { git = "duck://duckpond-725bcad1/forge/core", rev = "2d7ec89fac4592cb63753412591d3906ae936d30" }
 # each with what it changes in its README.ducktape.md
 accesskit_ios = { path = "vendor/accesskit-ios" }
 sysinfo = { path = "vendor/sysinfo" }
