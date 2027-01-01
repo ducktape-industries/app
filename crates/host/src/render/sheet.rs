@@ -11,8 +11,8 @@ use crate::locale::Tongue;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    ClickEvent, DefiniteLength, GestureTuning, PanWay, Refineable as _, TouchDragEvent, TouchPhase,
-    TouchThrow, relative,
+    ClickEvent, DefiniteLength, GestureTuning, PanWay, TouchDragEvent, TouchPhase, TouchThrow,
+    relative,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -37,18 +37,9 @@ pub(super) struct SheetState {
 /// How far over the middle of its room a modal's top was drawn last.
 type Top = Rc<Cell<Option<Pixels>>>;
 
-/// How far over the middle of its room a modal `tall` high has its top: where it had it, while the
-/// room still holds it there, else where it stands in the middle.
-fn over_the_middle(had: Option<Pixels>, tall: Pixels, room: Pixels) -> Pixels {
-    let half = room / 2.;
-    let holds = |top: &Pixels| *top <= half && tall - *top <= half;
-    had.filter(holds).unwrap_or(tall / 2.)
-}
-
 /// The room a modal stands in, which draws it with its top where it was.
 struct Standing {
     modal: AnyElement,
-    laid: Option<LayoutId>,
     top: Top,
 }
 
@@ -70,13 +61,11 @@ impl Element for Standing {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let modal = self.modal.request_layout(window, cx);
-        self.laid = Some(modal);
-        let mut room = div().size_full().min_h_0().flex().flex_col();
-        room = room.items_center().justify_center();
-        let mut style = gpui_kit::Style::default();
-        style.refine(room.style());
-        (window.request_layout(style, [modal], cx), ())
+        let style = gpui_kit::Style {
+            size: size(relative(1.).into(), relative(1.).into()),
+            ..Default::default()
+        };
+        (window.request_layout(style, [], cx), ())
     }
 
     fn prepaint(
@@ -88,13 +77,14 @@ impl Element for Standing {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(modal) = self.laid.map(|modal| window.layout_bounds(modal)) else {
-            return;
-        };
-        let top = over_the_middle(self.top.get(), modal.size.height, room.size.height);
+        let half = room.size.height / 2.;
+        let held = self.top.get().filter(|top| *top <= half);
+        let left = size(room.size.width, half + held.unwrap_or(half));
+        let modal = self.modal.layout_as_root(left.map(Into::into), window, cx);
+        let top = held.unwrap_or(modal.height / 2.);
         self.top.set(Some(top));
-        let moved = point(px(0.), room.center().y - top - modal.top());
-        window.with_element_offset(moved, |window| self.modal.prepaint(window, cx));
+        let origin = room.center() - point(modal.width / 2., top);
+        self.modal.prepaint_at(origin, window, cx);
     }
 
     fn paint(
@@ -905,7 +895,7 @@ impl ViewTree {
             panel = panel
                 .w_full()
                 .max_w(px(WIDEST))
-                .max_h(body.height)
+                .max_h(relative(1.))
                 .when(crate::contract::os().facts().touch_first, |panel| {
                     panel.child(div().flex_none().h(px(HANDLE_BAND)))
                 });
@@ -1000,8 +990,7 @@ impl ViewTree {
                 let state = self.sheets.get(&path);
                 let top = state.map(|state| state.top.clone()).unwrap_or_default();
                 let modal = panel.into_any_element();
-                let laid = None;
-                layer.p(px(16.)).child(Standing { modal, laid, top })
+                layer.p(px(16.)).child(Standing { modal, top })
             }
         };
         let mut layer = layer.children(under_the_home_bar).children(own);

@@ -295,7 +295,7 @@ fn stands(
 }
 
 #[gpui_kit::test]
-fn a_modal_that_gets_shorter_keeps_its_top_and_what_is_over_the_change(
+fn a_modal_keeps_its_top_even_when_the_extra_rows_have_to_scroll(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (tree, mut native, _events, _subscription) = open(cx, 1000., 900.);
@@ -307,7 +307,27 @@ fn a_modal_that_gets_shorter_keeps_its_top_and_what_is_over_the_change(
     let taller = stands(&tree, &mut native, Some(400.));
     assert_eq!(taller, (150., 550.), "and went down again");
     let tallest = stands(&tree, &mut native, Some(800.));
-    assert_eq!(tallest, (50., 850.), "one its room no longer holds there");
+    assert_eq!(tallest, (150., 950.), "the rows keep their place and size");
+    native.update(|window, _| {
+        let panel = window.find(host_id("sheet-panel")).bounds();
+        assert_eq!(panel.top(), px(150.));
+        assert_eq!(panel.bottom(), px(884.), "it scrolls inside the inset");
+    });
+    let folded = stands(&tree, &mut native, Some(600.));
+    assert_eq!(folded, opened);
+    stands(&tree, &mut native, Some(800.));
+    let over = point(px(500.), px(450.));
+    native.simulate_mouse_move(over, None, Default::default());
+    native.simulate_event(gpui_kit::ScrollEvent {
+        position: over,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-800.))),
+        ..Default::default()
+    });
+    native.update(crate::render::draw_frame);
+    native.update(|window, _| {
+        let rows = window.find(crate::render::view_id("rows")).bounds();
+        assert_eq!(rows.bottom(), px(884.), "the last row comes into view");
+    });
     stands(&tree, &mut native, None);
     let again = stands(&tree, &mut native, Some(100.));
     assert_eq!(again, (400., 500.), "opened anew, in the middle");
