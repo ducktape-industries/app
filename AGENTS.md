@@ -187,8 +187,9 @@ machine other builds keep busy. A test that leans on what they share fails by ch
 change is staged out of `main`'s line.
 
 - A wait has no limit, so a test that waits for what never comes holds `main`'s line until somebody looks. A
-  change that adds a test which waits names in its body what in the test itself ends each wait, and is refused
-  without it.
+  change that adds a test which waits names in its body what in the test itself ends each wait. One that has
+  something wait where it answered or failed before names the tests that waited for that answer, which nothing
+  ends any more. Either is refused without it.
 - A crate's tests end with its longest one, and every change in `main`'s line waits for that end.
   Each window a test leaves open is walked with Tab as the test ends (`crates/host/src/ax/held.rs`),
   one after another, which takes seconds for a screen of many fields. So what holds of every screen
