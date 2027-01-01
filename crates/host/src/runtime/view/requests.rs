@@ -284,7 +284,7 @@ impl View {
         press.is_some_and(|press| press.spend())
     }
 
-    fn asked(&mut self, request: wire::Request, props: &Option<Props>) {
+    pub(super) fn asked(&mut self, request: wire::Request, props: &Option<Props>) {
         let (id, in_borsh) = (request.id, self.built_before_bodies());
         match self.older.asked(request, in_borsh) {
             Ok(request) => self.answer(request, props),

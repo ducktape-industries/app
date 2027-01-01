@@ -21,6 +21,8 @@ pub struct Ambient {
     pub viewport: Option<(f32, f32, f32)>,
     pub locale: Option<Vec<String>>,
     pub chosen: Chosen,
+    pub session: Option<Props>,
+    pub key: Option<Vec<u8>>,
 }
 
 impl View {
@@ -516,8 +518,9 @@ impl View {
     }
 
     /// The host's facts this drawn view holds, for its replacement to draw
-    /// its first tree by: the theme, the pointer and the body it is laid
-    /// out in, as the seat last told them. The offset is the host's to read at any time.
+    /// its first tree by: the theme, the pointer, the body it is laid out
+    /// in and who reads here, as the seat last told them. The offset is the
+    /// host's to read at any time.
     fn ambient(&self) -> Ambient {
         Ambient {
             theme: self.theme_sent,
@@ -529,13 +532,17 @@ impl View {
                 .map(|((width, height), rem)| (width, height, rem)),
             locale: self.locale_sent.clone(),
             chosen: self.chosen.clone(),
+            session: self.props_followed.clone(),
+            key: self.key_current.clone(),
         }
     }
 
     /// A replacement hears the host's facts before its first frame, so the
     /// tree it draws is themed, laid out to its pane and in the reader's
-    /// zone, and the seat's first turn finds nothing to tell it.
-    fn seed(&mut self, ambient: Ambient) {
+    /// zone, and the seat's first turn finds nothing to tell it. Who reads
+    /// is no event but the answer to what it asks ([`Self::first_frame`]),
+    /// so that comes back to be told there.
+    fn seed(&mut self, ambient: Ambient) -> Option<Props> {
         if let Some((dark, look)) = ambient.theme {
             self.sync_theme(dark, look);
         }
@@ -554,6 +561,8 @@ impl View {
         self.sync_offset(kernel::offset_minutes());
         self.sync_shortcuts(&ambient.chosen);
         self.sync_keys();
+        self.set_key(ambient.key);
+        ambient.session
     }
 
     fn handover(&mut self, to: &[u8; 32]) -> Handover {
@@ -623,9 +632,9 @@ impl View {
         timing: &mut LoadTiming,
     ) -> Result<Self, Failure> {
         let mut fresh = fresh.started_from(state, shown, timing).await?;
-        fresh.seed(ambient);
+        let session = fresh.seed(ambient);
         let framed = Instant::now();
-        let frame = fresh.first_frame(shown).await;
+        let frame = fresh.first_frame(&session, shown).await;
         let first_frame = framed.elapsed();
         timing.first_frame = Some(first_frame);
         crate::perf::record(
@@ -1087,11 +1096,21 @@ impl View {
         }
     }
 
-    /// A restored instance's first ticks, until one leaves nothing owed
-    /// (the resync a picture it names by hash alone may cost it,
-    /// `Pictures::hold`): its whole tree, or it is no replacement. Its
-    /// requests wait for the first redraw.
-    pub async fn first_frame(&mut self, shown: &str) -> Result<(), Phrase> {
+    /// A restored instance's first ticks, until one leaves nothing owed:
+    /// its whole tree, or it is no replacement. Owed is the resync a
+    /// picture it names by hash alone may cost it (`Pictures::hold`), and
+    /// who reads here (`session`), which its first tick asked. A view may
+    /// keep that out of its state and draw by it, as one does that frames
+    /// another by a link of its network: a tree made without it has no such
+    /// frame, and the seat would let go of the one that stands there, with
+    /// all it has read. What else it asks waits for the first redraw, so
+    /// one that is let go of before has asked nobody anything.
+    pub async fn first_frame(
+        &mut self,
+        session: &Option<Props>,
+        shown: &str,
+    ) -> Result<(), Phrase> {
+        let mut untold = Some(session);
         let mut requests = Vec::new();
         let mut cancels = Vec::new();
         loop {
@@ -1106,6 +1125,15 @@ impl View {
             }
             requests.append(&mut self.frame.requests);
             cancels.append(&mut self.frame.cancels);
+            if let Some(session) = untold.take() {
+                let asks_who_reads = |asked: &mut wire::Request| {
+                    asked.kind == wire::methods::HostSession::KIND
+                        || asked.kind == wire::methods::WatchKey::KIND
+                };
+                for asked in requests.extract_if(.., asks_who_reads) {
+                    self.asked(asked, session);
+                }
+            }
             if self.pending.is_empty() {
                 break;
             }

@@ -421,6 +421,80 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
     );
 }
 
+/// A view starts over after a node was away for a minute, and as new code of it lands. This one
+/// draws the frame only once it was told who reads here, and says nothing of that in its state.
+#[gpui_kit::test]
+fn a_frame_goes_on_as_the_view_that_embeds_it_starts_over(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PARENT: &str = "frames-start-over-parent";
+    const CHILD: &str = "frames-start-over-child";
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_for_test(&network, CHILD, 320);
+    let asks_who_reads = wire::Frame {
+        root: Some(framing(&[])),
+        requests: vec![wire::Request {
+            id: 1,
+            kind: wire::methods::HostSession::KIND.into(),
+            payload: wire::encode(&()),
+        }],
+        ..Default::default()
+    };
+    let was_told = wire::Frame {
+        root: Some(framing(&["test:frames-start-over-child"])),
+        ..Default::default()
+    };
+    let wat = super::super::first_frame_tests::frames_wat(&[asks_who_reads, was_told]);
+    let reads_its_state = "(i32.load8_u (local.get 0))";
+    assert!(wat.contains(reads_its_state));
+    let code = wat.replace(reads_its_state, "(i32.const 0)");
+    let code = crate::runtime::view::prepared_for_test(code);
+    let declared = [wire::methods::Capability::Host];
+    crate::runtime::seat_code_for_test(&network, PARENT, 320, code);
+    crate::runtime::declare_for_test(&network, PARENT, &declared);
+    let (parent, mut native) = opened(cx, &network, PARENT);
+    let reader = crate::runtime::props(true, "dev", "aa", Some(Some(4)), "");
+    native.update(|_, cx| parent.update(cx, |seat, cx| seat.set_props(reader, cx)));
+    native.run_until_parked();
+    draw_now(&mut native);
+    let child = seated(&shown(&parent, &native), &the_first_frame());
+
+    let pane = parent.read_with(&native, |seat, _| (seat.program(), seat.instance()));
+    let mounted = network.seats.lock().unwrap()[&pane].clone();
+    let alive = |mounted: &Mutex<Mounted>| match &lock(mounted).slot {
+        Slot::Ready(view) => view.alive.clone(),
+        _ => panic!("not seated"),
+    };
+    let old = alive(&mounted);
+    let generation = lock(&mounted).start();
+    let load = Load {
+        program: PARENT,
+        seat: mounted.clone(),
+        generation,
+        asked_of: network.connection.lock().unwrap().clone(),
+        code: Some((::abi::BlobId::Sha256([7; 32]), false)),
+    };
+    load.land(|load, _| {
+        let mut again = ViewCode::for_test("", "", 320);
+        again.hash = code;
+        again.listing.capabilities = declared.to_vec();
+        Ok(Loaded::Swap {
+            code: again,
+            shown: load.program.into(),
+        })
+    });
+    native.run_until_parked();
+    draw_now(&mut native);
+    assert!(
+        !Arc::ptr_eq(&alive(&mounted), &old),
+        "the view started over"
+    );
+    assert_eq!(
+        seated(&shown(&parent, &native), &the_first_frame()),
+        child,
+        "its first tree holds the frame, which goes on with what it read"
+    );
+}
+
 fn page(key: &str, depth: u32, children: Vec<wire::Node>) -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name(key.to_owned().into())),

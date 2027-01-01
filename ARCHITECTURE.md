@@ -1808,26 +1808,29 @@ connection, has the views start over (`Session::answers`,
 replaced by a new instance of the code it runs, or of newer code if the network
 has it, the way a deployment replaces it (`swap_in` in
 `crates/host/src/runtime/seat.rs`), any other one as it is next seen, and one
-that failed loads again. What failed, a view or the list of programs, stands as on
-its way from that moment, not as failed until the answer comes. The new
+that failed loads again. What failed, a view or the list of programs, stands as
+on its way from that moment, not as failed until the answer comes. The new
 instance starts from the state the drawn one hands over, so its place stays, and
 it asks the network for everything else again; a write that was not sent yet is
-its network's outbox's and goes on. Each text field goes over as it stands, so
-the person writes on in it: the keys, the caret, a syllable they are composing
-and the undo stay, and the new view is told what they wrote since that state was
-taken (`ViewTree::take_presentation`, `ViewTree::mount_field`). A press, or a key
-the view takes, made while the new instance is being prepared is answered at once
-by the view it was made in: the new instance is let go of, however far it is, and
-prepared again after it (`View::replacement`,
-`View::has_an_act_only_it_can_answer`), so that one which never answers takes no
-press from anybody. A view waits with it while only its
+its network's outbox's and goes on. The facts of the host that the drawn one was
+told, who reads here among them, the new one hears before the tree that takes
+its place is made (`View::first_frame`), so that a view framed in it, whose link
+it makes of them, is in that tree and goes on with what it read. Each text field
+goes over as it stands, so the person writes on in it: the keys, the caret, a
+syllable they are composing and the undo stay, and the new view is told what
+they wrote since that state was taken (`ViewTree::take_presentation`,
+`ViewTree::mount_field`). A press, or a key the view takes, made while the new
+instance is being prepared is answered at once by the view it was made in: the
+new instance is let go of, however far it is, and prepared again after it
+(`View::replacement`, `View::has_an_act_only_it_can_answer`), so that one which
+never answers takes no press from anybody. A view waits with it while only its
 running instance can finish something: a call, a camera or a microphone, files
 the person picked, a request whose answer it has not heard yet
-(`Seat::finishes_before`). A notifier that ended
-starts again there too (`Notifiers::start_over`), and one that runs goes on:
-what it follows is asked again by the network once the node answers
-(`crates/host/src/runtime/kernel/node/standing.rs`). Until the node is heard, nothing
-starts over.
+(`Seat::finishes_before`). A notifier that ended starts again there too
+(`Notifiers::start_over`), and one that runs goes on: what it follows is asked
+again by the network once the node answers
+(`crates/host/src/runtime/kernel/node/standing.rs`). Until the node is heard,
+nothing starts over.
 
 What a view follows through its node names how a connect opens it again
 (`Follow` in `crates/host/src/runtime/kernel/node.rs`), and a seat that is
