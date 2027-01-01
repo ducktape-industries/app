@@ -160,6 +160,65 @@ fn a_view_an_edge_cuts_is_drawn_where_it_does_not_fit_what_shows_it(cx: &mut Tes
     }
 }
 
+/// A row of 2000 points, and what it holds: a view at its start, one at 1000 and one at 1800 with
+/// another in it.
+fn far_apart(cx: &mut TestAppContext) -> (Entity<Piece>, [Entity<Piece>; 4]) {
+    let card = |cx: &mut TestAppContext| {
+        let within = |color| boxed(20., 20.).rounded(px(3.)).bg(color);
+        piece(cx, move |_, _| {
+            let card = boxed(60., 40.).flex().border_1().bg(blue());
+            card.child(within(green())).child(within(red()))
+        })
+    };
+    let [near, far, within] = std::array::from_fn(|_| card(cx));
+    let held = within.clone();
+    let around = piece(cx, move |_, _| {
+        let held = held.clone().retained();
+        boxed(100., 60.).bg(green()).p(px(10.)).child(held)
+    });
+    let places = [0., 1000., 1800.];
+    let held = [near.clone(), far.clone(), around.clone()];
+    let row = piece(cx, move |_, _| {
+        let held = places.iter().zip(&held).map(|(at, held)| {
+            let place = div().absolute().top_0().left(px(*at));
+            place.child(held.clone().retained())
+        });
+        boxed(2000., 60.).relative().bg(red()).children(held)
+    });
+    (row, [near, far, around, within])
+}
+
+/// Nothing shows of a view out of sight, so it stands however far off it is, and is drawn as it comes
+/// in sight. So is one in a view that was out of sight with it.
+#[gpui_kit::test]
+fn a_view_out_of_sight_is_drawn_as_it_comes_in_sight(cx: &mut TestAppContext) {
+    // How the row is shown in turn, what of it is in sight then, and which views are drawn for it.
+    let steps = [
+        ((1., [-200., 0.]), 100..500, [0, 0, 0, 0]),
+        ((0.5, [0., 0.]), 0..800, [0, 0, 0, 0]),
+        ((0.5, [-400., 0.]), 400..1200, [0, 1, 0, 0]),
+        ((0.25, [-200., 0.]), 400..2000, [0, 0, 1, 1]),
+        ((2., [-4000., 0.]), 1000..1200, [0, 0, 0, 0]),
+    ];
+    for last in 0..steps.len() {
+        let (row, views) = far_apart(cx);
+        let shown = Shown::of(&row, cx);
+        shown.by.set((2., [0.; 2]));
+        let mut native = open(&shown.root, cx);
+        native.simulate_mouse_move(point(px(10.), px(390.)), None, Default::default());
+        for (step, ..) in &steps[..last] {
+            shown.at(*step, &mut native);
+        }
+        let (step, in_sight, drawn) = &steps[last];
+        let before = renders(views.each_ref(), &native);
+        shown.at(*step, &mut native);
+        let after = renders(views.each_ref(), &native);
+        let found: [usize; 4] = std::array::from_fn(|view| after[view] - before[view]);
+        assert_eq!(found, *drawn, "{in_sight:?}");
+        is_drawn_as_a_whole_window_is(&mut native);
+    }
+}
+
 /// A view that a turn paints is drawn for it, and for what it is shown through after it.
 #[gpui_kit::test]
 fn a_view_that_is_turned_is_drawn_for_the_turn(cx: &mut TestAppContext) {

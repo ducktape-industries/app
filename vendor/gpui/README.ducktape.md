@@ -420,8 +420,10 @@ Published sources and the Apache-2.0 license retained.
     goes from where it was painted (`Way`). What is painted is snapped where it is laid out, before the
     transformation, so the drawing taken that way is the one it would have there. Only a path is binned
     again, as its tiles hold the curves near them at one size. So what fingers zoom, or a card that comes
-    in larger and larger, draws no view in it from frame to frame. It draws where either transformation
-    turns it; where it was cut, goes by what is in sight or is hit by the pointer otherwise; where it
+    in larger and larger, draws no view in it from frame to frame. One that was all out of sight as it was
+    painted holds nothing of itself, and stands too while it still is (`Window::sight_here`): the first
+    step of a zoom draws nothing that nobody sees. It draws where either transformation turns it; where
+    it was cut and is in sight, goes by what is in sight or is hit by the pointer otherwise; where it
     holds a surface or a native view, which no transformation reaches; and where none paints it any more,
     unless it was drawn so: at rest an edge is as sharp as the screen and a letter stands in its own
     pixels. What is laid out where it was is pressed there too, so nothing of its prepaint changes. While
@@ -633,6 +635,7 @@ Published sources and the Apache-2.0 license retained.
   `a_view_that_is_turned_is_drawn_for_the_turn`,
   `a_view_that_goes_by_what_is_in_sight_is_drawn_for_each`,
   `a_view_that_changes_as_it_is_shown_through_another_is_drawn_for_that`,
+  `a_view_out_of_sight_is_drawn_as_it_comes_in_sight`,
   `a_view_that_the_layout_moved_is_shown_where_it_is_now`;
   `crates/host/src/render/tests/gpui_reuse/around.rs`:
   `a_view_is_kept_around_one_that_is_drawn`,

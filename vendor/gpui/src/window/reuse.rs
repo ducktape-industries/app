@@ -857,12 +857,17 @@ impl LastDrawing {
     /// its drawing is the one it would have there, taken that way. Where nothing transforms it, it is
     /// painted anew: an edge is drawn sharp and a letter in its own pixels there. So it is where
     /// something of it was cut, as another box shows through a transformation, or goes by that box.
-    fn is_shown_through(&self, now: &PrepaintInputs) -> bool {
+    /// Of a view that was out of sight there was nothing to cut, and there is nothing now while none
+    /// of it is in `sight`, which is that box where the view is laid out.
+    fn is_shown_through(&self, now: &PrepaintInputs, sight: &Bounds<Pixels>) -> bool {
         let (was, is) = (&self.inputs.around, &now.around);
         let (from, to) = (self.painted.pose.transformation, is.pose.transformation);
         let is_through_another = from != to && to != TransformationMatrix::unit();
         let was_held = self.drawn_in.holds_all(&self.reach.bounds)
             && self.painted.drawn_in.holds_all(&self.painted.reach.bounds);
+        let [drawn, _, here] = self.reaches(now);
+        let in_sight = ContentMask { bounds: *sight };
+        let is_hidden = (self.painted.drawn_in).hides_as(in_sight, &drawn.union(&here));
         is_through_another
             && Way::between(from, to, Point::default()).is_some()
             && (was.size == is.size && was.text_style == is.text_style)
@@ -872,7 +877,7 @@ impl LastDrawing {
             && self.inner.is_empty()
             && self.is_all_in_its_place()
             && !(self.goes_by_sight() || self.reach.stays)
-            && was_held
+            && (was_held || is_hidden)
             && self.painted.placed.is_all_transformed()
     }
 
@@ -1631,7 +1636,8 @@ impl Window {
         };
         let is_shown_through = || {
             let moves_along = is_in_its_groups && self.moves_along(last, inputs);
-            last.is_shown_through(inputs) && moves_along
+            let sight = self.sight_here(&inputs.around.pose);
+            last.is_shown_through(inputs, &sight) && (moves_along || last.is_unseen(inputs))
         };
         (stands || moves() || is_shown_through())
             && !self.moves_at_pointer(last, inputs)
@@ -2174,19 +2180,26 @@ impl Window {
         }
     }
 
-    /// Whether the view at `bounds` is drawn as if nothing clipped it. It fits in what does, and is
-    /// no further from it than it is long, so what is painted out of sight is never more than twice
-    /// what can be in it.
-    fn draws_whole(&self, bounds: Bounds<Pixels>, inputs: &PrepaintInputs) -> bool {
-        let pose = &inputs.around.pose;
+    /// What can be in sight of what is laid out here and painted as `pose` has it. What is painted
+    /// through a transformation is cut where that shows it, and the clips that are kept as it is
+    /// prepainted tell nothing of that.
+    fn sight_here(&self, pose: &Pose) -> Bounds<Pixels> {
         let scale_factor = self.scale_factor();
-        let clip = match self.element_transform_stack.last() {
+        match self.element_transform_stack.last() {
             Some((_, screen)) => {
                 let shown = screen.bounds.map(|side| px(side.0 / scale_factor));
                 pose.laid(shown, scale_factor)
             }
             None => self.clip_in_view().bounds,
-        };
+        }
+    }
+
+    /// Whether the view at `bounds` is drawn as if nothing clipped it. It fits in what does, and is
+    /// no further from it than it is long, so what is painted out of sight is never more than twice
+    /// what can be in it.
+    fn draws_whole(&self, bounds: Bounds<Pixels>, inputs: &PrepaintInputs) -> bool {
+        let pose = &inputs.around.pose;
+        let clip = self.sight_here(pose);
         let fits = bounds.size.width <= clip.size.width && bounds.size.height <= clip.size.height;
         let near = Bounds {
             origin: clip.origin - Point::new(clip.size.width, clip.size.height),
