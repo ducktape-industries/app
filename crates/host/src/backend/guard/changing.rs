@@ -98,7 +98,7 @@ impl At {
         let identity = identity.map_err(|error| error.said())?;
         let (held, guards, words, a_computer_votes) = futures::join!(
             account_by_number(client, network, self.account, &*reader),
-            known(client, &self.seat, &identity, self.account),
+            known(client, (network, &identity), self.account, &*reader),
             recovery_keys(client, network, self.account, &*reader),
             self.a_computer_votes(),
         );

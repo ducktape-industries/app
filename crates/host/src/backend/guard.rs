@@ -446,9 +446,19 @@ pub fn elsewhere(keys: &[String]) -> Phrase {
 
 /// The account's guards, asked of whoever is identity on the network.
 pub async fn of(client: &RpcClient, seat: &NetworkSeat, account: u64) -> Result<Vec<Key>, Phrase> {
+    read_by(client, seat, account, &*seat.query_signer()).await
+}
+
+pub(super) async fn read_by(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
+    reader: &dyn Signer,
+) -> Result<Vec<Key>, Phrase> {
     let identity = client.bound(abi::role::IDENTITY).await;
     let identity = identity.map_err(|error| error.said())?;
-    let guards = of_account(client, seat, &identity, account).await;
+    let guards = known(client, (seat.network(), &identity), account, reader).await;
+    let guards = guards.map(Option::unwrap_or_default);
     guards.map_err(|refusal| noded_client::words::refused(&refusal.message))
 }
 
@@ -674,16 +684,17 @@ pub async fn of_account(
     identity: &str,
     account: u64,
 ) -> Result<Vec<Key>, Error> {
-    let known = known(client, seat, identity, account).await;
+    let reader = seat.query_signer();
+    let known = known(client, (seat.network(), identity), account, &*reader).await;
     known.map(Option::unwrap_or_default)
 }
 
 /// The guards of an account, none where the code of `identity` knows of no such keys.
 async fn known(
     client: &RpcClient,
-    seat: &NetworkSeat,
-    identity: &str,
+    (network, identity): (&str, &str),
     account: u64,
+    reader: &dyn Signer,
 ) -> Result<Option<Vec<Key>>, Error> {
     let ask = identity::Query::Guards {
         account,
@@ -692,8 +703,8 @@ async fn known(
     let answer = super::signed_query(
         client,
         super::Layer::Confirmed,
-        &*seat.query_signer(),
-        seat.network(),
+        reader,
+        network,
         identity,
         abi::encode(&ask),
     )
