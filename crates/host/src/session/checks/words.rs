@@ -1,5 +1,5 @@
 //! What the page calls the ways to check and the devices, in one place for its sentences and its rows.
-use super::stands::{Pick, Stage, Stands};
+use super::stands::{Pick, Stage, Stands, is_a_passkey};
 use crate::contract::CheckWay;
 use crate::locale::{Tongue, Words};
 
@@ -67,10 +67,12 @@ pub(super) fn never_used(t: Tongue, body: CheckWay) -> Words {
     }
 }
 
-/// What the account calls `key`, its place among the keys that approve where it says nothing.
+/// What the account calls `key`, its place among the keys that approve where it says nothing. The app's own name of a
+/// passkey is a word of the reader's language.
 pub(super) fn device(t: Tongue, index: usize, key: &identity::Key) -> Words {
     let label = key.label.as_deref().map(str::trim);
     match label.filter(|label| !label.is_empty()) {
+        Some(identity::PASSKEY_LABEL) if is_a_passkey(key) => say!(t, passkey),
         Some(label) => Words::as_is(label.to_owned()),
         None => say!(t, device_index, index = index + 1),
     }

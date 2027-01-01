@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
 use noded_client::Signer;
-use noded_client::identity::{Unlanded, settled};
+use noded_client::identity::{Unlanded, recovery_keys, settled};
 use tokio::sync::watch;
 use view_wire::Error;
 use view_wire::code::{INVALID_INPUT, UNEXPECTED_REPLY, UNSUPPORTED};
@@ -36,7 +36,8 @@ pub enum By {
     TheSeat,
     /// This device, once its person has passed its check.
     Here(Guard),
-    /// Keys this device does not have, by what the account calls them.
+    /// Keys this device does not have, by what the account calls them. One of its own that it has no way to open now is
+    /// not among them.
     Elsewhere(Vec<String>),
 }
 
@@ -251,16 +252,16 @@ pub fn follow() -> watch::Receiver<()> {
 /// it goes by a passkey.
 pub async fn here(whose: Option<Whose<'_>>) -> CheckHere {
     let mut here = now().await;
-    let has_none = here.ways.is_empty() && !here.wants_passcode;
-    if has_none && passkey::signs_here() {
+    if !here.is_by_the_device() && passkey::signs_here() {
         here.ways = vec![CheckWay::Passkey];
         here.chosen.way = CheckWay::Passkey;
         here.is_chosen = true;
         return here;
     }
-    if let Some(whose) = whose.filter(|_| !here.ways.is_empty()) {
+    if let Some(whose) = whose.filter(|_| here.is_by_the_device()) {
         let kept = whose.kept().await.unwrap_or_default();
         let keys = kept.into_iter().map(|kept| CheckedKey {
+            opens: ways_to_open(&here, &kept.key).is_some(),
             by_passcode: kept.key.by_passcode,
             key: kept.key.public,
         });
@@ -269,8 +270,9 @@ pub async fn here(whose: Option<Whose<'_>>) -> CheckHere {
     here
 }
 
-/// `host.guard`: the newest of the keys this device signs with for its person, and what it asks for, which knows a face, a
-/// finger and a passkey alone: a device that checks by its passcode says the key and no way.
+/// `host.guard`: the newest of the keys this device signs with for its person, one it has a way to open now, and what it
+/// asks for, which knows a face, a finger and a passkey alone: a device that checks by its passcode says the key and no
+/// way.
 pub fn told_to_views(here: CheckHere) -> GuardHere {
     let check = here.ways.iter().find_map(|way| match way {
         CheckWay::Face => Some(PersonCheck::Face),
@@ -278,7 +280,8 @@ pub fn told_to_views(here: CheckHere) -> GuardHere {
         CheckWay::Passkey => Some(PersonCheck::Passkey),
         CheckWay::Passcode => None,
     });
-    let key = here.keys.into_iter().next_back().map(|own| own.key);
+    let mut signing = here.keys.into_iter().filter(|own| own.opens);
+    let key = signing.next_back().map(|own| own.key);
     GuardHere { check, key }
 }
 
@@ -310,9 +313,9 @@ impl By {
             return Ok(Self::TheSeat);
         }
         let here = now().await;
-        let own = match here.ways.is_empty() {
-            true => Vec::new(),
-            false => whose.kept().await?,
+        let own = match here.is_by_the_device() {
+            true => whose.kept().await?,
+            false => Vec::new(),
         };
         let is_kept = |guard: &Key| own.iter().any(|kept| kept.key.public == guard.key);
         let elsewhere: Vec<String> = (guards.iter())
@@ -350,7 +353,7 @@ impl By {
                 held: Held::Passkeys(passkeys),
             }));
         }
-        Ok(Self::Elsewhere(guards.iter().map(called).collect()))
+        Ok(Self::Elsewhere(elsewhere))
     }
 }
 
@@ -438,10 +441,32 @@ pub fn refused(why: &Phrase) -> Error {
     said(refusal::NO_CHECK, why)
 }
 
-/// Where a person who has no guard here goes instead.
+/// Where a person who has no guard here goes instead. Recovery words approve nothing themselves: they let a device in
+/// that does.
 pub fn elsewhere(keys: &[String]) -> Phrase {
-    let keys = keys.join(", ");
-    phrase!(this_device_cant_check_approve_with, keys)
+    let devices: Vec<&str> = asked_there(keys).into_iter().map(String::as_str).collect();
+    match devices.is_empty() {
+        true => phrase!(this_device_cant_check_words_let_in),
+        false => phrase!(
+            this_device_cant_check_approve_with,
+            keys = devices.join(", ")
+        ),
+    }
+}
+
+/// The devices among `keys` that sign what is asked of them there: recovery words are on paper.
+pub fn asked_there(keys: &[String]) -> Vec<&String> {
+    let on_a_device = |key: &&String| key.as_str() != identity::RECOVERY_KEY_LABEL;
+    keys.iter().filter(on_a_device).collect()
+}
+
+/// The one of `devices` by its name, where there is one and the account names it: a passkey's name says nothing of the
+/// device it is on.
+pub fn named_alone<'a>(devices: &[&'a String]) -> Option<&'a str> {
+    match devices {
+        [device] => Some(device.as_str()).filter(|name| *name != identity::PASSKEY_LABEL),
+        _ => None,
+    }
 }
 
 /// The account's guards, asked of whoever is identity on the network.
@@ -712,7 +737,10 @@ async fn known(
     let knows_of_none = |refusal: &Error| [INVALID_INPUT, UNSUPPORTED].contains(&&*refusal.code);
     match answer {
         Ok(answer) => match abi::decode(&answer) {
-            Ok(identity::Reply::Guards(guards)) => Ok(Some(guards.items)),
+            Ok(identity::Reply::Guards(mut guards)) => {
+                name_words(client, network, account, reader, &mut guards.items).await;
+                Ok(Some(guards.items))
+            }
             _ => Err(Error::new(
                 UNEXPECTED_REPLY,
                 "identity's guards did not read",
@@ -723,6 +751,26 @@ async fn known(
     }
 }
 
+/// Recovery words a network was founded with have no name on the account, and go by the one the app gives those it makes.
+async fn name_words(
+    client: &RpcClient,
+    network: &str,
+    account: u64,
+    reader: &dyn Signer,
+    guards: &mut [Key],
+) {
+    if guards.iter().all(|guard| guard.label.is_some()) {
+        return;
+    }
+    let words = recovery_keys(client, network, account, reader).await;
+    // a name is all that is missing where they can't be read
+    let words = words.ok().flatten().unwrap_or_default();
+    let unnamed = guards.iter_mut().filter(|guard| guard.label.is_none());
+    for guard in unnamed.filter(|guard| words.iter().any(|words| words.key == guard.key)) {
+        guard.label = Some(identity::RECOVERY_KEY_LABEL.into());
+    }
+}
+
 fn said(code: &str, why: &Phrase) -> Error {
     Error::new(code, why.said(os().tongue()).to_string())
 }
@@ -730,6 +778,25 @@ fn said(code: &str, why: &Phrase) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn views_are_told_of_no_key_that_nothing_here_opens() {
+        let told = |opens: [bool; 2]| {
+            let own = |(key, opens)| CheckedKey {
+                key: vec![key],
+                by_passcode: opens,
+                opens,
+            };
+            let keys = [1, 2].into_iter().zip(opens).map(own).collect();
+            told_to_views(CheckHere {
+                keys,
+                ..CheckHere::default()
+            })
+        };
+        assert_eq!(told([true, true]).key, Some(vec![2]), "the newest");
+        assert_eq!(told([true, false]).key, Some(vec![1]));
+        assert_eq!(told([false, false]).key, None);
+    }
 
     #[test]
     fn a_key_kept_from_before_the_passcode_reads_as_one_a_face_or_a_finger_alone_opens() {

@@ -523,13 +523,14 @@ screen of the phone may hide that. The shell asks every seat it does not show wh
 live room, a voice call, a device that is on, in the view or in a view it frames), and a strip under the status bar has
 a row for each: what the view calls its window, what of the person's is on now, and the way back, which the whole row is
 (`crates/phone/src/shell/going_on.rs`). It names no program and a view does nothing for it. What is shown is what the
-frame draws (`InSight`): the view that stays over every screen has a row while the person types beneath it, when it is
-not drawn, and the way back there is to put the keyboard away. A form of the account's stands in place of every page, so
-the strip over it tells of each seat and leads to none: the way out is the form's own. A tab's view is gone back to as
-it was left, not from its top as the bar opens it. The page begins under the strip, as under what failed, which stands
-below it (`strip.rs`). A device is on while it says it is live (`Piece::is_on`), so one refused, muted or taken by
-another app is not said to be on, and the seat tells the shell when any of it changes (`Intent::GoesOn`). While
-something goes on in a seat, neither the stack nor a want of memory lets that seat go (`Stack::told_what_goes_on`).
+frame draws (`InSight`): the view that stays over every screen has a row while it is not drawn, and the way back
+there is that what has its place goes: the keyboard, or the sheet or the page that covers it. A form of the account's
+stands in place of every page, so the strip over it tells of each seat and leads to none: the way out is the form's own.
+A tab's view is gone back to as it was left, not from its top as the bar opens it. The page begins under the strip, as
+under what failed, which stands below it (`strip.rs`). A device is on while it says it is live (`Piece::is_on`), so one
+refused, muted or taken by another app is not said to be on, and the seat tells the shell when any of it changes
+(`Intent::GoesOn`). While something goes on in a seat, neither the stack nor a want of memory lets that seat go
+(`Stack::told_what_goes_on`).
 
 ## A view's own whole screen
 

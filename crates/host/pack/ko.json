@@ -1191,6 +1191,10 @@
     "Once it is back online, {network} opens by itself.",
     "다시 온라인 상태가 되면 {network}에 자동으로 연결됩니다."
   ],
+  "once_words_let_it": [
+    "Type your recovery words once, and you can approve with {check} on this {device}.",
+    "복구 단어를 한 번 입력하면 이 {device}에서 {check}로 승인할 수 있습니다."
+  ],
   "one_and_other": [
     "{one} and {other}",
     "{one, particle, 과/와} {other}"
@@ -1198,6 +1202,10 @@
   "open": [
     "Open",
     "열기"
+  ],
+  "open_a_network_to_choose": [
+    "Open a network you have an account on, and you can choose it here.",
+    "계정이 있는 네트워크를 열면 여기서 고를 수 있습니다."
   ],
   "open_address_on_new_device": [
     "Phone: point the camera at this, or scan it in Ducktape. Computer: open the address in a browser or in Ducktape. There, choose to add it from another device.",
@@ -1794,6 +1802,10 @@
   "this_device_cant_check_its_you": [
     "This device can’t check that it’s you.",
     "이 기기에서는 본인 확인을 할 수 없습니다."
+  ],
+  "this_device_cant_check_words_let_in": [
+    "This device can’t check that it’s you. On an iPhone or a Mac, open Check it’s you, type your recovery words and approve there.",
+    "이 기기에서는 본인 확인을 할 수 없습니다. iPhone이나 Mac의 Ducktape에서 본인 확인을 열어 복구 단어를 입력하고, 거기서 승인하세요."
   ],
   "this_device_cant_use_passkeys": [
     "This device can't use passkeys.",

@@ -321,9 +321,10 @@ impl Page<'_> {
 
     fn let_in_by(self) -> Words {
         let (check, device) = (self.check(), self.device());
-        match self.stands.words_let_in() {
-            true => say!(self.t, once_a_device_or_words_let_it, check, device),
-            false => say!(self.t, once_a_device_lets_it, check, device),
+        match (self.stands.words_let_in(), self.stands.has_others()) {
+            (true, true) => say!(self.t, once_a_device_or_words_let_it, check, device),
+            (true, false) => say!(self.t, once_words_let_it, check, device),
+            (false, _) => say!(self.t, once_a_device_lets_it, check, device),
         }
     }
 
@@ -376,7 +377,7 @@ impl Page<'_> {
         if !self.stands.is_read {
             return vec![Piece::Loading(say!(t, reading_how_it_checks))];
         }
-        let can_check = !self.stands.ways().is_empty();
+        let can_check = !self.stands.ways().is_empty() && self.stands.a_way_counts();
         let mut pieces = Vec::new();
         if can_check && self.stands.stage() != Some(Stage::Elsewhere) {
             let device = self.device();
@@ -385,20 +386,25 @@ impl Page<'_> {
             pieces.extend(self.wrong());
             pieces.extend(self.when());
         } else {
-            pieces.push(Piece::Note(self.nothing_here()));
+            pieces.extend(self.nothing_here().map(Piece::Note));
             pieces.extend(self.wrong());
         }
         pieces.extend(self.guards());
         pieces
     }
 
-    fn nothing_here(self) -> Words {
+    /// Why there is nothing to choose here. None where the account's keys were not read, which says itself why.
+    fn nothing_here(self) -> Option<Words> {
         let (t, device) = (self.t, self.device());
-        match self.stands.has_others() {
-            _ if self.stands.here.wants_passcode => say!(t, give_it_a_passcode_first, device),
-            false => say!(t, turn_it_on_elsewhere),
+        let stands = self.stands;
+        Some(match stands.has_others() {
+            _ if stands.here.wants_passcode => say!(t, give_it_a_passcode_first, device),
             true => say!(t, nothing_here_can_check),
-        }
+            false if stands.ways().is_empty() => say!(t, turn_it_on_elsewhere),
+            false if !stands.has_account => say!(t, open_a_network_to_choose),
+            false if stands.unread.is_some() => return None,
+            false => say!(t, this_network_checks_nobody),
+        })
     }
 
     /// When the way that is on counts. Without one there is no when, and in a browser, which has no lock of its own, it
@@ -522,9 +528,9 @@ impl Page<'_> {
         let head = (!guards.is_empty()).then_some(head);
         let rows = guards.iter().enumerate().map(|(index, guard)| {
             let is_words = self.stands.is_words(guard);
-            let title = match guard.label.is_none() && is_words {
-                true => say!(t, recovery_words),
-                false => words::device(t, index, guard),
+            let title = match guard.label.as_deref() {
+                None | Some(identity::RECOVERY_KEY_LABEL) if is_words => say!(t, recovery_words),
+                _ => words::device(t, index, guard),
             };
             Piece::Row(Row {
                 id: abi::hex(&guard.key),

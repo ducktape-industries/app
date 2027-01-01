@@ -942,9 +942,14 @@ fn where_only_another_device_signs_the_card_names_it_and_offers_to_ask_there() {
         one.verb, "Ask on My iPhone (Face ID)",
         "paper hears nothing"
     );
-    let names_them = "This device can’t check that it’s you. Approve it with one of these: My iPhone (Face ID), Recovery key.";
-    assert_eq!(one.body, names_them);
+    let names_it =
+        "This device can’t check that it’s you. Approve it with one of these: My iPhone (Face ID).";
+    assert_eq!(one.body, names_it);
+    let lets_one_in = "This device can’t check that it’s you. On an iPhone or a Mac, open Check it’s you, type your recovery words and approve there.";
+    assert_eq!(card(&[identity::RECOVERY_KEY_LABEL]).body, lets_one_in);
     assert_eq!(card(&["Phone", "iPad"]).verb, "Ask on another device");
+    let passkey = card(&[identity::PASSKEY_LABEL]);
+    assert_eq!(passkey.verb, "Ask on another device", "a passkey is on one");
 }
 
 #[test]

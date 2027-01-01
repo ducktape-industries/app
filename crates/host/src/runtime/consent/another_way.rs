@@ -1,6 +1,6 @@
 //! The card where a device did not find its person: by what else it can, or where else they can go on.
-use super::words::{Card, Way, asked_there, passcode};
-use crate::backend::guard::{Guard, Unsigned};
+use super::words::{Card, Way, passcode};
+use crate::backend::guard::{Guard, Unsigned, asked_there, named_alone};
 use crate::contract::{CheckWay, Unchecked};
 use crate::locale::{InEach, Tongue, Words};
 
@@ -80,13 +80,13 @@ fn way(t: Tongue, goes: Goes, guard: &Guard, devices: &[&String]) -> Way {
             )
         }
         Goes::Elsewhere => {
-            let (name, about) = match devices {
-                [device] => (
-                    say!(t, approve_on_device, device = device.as_str()),
+            let (name, about) = match named_alone(devices) {
+                Some(device) => (
+                    say!(t, approve_on_device, device),
                     say!(t, this_request_goes_there),
                 ),
-                several => {
-                    let names = several.iter().map(|device| Words::as_is((*device).clone()));
+                None => {
+                    let names = devices.iter().map(|device| Words::as_is((*device).clone()));
                     (
                         say!(t, approve_on_another_device),
                         Words::joined(names, ", "),

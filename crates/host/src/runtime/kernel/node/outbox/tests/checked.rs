@@ -51,7 +51,8 @@ fn worded(called: &program::implements::Called) -> confirming_trait::Reply {
     confirming_trait::Reply::Words(vec![confirming_trait::Said { language, words }])
 }
 
-/// A node whose identity says that `everyday` is a key of the account, and that `guards` are its guards.
+/// A node whose identity says that `everyday` is a key of the account, and that `guards` are its guards. One with no name
+/// is the recovery words a network was founded with.
 fn knowing(everyday: Vec<u8>, guards: Vec<Key>) -> Mode {
     Mode::Reads(Arc::new(move |body| {
         let query: noded::Query = abi::decode(&body).unwrap();
@@ -75,7 +76,14 @@ fn knowing(everyday: Vec<u8>, guards: Vec<Key>) -> Mode {
             Query::OfKey { key } => Reply::Number((key == everyday).then_some(ACCOUNT)),
             Query::RecoveryKeys { .. } => Reply::RecoveryKeys(PageResponse {
                 height: 7,
-                items: Vec::new(),
+                items: (guards.iter().filter(|guard| guard.label.is_none()))
+                    .map(|guard| identity::RecoveryKey {
+                        key: guard.key.clone(),
+                        scheme: String::new(),
+                        sealing_key: Vec::new(),
+                        published_at: 0,
+                    })
+                    .collect(),
                 next: None,
             }),
             Query::LinkPreviews(asked) => {
@@ -102,7 +110,7 @@ impl Stand {
             .map(|(at, label)| Key {
                 scheme: abi::Scheme::MlDsa65,
                 key: vec![at as u8],
-                label: Some((*label).into()),
+                label: (!label.is_empty()).then(|| (*label).into()),
                 added_at: 1,
             })
             .collect();
@@ -498,6 +506,29 @@ fn where_only_another_device_checks_the_person_the_yes_asks_for_it_there() {
     }
     assert!(stand.person.asked().is_empty());
     own_network().roster.bind(None);
+}
+
+/// A key a face alone opens, once the system has no face to look for, and once it has no passcode either. Beside it are
+/// the words the network was founded with.
+#[test]
+fn neither_a_key_nothing_here_opens_any_more_nor_the_words_are_named_as_one_to_ask() {
+    for (chain, has) in [("shut", Some(CheckWay::Passcode)), ("bare", None)] {
+        let mut stand = Stand::new(chain, true, &["My iPhone (Face ID)", ""]);
+        let name = format!("host-secret:guard:checked-{chain}-0a1b2c3d:{ACCOUNT}");
+        let guard = this_guard(chain);
+        let of_a_face_alone = abi::encode(&(abi::Scheme::Ed25519, guard.clone(), guard));
+        waited(crate::secrets::keep(&name, Some(of_a_face_alone))).unwrap();
+        stand.person.enrolls(has);
+        let roles = abi::Roles::from_iter([(abi::role::APPROVALS, APPROVALS)]);
+        own_network().roster.bind(Some(roles));
+        stand.submits(1, COUNTS);
+        let (ask, card) = asked();
+        assert_eq!(card.verb, "Ask on My iPhone (Face ID)", "{has:?}");
+        assert!(!consent::answer(ask, false));
+        let refused = Some(refusal::CONSENT_REFUSED.to_owned());
+        assert_eq!(outcome(&mut stand.view), (1, refused));
+        own_network().roster.bind(None);
+    }
 }
 
 #[test]

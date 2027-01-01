@@ -4,7 +4,7 @@
 use super::look::{self, Palette, Spoken as _};
 use super::row::{Line, Row};
 use super::{Page, Root, about, join};
-use ducktape_host::a11y::{Control as _, Patch};
+use ducktape_host::a11y::{self, Control as _, Patch};
 use ducktape_host::haptics::Pressed as _;
 use ducktape_host::locale::Tongue;
 use ducktape_host::motion::loading_circle;
@@ -14,8 +14,8 @@ use ducktape_host::session::checks::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, ParentElement as _,
-    Pixels, Role, Stateful, Styled as _, Subscription, div, px,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    ParentElement as _, Pixels, Role, Stateful, Styled as _, Subscription, div, px,
 };
 
 /// The page while it is open.
@@ -24,6 +24,8 @@ pub(super) struct Open {
     /// As it was drawn last, which is how it slides off once nothing is left to ask.
     drawn: Option<Drawn>,
     leaves: bool,
+    /// Where the keys are in the ways the question has.
+    stop: FocusHandle,
     _hears: [Subscription; 2],
 }
 
@@ -42,6 +44,12 @@ impl Root {
         }
     }
 
+    /// Whether the page is on top and has buttons at its foot.
+    pub(super) fn checks_have_a_foot(&self, cx: &App) -> bool {
+        let open = (self.checks.as_ref()).filter(|_| self.page(cx) == Page::Check);
+        open.is_some_and(|open| !open.checks.read(cx).drawn(Tongue::of(cx)).foot.is_empty())
+    }
+
     fn checks_open(&mut self, cx: &mut Context<Self>) -> &mut Open {
         let account = self.shared.account.clone();
         self.checks.get_or_insert_with(|| {
@@ -49,6 +57,7 @@ impl Root {
             Open {
                 drawn: None,
                 leaves: false,
+                stop: cx.focus_handle().tab_stop(true),
                 _hears: [
                     cx.observe(&checks, |_, _, cx| cx.notify()),
                     cx.subscribe(&checks, |root, _, event: &ChecksEvent, cx| match event {
@@ -88,6 +97,7 @@ impl Root {
         open.drawn = Some(drawn.clone());
         let page = Drawing {
             checks: open.checks.clone(),
+            stop: open.stop.clone(),
             is_busy: drawn.is_busy,
             palette,
         };
@@ -97,6 +107,7 @@ impl Root {
 
 struct Drawing {
     checks: Entity<Checks>,
+    stop: FocusHandle,
     is_busy: bool,
     palette: Palette,
 }
@@ -212,33 +223,52 @@ impl Drawing {
             ways,
             are_framed,
         } = ways;
-        div()
-            .id("check/ways")
+        let group = div().id("check/ways").flex().flex_col();
+        if !are_framed {
+            // each changes how they are checked as it is pressed, which an arrow on its way past it must not
+            let rows = ways.into_iter().map(|way| {
+                let (is_on, press) = (way.is_on, way.press);
+                self.pressed(self.way(way).one_of(is_on), press)
+            });
+            return group.control(Role::Group, label).children(rows);
+        }
+        let at = ways.iter().position(|way| way.is_on).unwrap_or_default();
+        let picks: Vec<_> = ways.iter().map(|way| way.press).collect();
+        let (walked, checks) = ([at, ways.len()], self.checks.clone());
+        let framed = ways.into_iter().enumerate();
+        let framed = framed.map(|(nth, way)| self.framed(way, (nth == at).then_some(&self.stop)));
+        let group = group
             .control(Role::RadioGroup, label)
-            .flex()
-            .flex_col()
-            .when(are_framed, |ways| {
-                ways.gap(px(look::gap::LG)).px(px(look::GUTTER))
-            })
-            .children(ways.into_iter().map(|way| self.way(way, are_framed)))
+            .gap(px(look::gap::LG))
+            .px(px(look::GUTTER))
+            .children(framed);
+        let arrows = gpui_kit::accesskit::Orientation::Vertical;
+        a11y::roving(group, &self.stop, arrows, walked, move |to, _, cx| {
+            if let Some(press) = picks[to] {
+                checks.update(cx, |checks, cx| checks.press(press, cx));
+            }
+        })
     }
 
-    fn way(&self, way: Way, is_framed: bool) -> Stateful<Div> {
-        let palette = self.palette;
+    fn way(&self, way: Way) -> Row {
         let id = intern(&format!("check/{}", way.id));
-        let row = Row::new(id, way.icon, way.title, palette).under(way.about);
-        let row = row.choice(way.is_on).when(is_framed, |row| {
-            // the frame of the one that is on is thicker, and what stands in it does not move
-            let (edge, ink) = match way.is_on {
-                true => (2., palette.foreground()),
-                false => (1., palette.border()),
-            };
-            row.border(px(edge))
-                .border_color(ink)
-                .px(px(look::GUTTER - edge))
-                .py(px(look::gap::LG - edge))
-        });
-        self.pressed(row, way.press)
+        Row::new(id, way.icon, way.title, self.palette).under(way.about)
+    }
+
+    /// The frame of the one that is on is thicker, and what stands in it does not move.
+    fn framed(&self, way: Way, stop: Option<&FocusHandle>) -> Stateful<Div> {
+        let palette = self.palette;
+        let (is_on, press) = (way.is_on, way.press);
+        let (edge, ink) = match is_on {
+            true => (2., palette.foreground()),
+            false => (1., palette.border()),
+        };
+        let row = (self.way(way).choice(is_on, stop))
+            .border(px(edge))
+            .border_color(ink)
+            .px(px(look::GUTTER - edge))
+            .py(px(look::gap::LG - edge));
+        self.pressed(row, press)
     }
 
     fn row(&self, row: checks::Row) -> Stateful<Div> {

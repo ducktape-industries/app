@@ -78,9 +78,14 @@ fn by(way: CheckWay) -> CheckHere {
 
 /// The same with a key of its own, which the passcode opens or not.
 fn having(here: CheckHere, by_passcode: bool) -> CheckHere {
-    let key = MINE.to_vec();
+    let opens = by_passcode || here.ways.iter().any(|way| *way != CheckWay::Passcode);
+    let key = CheckedKey {
+        key: MINE.to_vec(),
+        by_passcode,
+        opens,
+    };
     CheckHere {
-        keys: vec![CheckedKey { key, by_passcode }],
+        keys: vec![key],
         ..here
     }
 }
@@ -323,6 +328,23 @@ fn the_passcode_approves_or_not_by_which_key_signs() {
     assert_eq!(stands.by(CheckWay::Passcode).1, Change::Swaps);
 }
 
+/// Face ID taken off the iPhone, or the app kept from it, after a face alone was to approve.
+#[test]
+fn a_key_that_nothing_here_opens_any_more_leaves_the_words_to_let_the_device_in() {
+    let guards = [mine(), words()];
+    let mut here = by(CheckWay::Passcode);
+    here.ways = vec![CheckWay::Passcode];
+    let stands = on(having(here, false), &guards, &guards);
+    assert_eq!(stands.stage(), Some(Stage::Beside));
+    assert_eq!(press(&stands, "type-words"), Some(Press::TypesWords));
+    assert!(says(&stands, "Type your recovery words once"));
+    assert_eq!(
+        press(&stands, "asks-there"),
+        None,
+        "its own key is on no other device"
+    );
+}
+
 #[test]
 fn no_check_ends_it_here_or_everywhere_where_another_device_has_one() {
     let guards = [mine(), words()];
@@ -358,6 +380,31 @@ fn a_mac_has_no_lock_and_a_password() {
     assert_eq!(ids(&stands), [&rows[..], &[&*mine, &*words]].concat());
     assert!(says(&stands, "Approve with the password, too"));
     assert_eq!(stands.by(CheckWay::Finger).0.at_open, None);
+}
+
+/// A Mac checks as they approve and at no other time, so where nothing can ask for it there is nothing to choose.
+#[test]
+fn a_mac_offers_no_way_that_would_count_for_nothing() {
+    let mut stands = on(mac(), &[everyday()], &[]);
+    assert_eq!(
+        press(&stands, "finger"),
+        Some(Press::Picks(Pick::By(CheckWay::Finger)))
+    );
+    let knows_of_none = AccountKeys {
+        guards: None,
+        ..stands.keys.clone().unwrap()
+    };
+    stands.takes(mac(), Ok(Some(knows_of_none)));
+    assert!(ids(&stands).is_empty());
+    assert!(says(&stands, "This network can’t ask for a check"));
+
+    let nobodys = Stands {
+        here: mac(),
+        is_read: true,
+        ..Stands::default()
+    };
+    assert!(ids(&nobodys).is_empty());
+    assert!(says(&nobodys, "Open a network you have an account on"));
 }
 
 #[test]
@@ -523,4 +570,29 @@ fn a_change_its_person_turned_down_leaves_the_choice_and_says_why(cx: &mut TestA
     let chosen = person.chosen().expect("chosen");
     assert_eq!(chosen.at_open, Some(false));
     assert_eq!(*left.borrow(), 0, "on the page whose row they pressed");
+}
+
+#[test]
+fn the_apps_own_names_of_words_and_a_passkey_are_said_in_the_readers_language() {
+    let guards = [words(), passkey(), macbook()];
+    let stands = on(browser(), &guards, &guards);
+    let pieces = drawn(&stands, Tongue::brought("ko")).pieces;
+    let named = pieces.into_iter().filter_map(|piece| match piece {
+        Piece::Row(row) if guards.iter().any(|guard| row.id == abi::hex(&guard.key)) => {
+            Some(row.title.to_string())
+        }
+        _ => None,
+    });
+    let named: Vec<String> = named.collect();
+    assert_eq!(named, ["복구 단어", "패스키", "MacBook Pro"]);
+
+    let guards = [mine(), passkey()];
+    let others =
+        on(having(by(CheckWay::Face), true), &guards, &guards).others(Tongue::brought("ko"));
+    let others: Vec<String> = others.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        others,
+        ["패스키"],
+        "in what the page says of the others, too"
+    );
 }

@@ -99,7 +99,7 @@ impl Drawing<'_> {
             Piece::Ways(Ways { label, ways, .. }) => div().child(
                 div()
                     .id("check/ways")
-                    .control(Role::RadioGroup, label)
+                    .control(Role::Group, label)
                     .children(ways.into_iter().map(|way| self.way(way))),
             ),
             Piece::Row(row) => div().child(self.row(row)),
@@ -112,7 +112,8 @@ impl Drawing<'_> {
             .is_on
             .then(|| ink::icon("icons/check.svg", self.ink.ink));
         let row = self.line(way.id, way.icon, way.title.clone(), &lines);
-        let row = named(row.children(on), Role::RadioButton, way.title, lines);
+        // no radio: each changes how they are checked as it is pressed, which an arrow on its way past it must not
+        let row = named(row.children(on), Role::Button, way.title, lines);
         self.pressed(row.aria_toggled(way.is_on.into()), way.press)
     }
 

@@ -1,8 +1,10 @@
 //! The view the network keeps over every screen: drawn over each, with the presses on it and no other,
 //! sent the links to its own places, and out of the way while the person types beneath it.
 use super::*;
+use ducktape_host::backend::guard;
 use ducktape_host::backend::notices_view::NAME as LIST;
-use ducktape_host::contract::testing::insets_for_test;
+use ducktape_host::contract::testing::{TestPerson, insets_for_test};
+use ducktape_host::contract::{CheckChosen, CheckWay};
 use ducktape_host::render::{test_style, view_id};
 use ducktape_host::runtime::{
     declare_for_test, listen_for_routes_for_test, routes_for_test, seat_drawing_for_test,
@@ -341,4 +343,40 @@ fn a_sheet_of_the_view_beneath_lies_over_it_as_one_of_the_shells_does(cx: &mut T
     let routes = routes_for_test(&shared.net.network, CIRCLE, instance);
     assert_eq!(routes, nowhere, "a link that opens where nobody sees it");
     assert_eq!(top(&stack, cx), Some(CIRCLE));
+}
+
+#[gpui_kit::test]
+fn a_page_that_asks_one_thing_has_its_foot_to_itself(cx: &mut TestAppContext) {
+    let person = TestPerson::checked_by(CheckWay::Face);
+    let (root, _stack, _shared, cx) = on_a_network(cx);
+    root.update(cx, |root, cx| root.show_checks(cx));
+    settles(cx);
+    assert!(!is_drawn("circle", cx), "it lies on the page's answer");
+
+    person.chose(CheckChosen {
+        way: CheckWay::Face,
+        passcode_approves: true,
+        at_open: Some(true),
+    });
+    guard::look_again();
+    settles(cx);
+    assert!(is_drawn("circle", cx), "the page asks nothing any more");
+}
+
+#[gpui_kit::test]
+fn a_link_followed_on_a_page_that_asks_one_thing_opens_where_it_is_seen(cx: &mut TestAppContext) {
+    let _person = TestPerson::checked_by(CheckWay::Face);
+    let (root, stack, shared, cx) = on_a_network(cx);
+    let instance = seated(&stack, cx);
+    listen_for_routes_for_test(&shared.net.network, CIRCLE, instance);
+    root.update(cx, |root, cx| root.show_checks(cx));
+    settles(cx);
+    root.update(cx, |root, cx| root.open_at(CIRCLE, "7", cx));
+    settles(cx);
+    let nowhere: [&str; 0] = [];
+    let routes = routes_for_test(&shared.net.network, CIRCLE, instance);
+    assert_eq!(routes, nowhere, "it went to the view the page hides");
+    assert_eq!(top(&stack, cx), Some(CIRCLE));
+    let page = root.read_with(cx, |root, cx| root.page(cx));
+    assert!(page != Page::Check, "the page stays over it");
 }

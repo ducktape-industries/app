@@ -878,14 +878,21 @@ pub struct CheckHere {
 }
 
 impl CheckHere {
+    /// Whether the device checks its person itself, now or once it has a passcode again: one that may have made keys.
+    pub fn is_by_the_device(&self) -> bool {
+        self.wants_passcode || self.ways.iter().any(|way| *way != CheckWay::Passkey)
+    }
+
     /// The device's own key that `key` is.
     pub fn own(&self, key: &[u8]) -> Option<&CheckedKey> {
         self.keys.iter().find(|own| own.key == key)
     }
 
-    /// Whether the device signs with `key` once it checked its person: a key of its own, or a passkey of the account.
+    /// Whether the device signs with `key` once it checked its person: a key of its own that it has a way to open now, or
+    /// a passkey of the account.
     pub fn signs_with(&self, key: &[u8], is_a_passkey: bool) -> bool {
-        self.own(key).is_some() || (is_a_passkey && self.ways.contains(&CheckWay::Passkey))
+        self.own(key).is_some_and(|own| own.opens)
+            || (is_a_passkey && self.ways.contains(&CheckWay::Passkey))
     }
 }
 
@@ -933,6 +940,9 @@ pub struct CheckedKey {
     pub key: Vec<u8>,
     /// Whether the device's passcode opens it, too. Of its own kind for good: another choice makes another key.
     pub by_passcode: bool,
+    /// Whether one of the ways the device has now opens it. A key of a face alone is shut while the system has no face to
+    /// look for, or keeps the app from looking.
+    pub opens: bool,
 }
 
 /// What a device asks of its person.

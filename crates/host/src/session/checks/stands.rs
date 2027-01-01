@@ -115,7 +115,13 @@ impl Stands {
         self.keys.as_ref().map_or(&[], |keys| &keys.all)
     }
 
+    /// Whether `guard` is this device's: a key it made, though it may have no way to open it now, or the passkey a browser
+    /// goes by.
     pub fn is_here(&self, guard: &identity::Key) -> bool {
+        self.here.own(&guard.key).is_some() || self.signs_with(guard)
+    }
+
+    fn signs_with(&self, guard: &identity::Key) -> bool {
         self.here.signs_with(&guard.key, is_a_passkey(guard))
     }
 
@@ -173,7 +179,7 @@ impl Stands {
     /// Whether the passcode opens the key of this device that approves. `None` where it has none of its own that does.
     fn own_takes_the_passcode(&self) -> Option<bool> {
         let mut own = self.guards().iter();
-        let own = own.find_map(|guard| self.here.own(&guard.key));
+        let own = own.find_map(|guard| self.here.own(&guard.key).filter(|own| own.opens));
         own.map(|own| own.by_passcode)
     }
 
@@ -226,6 +232,11 @@ impl Stands {
         matches!(self.stage(), Some(Stage::Off { .. } | Stage::Beside))
     }
 
+    /// Whether a way that is picked here does anything: as the app is opened, or as they approve.
+    pub fn a_way_counts(&self) -> bool {
+        self.here.chosen.at_open.is_some() || self.stage().is_some()
+    }
+
     /// `None` where nobody is there to approve as, until it is read, and where the network's identity has no such keys.
     pub fn stage(&self) -> Option<Stage> {
         let guards = self.keys.as_ref()?.guards.as_deref()?;
@@ -233,7 +244,7 @@ impl Stands {
         if guards.is_empty() {
             return Some(self.off(&ways));
         }
-        let is_one = guards.iter().any(|guard| self.is_here(guard));
+        let is_one = guards.iter().any(|guard| self.signs_with(guard));
         let makes_a_key = ways.iter().any(|way| *way != CheckWay::Passkey);
         Some(match (is_one, makes_a_key) {
             (true, _) => Stage::On,

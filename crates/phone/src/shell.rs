@@ -2138,8 +2138,8 @@ impl Root {
     }
 
     /// The view that stays over every screen, drawn: not while the person types on the screen
-    /// beneath, since the keyboard leaves room for one of the two, nor while a sheet or a dialog of
-    /// that screen's view is up, which lies over all of it as the shell's own do.
+    /// beneath, since the keyboard leaves room for one of the two, nor while what is on screen is to
+    /// have all of it ([`Self::is_the_screen_covered`]).
     fn drawn_over_all(
         &self,
         keyboard_is_up: bool,
@@ -2155,15 +2155,18 @@ impl Root {
         running::over_all(&seat, self.over_all.home(), cx)
     }
 
-    /// Whether a sheet or a dialog of the view on screen is up.
+    /// Whether what is on screen leaves the view that stays over every screen no place, which then is
+    /// not drawn, opens no link and is gone back to by what covers it going: a sheet or a dialog of the
+    /// view on screen, which lies over all of it as the shell's own do, or the page that asks how the
+    /// device checks its person, whose answers stand at its foot, where that view lies.
     fn is_the_screen_covered(&self, cx: &App) -> bool {
         let seat = self.seat_in_sight(cx);
-        seat.is_some_and(|seat| running::is_covered(&seat, cx))
+        seat.is_some_and(|seat| running::is_covered(&seat, cx)) || self.checks_have_a_foot(cx)
     }
 
     /// `route` shown in the view of `program` that stays over every screen, which is left as it is:
-    /// the seat. None where that is another view, or none, or one that stopped or makes room for a
-    /// sheet, and where a screen of `program` shows `route` already.
+    /// the seat. None where that is another view, or none, or one that stopped or has no place now
+    /// ([`Self::is_the_screen_covered`]), and where a screen of `program` shows `route` already.
     fn opens_over_all(&self, program: &'static str, route: Option<&str>, cx: &App) -> Option<u64> {
         let route = route?;
         let stack = self.stack.read(cx);

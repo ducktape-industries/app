@@ -11,7 +11,7 @@ use ducktape_host::runtime::intern;
 use ducktape_host::runtime::menus::ProgramRow;
 use gpui_kit::accesskit::{HasPopup, Live};
 use gpui_kit::{
-    Context, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Role,
+    Context, Div, FocusHandle, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, div, px, svg,
 };
 
@@ -210,13 +210,25 @@ impl Row {
             .child(toggle)
     }
 
-    /// One of several that stand below each other, marked where it is the one that is on.
-    pub fn choice(self, is_on: bool) -> Stateful<Div> {
-        let mark =
-            at_the_end("icons/check.svg", self.palette).text_color(self.palette.foreground());
-        self.pressed(Role::RadioButton)
-            .aria_toggled(is_on.into())
-            .children(is_on.then_some(mark))
+    /// One of several that stand below each other, which does what it says as it is pressed, marked where it is the one
+    /// that is on.
+    pub fn one_of(self, is_on: bool) -> Stateful<Div> {
+        let (row, ring) = self.marked(Role::Button, is_on);
+        a11y::keyboard(row, ring)
+    }
+
+    /// One of an [`a11y::roving`] group's, picked by its arrows: `stop` is the group's where the keys are on this one.
+    pub fn choice(self, is_on: bool, stop: Option<&FocusHandle>) -> Stateful<Div> {
+        let (row, ring) = self.marked(Role::RadioButton, is_on);
+        a11y::roving_item(row, stop, ring)
+    }
+
+    fn marked(self, role: Role, is_on: bool) -> (Stateful<Div>, Hsla) {
+        let ring = self.palette.foreground();
+        let mark = at_the_end("icons/check.svg", self.palette).text_color(ring);
+        let title = self.title.clone();
+        let row = self.said_as(role, title).aria_toggled(is_on.into());
+        (row.children(is_on.then_some(mark)), ring)
     }
 
     fn pressed(self, role: Role) -> Stateful<Div> {
@@ -226,13 +238,17 @@ impl Row {
 
     fn named(self, role: Role, name: Words) -> Stateful<Div> {
         let ring = self.palette.foreground();
+        a11y::keyboard(self.said_as(role, name), ring)
+    }
+
+    fn said_as(self, role: Role, name: Words) -> Stateful<Div> {
         let beside = self.beside_the_title();
         let row = self.drawn().control(role, name);
         let row = match beside.is_empty() {
             true => row,
             false => row.aria_description(SharedString::from(Words::joined(beside, ". "))),
         };
-        a11y::keyboard(row, ring).active(|style| style.opacity(look::PRESSED))
+        row.active(|style| style.opacity(look::PRESSED))
     }
 
     fn drawn(self) -> Stateful<Div> {

@@ -202,8 +202,9 @@ programs and then moves the pin here.
   the Headless layout, the launcher and a window of one program. The phone draws
   it under its sheets, and leaves it out while the screen beneath has a sheet or a
   dialog of its view's up (`ViewTree::is_covered`), which a person can't tell from
-  the phone's own, and while they type there, where the keyboard leaves room for one
-  of the two. A press beside what
+  the phone's own, while they type there, where the keyboard leaves room for one
+  of the two, and while the page that asks how the device checks its person has its
+  answers at its foot (`Root::checks_have_a_foot`). A press beside what
   the view draws is of the screen beneath. It may move the keys only while they
   are in it, or where the person's last press was in it (`KeysHome`): what is
   dragged takes no keys itself. As it lets go of them they go back to what had
@@ -668,9 +669,10 @@ programs and then moves the pin here.
   meanwhile. The device's own is forgotten only where the chip shows that it
   ended, and nobody is checked but at a press of theirs: recovery words whose
   check was cut short wait for the next one. Where the device's own guard is
-  gone and no other device is at hand, recovery words that are a guard name a
-  new one, as they add a device or on a page of the app's
-  (`pages::APPROVE_HERE`). Words are no way to approve one thing. A check that
+  gone, or is there and nothing the device has now opens it
+  (`contract::CheckedKey::opens`), and no other device is at hand, recovery
+  words that are a guard name a new one, as they add a device or on a page of
+  the app's (`pages::APPROVE_HERE`). Words are no way to approve one thing. A check that
   ends without the person, by their Cancel on it or on the card after it too, is
   `no_check`, whose sentence a view shows (`guard::refused`): only their no on
   the card is `consent_refused`, of which it says nothing. The frame is signed

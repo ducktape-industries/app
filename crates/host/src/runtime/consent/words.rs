@@ -506,9 +506,9 @@ fn confirm(t: Tongue, by: &By) -> Words {
         By::TheSeat => return say!(t, confirm),
         By::Here(guard) => guard,
         By::Elsewhere(keys) => {
-            return match asked_there(keys).as_slice() {
-                [device] => say!(t, ask_on_device, device),
-                _ => say!(t, ask_on_another_device),
+            return match guard::named_alone(&guard::asked_there(keys)) {
+                Some(device) => say!(t, ask_on_device, device),
+                None => say!(t, ask_on_another_device),
             };
         }
     };
@@ -529,12 +529,6 @@ pub(crate) fn passcode(t: Tongue, device: &str) -> Words {
         "Mac" => say!(t, the_password_of_a_mac),
         device => say!(t, the_passcode_of_a_device, device),
     }
-}
-
-/// The devices among `keys` that sign what is asked of them there: recovery words are on paper.
-pub(super) fn asked_there(keys: &[String]) -> Vec<&String> {
-    let on_a_device = |key: &&String| key.as_str() != identity::RECOVERY_KEY_LABEL;
-    keys.iter().filter(on_a_device).collect()
 }
 
 fn meant(t: Tongue, by: &By) -> Words {
