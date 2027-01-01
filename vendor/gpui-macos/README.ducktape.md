@@ -89,3 +89,10 @@ Published sources and the Apache-2.0 license retained.
   and its notice that a display option under Accessibility changed is handed on.
   Files: `src/platform.rs`, `Cargo.toml`.
   Tests: none, it needs a person's Mac settings.
+- **A copied picture no view draws is handed on as a PNG.** An image AppKit puts on the pasteboard is there as a
+  TIFF alone (`NSImage`'s `writeObjects:`, and so Safari's Copy Image), and the published crate hands the TIFF on,
+  which rooms, pages, letters and canvases can't show. A PNG, JPEG, GIF, WebP or SVG goes on in the bytes it was
+  copied as; of a picture in any other format AppKit reads, `as_png` makes a PNG, off the main thread for the paste,
+  since one of 36 megapixels takes two seconds. The iPhone has the same rule (`vendor/gpui-ios`, `copied_picture`).
+  Files: `src/pasteboard.rs`, `src/platform.rs`, `Cargo.toml`.
+  Tests: `vendor/gpui-macos/src/pasteboard.rs`: `a_picture_offered_as_a_tiff_alone_is_handed_on_as_a_png`, on a Mac.

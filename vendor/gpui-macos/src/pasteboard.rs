@@ -8,18 +8,38 @@ use objc2::{Message, class, msg_send, rc::Retained};
 )]
 use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardNameFind, NSPasteboardTypePNG, NSPasteboardTypeString,
-    NSPasteboardTypeTIFF,
+    NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardNameFind,
+    NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF,
 };
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
 use smallvec::SmallVec;
-use strum::IntoEnumIterator as _;
 #[cfg(test)]
 use uuid::Uuid;
 
 use gpui::{
     ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Image, ImageFormat, hash,
 };
+
+/// The formats a picture is handed on in as it was copied. What holds none of them, such as the TIFF
+/// that is all AppKit itself offers of an image, is made a PNG.
+const HANDED_ON: [ImageFormat; 5] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::Webp,
+    ImageFormat::Gif,
+    ImageFormat::Svg,
+];
+
+/// The PNG AppKit makes of a picture in any format it reads, with its colours and what shows through.
+pub fn as_png(picture: &[u8]) -> Option<ClipboardItem> {
+    let bitmap = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(picture))?;
+    // SAFETY: no property is given, so none has a wrong type
+    let png = unsafe {
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }?;
+    let png = Image::from_bytes(ImageFormat::Png, png.to_vec());
+    Some(ClipboardItem::new_image(&png))
+}
 
 pub struct Pasteboard {
     inner: Retained<NSPasteboard>,
@@ -56,6 +76,7 @@ impl Pasteboard {
         }
     }
 
+    /// What is copied, or nothing where it is a picture that [`Self::unread_picture`] answers.
     pub fn read(&self) -> Option<ClipboardItem> {
         unsafe {
             // Check for file paths first
@@ -100,7 +121,7 @@ impl Pasteboard {
             }
 
             // Finally, try the various supported image types.
-            for format in ImageFormat::iter() {
+            for format in HANDED_ON {
                 if let Some(item) = self.read_image(format) {
                     return Some(item);
                 }
@@ -108,6 +129,16 @@ impl Pasteboard {
         }
 
         None
+    }
+
+    /// The bytes of a copied picture in the first format its program offers that AppKit reads, for
+    /// [`as_png`].
+    pub fn unread_picture(&self) -> Option<Vec<u8>> {
+        let read: Retained<NSArray<NSString>> =
+            unsafe { msg_send![class!(NSBitmapImageRep), imageTypes] };
+        let offered = self.inner.types()?;
+        let kind = offered.iter().find(|kind| read.containsObject(kind))?;
+        self.data_for_type(&kind)
     }
 
     fn read_image(&self, format: ImageFormat) -> Option<ClipboardItem> {
@@ -477,6 +508,53 @@ mod tests {
             }
             other => panic!("expected Image, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn a_picture_offered_as_a_tiff_alone_is_handed_on_as_a_png() {
+        let field = |tag: u16, value: u16| {
+            let [low, high] = tag.to_le_bytes();
+            let [less, more] = value.to_le_bytes();
+            [low, high, 3, 0, 1, 0, 0, 0, less, more, 0, 0]
+        };
+        // Two grey dots side by side, which stand behind the nine fields that describe them.
+        let fields = [
+            field(256, 2),
+            field(257, 1),
+            field(258, 8),
+            field(259, 1),
+            field(262, 1),
+            field(273, 122),
+            field(277, 1),
+            field(278, 1),
+            field(279, 2),
+        ];
+        let tiff = [
+            b"II*\0\x08\0\0\0\x09\0".as_slice(),
+            fields.as_flattened(),
+            &[0, 0, 0, 0, 40, 200],
+        ]
+        .concat();
+        let pasteboard = Pasteboard::unique();
+        unsafe {
+            let types = NSArray::from_slice(&[NSPasteboardTypeTIFF]);
+            pasteboard.inner.declareTypes_owner(&types, None);
+            let tiff = NSData::with_bytes(&tiff);
+            pasteboard
+                .inner
+                .setData_forType(Some(&tiff), NSPasteboardTypeTIFF);
+        }
+
+        assert!(pasteboard.read().is_none(), "no view draws a TIFF");
+        let unread = pasteboard.unread_picture().expect("AppKit reads a TIFF");
+        let copied = as_png(&unread).expect("AppKit makes a PNG of it");
+        let [ClipboardEntry::Image(picture)] = copied.entries() else {
+            panic!("expected one image, got {copied:?}");
+        };
+        assert_eq!(picture.format, ImageFormat::Png);
+        assert!(picture.bytes.starts_with(b"\x89PNG"));
+        assert_eq!(picture.bytes[16..24], [0, 0, 0, 2, 0, 0, 0, 1], "its size");
+        assert!(as_png(b"no picture").is_none());
     }
 
     unsafe fn simulate_external_file_copy(pasteboard: &Pasteboard, paths: &[&str]) {

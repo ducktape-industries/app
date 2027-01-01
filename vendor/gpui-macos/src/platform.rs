@@ -1,7 +1,10 @@
 use crate::{
     AppleActivity, AppleDispatcher, BoolExt, MacDisplay, MacKeyboardLayout, MacKeyboardMapper,
-    MacWindow, events::key_to_menu_equivalent, main_thread_marker, ns_string,
-    pasteboard::Pasteboard, renderer, set_active_window_cursor_style,
+    MacWindow,
+    events::key_to_menu_equivalent,
+    main_thread_marker, ns_string,
+    pasteboard::{Pasteboard, as_png},
+    renderer, set_active_window_cursor_style,
     system_notifications::NotificationCommand,
 };
 use anyhow::{Context as _, anyhow};
@@ -12,9 +15,9 @@ use dispatch2::DispatchQueue;
 use futures::channel::oneshot;
 use gpui::{
     AccessibilityPreferences, Action, ActivationPolicy, ActivityGuard, AnyWindowHandle,
-    BackgroundExecutor, ClipboardItem, CursorStyle, ForegroundExecutor, GraphicalEnvironment,
-    KeyContext, Keymap, Menu, MenuItem, OsMenu, OwnedMenu, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
+    BackgroundExecutor, ClipboardItem, ClipboardReadError, CursorStyle, ForegroundExecutor,
+    GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem, OsMenu, OwnedMenu, PathPromptOptions,
+    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PlatformWindow, PowerMode, Result, SystemMenuType, Task, ThermalState, WindowAppearance,
     WindowKind, WindowParams, WindowingRequest, popup::PopupNotSupportedError,
 };
@@ -1271,7 +1274,24 @@ impl Platform for MacPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
-        state.general_pasteboard.as_ref()?.read()
+        let pasteboard = state.general_pasteboard.as_ref()?;
+        pasteboard
+            .read()
+            .or_else(|| as_png(&pasteboard.unread_picture()?))
+    }
+
+    fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        let state = self.0.lock();
+        let Some(pasteboard) = &state.general_pasteboard else {
+            return Task::ready(Ok(None));
+        };
+        if let Some(copied) = pasteboard.read() {
+            return Task::ready(Ok(Some(copied)));
+        }
+        match pasteboard.unread_picture() {
+            Some(picture) => (state.background_executor).spawn(async move { Ok(as_png(&picture)) }),
+            None => Task::ready(Ok(None)),
+        }
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
