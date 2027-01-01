@@ -176,31 +176,170 @@ fn what_is_typed_straight_after_enter_goes_to_the_line_enter_opens(cx: &mut Test
     assert!(!is_waiting(&mut native));
 }
 
+/// What a view draws that goes on in the next tick, at once.
+fn goes_on(frame: wire::Frame) -> wire::Frame {
+    wire::Frame {
+        busy: true,
+        ..frame
+    }
+}
+
+fn nothing() -> wire::Frame {
+    wire::Frame {
+        root: Some(wire::Node::empty()),
+        ..Default::default()
+    }
+}
+
+fn one_lands(pump: &Pump, native: &mut VisualTestContext) {
+    assert!(pump.release_next());
+    native.run_until_parked();
+    next_frame(native);
+    draw_now(native);
+}
+
 /// A pane just opened has the keys before its view drew anything. The first tick of such a view only
 /// asks where it was opened, and the second draws the line it gives them to.
 #[gpui_kit::test]
 fn what_is_typed_while_a_view_starts_goes_to_the_line_it_opens_with(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let asks_on = wire::Frame {
-        busy: true,
-        ..page(vec![button()])
-    };
     let network = crate::runtime::Network::new();
-    let pump = answers_in_order(&network, "keyboard-tab", &[asks_on, two_lines("")]);
+    let frames = [goes_on(page(vec![button()])), two_lines("")];
+    let pump = answers_in_order(&network, "keyboard-tab", &frames);
     pump.hold();
     let (seat, _, mut native) = another(&network, cx, "keyboard-tab", false);
     opens_with_the_keys(&seat, &mut native);
     native.simulate_input("ask Bo");
     assert!(is_waiting(&mut native));
-    assert!(pump.release_next());
-    native.run_until_parked();
-    next_frame(&mut native);
-    draw_now(&mut native);
+    one_lands(&pump, &mut native);
     assert!(is_waiting(&mut native), "the line is still to come");
     moves_the_focus_to("new", &seat, &native);
     everything_lands(&pump, &mut native);
     assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
     assert!(!is_waiting(&mut native));
+}
+
+/// What `seat`'s view asked for, answered by the test: a read of what this device keeps, or a request
+/// of the network's.
+fn asks(
+    is_here: bool,
+    id: u64,
+    seat: &Entity<Seat>,
+    native: &VisualTestContext,
+) -> Box<dyn FnOnce()> {
+    use crate::runtime::kernel::{asked_for_test, read_here_for_test};
+    match &mut lock(&mounted_of(seat, native)).slot {
+        Slot::Ready(view) if is_here => {
+            let answers = read_here_for_test(view, id);
+            Box::new(move || answers(Ok(Vec::new())))
+        }
+        Slot::Ready(view) => {
+            let answers = asked_for_test(view, id);
+            Box::new(move || answers(Ok(Vec::new())))
+        }
+        _ => panic!("not seated"),
+    }
+}
+
+/// A view that lacks the reader's language draws nothing until it has read the words kept for it. The
+/// answer to that may come while a tick that has something else to hear is out, or after it.
+#[gpui_kit::test]
+fn what_is_typed_waits_while_a_view_that_starts_reads_its_words(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (program, comes_while_it_is_out) in [
+        ("keyboard-tab-words", true),
+        ("keyboard-tab-words-later", false),
+    ] {
+        let network = crate::runtime::Network::new();
+        let frames = [nothing(), nothing(), two_lines("")];
+        let pump = answers_in_order(&network, program, &frames);
+        pump.hold();
+        let (seat, _, mut native) = another(&network, cx, program, false);
+        opens_with_the_keys(&seat, &mut native);
+        native.simulate_input("ask Bo");
+        let something_else = asks(true, 90, &seat, &native);
+        let words = asks(true, 91, &seat, &native);
+        one_lands(&pump, &mut native);
+        assert!(is_waiting(&mut native), "{program}: it reads");
+        something_else();
+        native.run_until_parked();
+        assert!(in_flight(&seat, &native), "{program}: the second is out");
+        if comes_while_it_is_out {
+            words();
+            one_lands(&pump, &mut native);
+        } else {
+            one_lands(&pump, &mut native);
+            assert!(is_waiting(&mut native), "{program}: it still reads");
+            words();
+            native.run_until_parked();
+        }
+        assert!(is_waiting(&mut native), "{program}: the line is to come");
+        moves_the_focus_to("new", &seat, &native);
+        everything_lands(&pump, &mut native);
+        assert_eq!(reads(&seat, &mut native), ["", "ask Bo"], "{program}");
+        assert!(!is_waiting(&mut native), "{program}");
+    }
+}
+
+/// The network may take any time to answer, and a key may be meant for the app around the view.
+#[gpui_kit::test]
+fn what_is_typed_waits_for_nothing_only_the_network_can_answer(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let pump = answers_in_order(&network, "keyboard-tab-asks", &[nothing()]);
+    pump.hold();
+    let (seat, _, mut native) = another(&network, cx, "keyboard-tab-asks", false);
+    opens_with_the_keys(&seat, &mut native);
+    native.simulate_input("ask Bo");
+    let _asked = asks(false, 90, &seat, &native);
+    assert!(is_waiting(&mut native));
+    everything_lands(&pump, &mut native);
+    assert!(!is_waiting(&mut native));
+}
+
+/// The pane came to the front while the tick after the first was out.
+#[gpui_kit::test]
+fn a_pane_given_the_keys_between_its_first_frames_keeps_what_is_typed(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let frames = [nothing(), nothing(), two_lines("")];
+    let pump = answers_in_order(&network, "keyboard-tab-between", &frames);
+    pump.hold();
+    let (seat, _, mut native) = another(&network, cx, "keyboard-tab-between", false);
+    let something_else = asks(true, 90, &seat, &native);
+    let words = asks(true, 91, &seat, &native);
+    one_lands(&pump, &mut native);
+    something_else();
+    native.run_until_parked();
+    assert!(in_flight(&seat, &native), "the second is out");
+    opens_with_the_keys(&seat, &mut native);
+    native.simulate_input("ask Bo");
+    words();
+    one_lands(&pump, &mut native);
+    assert!(is_waiting(&mut native), "the line is still to come");
+    moves_the_focus_to("new", &seat, &native);
+    everything_lands(&pump, &mut native);
+    assert_eq!(reads(&seat, &mut native), ["", "ask Bo"]);
+}
+
+/// A view may work on for long after it drew its page, and a key may be meant for the app around it.
+#[gpui_kit::test]
+fn a_view_that_works_on_keeps_the_keys_no_longer_than_its_page_takes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let network = crate::runtime::Network::new();
+    let pump = answers_in_order(&network, "keyboard-tab-works", &[goes_on(two_lines(""))]);
+    pump.hold();
+    let (seat, _, mut native) = another(&network, cx, "keyboard-tab-works", false);
+    opens_with_the_keys(&seat, &mut native);
+    native.simulate_input("ask Bo");
+    for _ in 0..2 {
+        assert!(is_waiting(&mut native));
+        one_lands(&pump, &mut native);
+    }
+    assert!(in_flight(&seat, &native), "it works on");
+    assert!(!is_waiting(&mut native));
+    opens_with_the_keys(&seat, &mut native);
+    assert!(!is_waiting(&mut native), "its pane came to the front again");
 }
 
 /// A view that asks nothing on and takes no keys as it opens leaves them where they were.

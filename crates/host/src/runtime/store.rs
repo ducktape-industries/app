@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use sha2::{Digest as _, Sha256};
 
-use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply, spawn_turn};
+use super::kernel::{
+    done, in_turn, spawn_host_subscription, spawn_read_here, spawn_reply, spawn_turn,
+};
 use super::roster::{self, Reader};
 use super::wire::{self, methods, methods::Capability};
 use super::{Props, View};
@@ -436,7 +438,12 @@ fn told(file: &File, key: String, writer: usize) {
 
 fn ask(view: &mut View, id: u64, file: File, request: Request) {
     let writer = instance(view);
-    spawn_reply(view, id, queued(file, request, writer));
+    match request {
+        Request::Set(..) => spawn_reply(view, id, queued(file, request, writer)),
+        Request::Get(_) | Request::List(_) => {
+            spawn_read_here(view, id, queued(file, request, writer))
+        }
+    }
 }
 
 fn queued(

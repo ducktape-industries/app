@@ -46,9 +46,13 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   does that opens over its control, goes on until the view has answered the
   measure (`render::MeasuredFirst`). A key it only hears keeps nothing.
   Opening a pane keeps them too: what is typed before its view drew what it
-  opens with waits for that, its first two ticks at most, and only where its
-  code is at hand, as another pane's that runs the program is
-  (`Seat::keep_keys_for_its_start`).
+  opens with waits for that, only where its code is at hand, as another
+  pane's that runs the program is (`Seat::keep_keys_for_its_start`). Its
+  first tick only asks where it was opened, and one that draws nothing, as
+  of a view that first reads the words kept for the reader's language, waits
+  for the next (`View::is_opening`). It waits no longer than this device
+  answers (`View::goes_on_soon`): the keys go where the focus is once the
+  view asks the network alone, and at any press of the mouse.
   What one touch of the keyboard writes reaches the view in one
   tick, however many edits the system makes of it: iOS takes a Hangul
   syllable out and puts a fuller one in, and a view told of each would draw

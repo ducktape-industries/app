@@ -978,6 +978,17 @@ impl View {
         is_due && self.may_have_been_asked()
     }
 
+    /// Whether the next tick of it comes soon, whatever the network does: one is out, it has more to hear, or it reads
+    /// what this device keeps. The answer to that read is held in `replies` from the moment the read is over, so the
+    /// reads are asked about first.
+    pub fn goes_on_soon(&self) -> bool {
+        self.ticking
+            || self.frame.busy
+            || !self.pending.is_empty()
+            || kernel::reads_here(&self.tasks)
+            || self.replies.holds_an_answer()
+    }
+
     fn has_an_answer_to_hear(&self) -> bool {
         self.pending.iter().any(kernel::is_an_answer) || self.replies.holds_an_answer()
     }

@@ -16,11 +16,11 @@ pub(super) struct KeysWait {
     undrawn: Vec<KeyboardHold>,
     /// Of what was just drawn, until the view was told of all that the draw found.
     drawn: Vec<KeyboardHold>,
-    /// Of a view that starts, until its first tick begins.
+    /// Of a view that has yet to draw what it opens with (`View::is_opening`), until its next tick begins.
     starts: Option<KeyboardHold>,
-    /// Of a view whose first tick it is. That one only asks where it was opened, so the keys wait for the
-    /// next as well where the view hears more at once.
-    first_tick: Option<KeyboardHold>,
+    /// The same hold while that tick is out. It waits for the next as well if the view still opens and
+    /// goes on soon (`View::goes_on_soon`).
+    starts_in_this_tick: Option<KeyboardHold>,
     past_a_slice: Option<Task<()>>,
 }
 
@@ -29,19 +29,19 @@ impl KeysWait {
         self.asked.push(hold);
     }
 
-    /// The pane of a view was given the keys before the first tick of that view landed, which `is_out` or
-    /// still to begin.
+    /// The pane of a view was given the keys before the view drew what it opens with. Its next tick
+    /// `is_out` or still to begin.
     pub(super) fn starts(&mut self, hold: KeyboardHold, is_out: bool) {
         if is_out {
             self.answering.push(hold.clone());
-            self.first_tick = Some(hold);
+            self.starts_in_this_tick = Some(hold);
         } else {
             self.starts = Some(hold);
         }
     }
 
     pub(super) fn is_for_a_start(&self) -> bool {
-        self.starts.is_some() || self.first_tick.is_some()
+        self.starts.is_some() || self.starts_in_this_tick.is_some()
     }
 
     pub(super) fn is_for_an_answer(&self) -> bool {
@@ -50,13 +50,13 @@ impl KeysWait {
 
     pub(super) fn answered_by_the_tick_that_begins(&mut self) {
         self.answering.append(&mut self.asked);
-        self.first_tick = self.starts.take();
-        self.answering.extend(self.first_tick.clone());
+        self.starts_in_this_tick = self.starts.take();
+        self.answering.extend(self.starts_in_this_tick.clone());
     }
 
-    /// The tick that began landed, and the view hears `more` in the next, at once.
-    pub(super) fn tick_landed(&mut self, more: bool) {
-        self.asked.extend(self.first_tick.take().filter(|_| more));
+    /// The tick that began landed, and the view still `opens`, in a next one that comes soon.
+    pub(super) fn tick_landed(&mut self, opens: bool) {
+        self.starts = (self.starts_in_this_tick.take()).filter(|_| opens);
     }
 
     /// Something else stands where the view would, for now if it still `loads`: as until a view that
@@ -65,7 +65,7 @@ impl KeysWait {
         let waited = std::mem::take(self);
         if loads {
             self.starts = waited.starts;
-            self.first_tick = waited.first_tick;
+            self.starts_in_this_tick = waited.starts_in_this_tick;
             self.past_a_slice = waited.past_a_slice;
         }
     }
@@ -99,7 +99,7 @@ impl KeysWait {
 
     pub(super) fn wait_for_no_turn(&mut self) {
         self.asked.clear();
-        (self.starts, self.first_tick) = (None, None);
+        (self.starts, self.starts_in_this_tick) = (None, None);
     }
 
     pub(super) fn end_past_a_slice(&mut self, past: Option<Task<()>>) {

@@ -2023,22 +2023,17 @@ impl Seat {
         cx: &mut Context<Self>,
     ) {
         let is_coming = self.starts_at_once && self.standin.as_ref().is_none_or(Standin::loads);
-        let ticks = match &lock(&self.mounted).slot {
-            Slot::Ready(view) => view.ticks,
-            _ => 0,
+        let opens_soon = match &lock(&self.mounted).slot {
+            Slot::Ready(view) => view.is_opening() && view.goes_on_soon(),
+            _ => false,
         };
-        let is_in_its_first = self.revision == 0;
-        // the first may have landed as it began, and the next is about to begin
-        let goes_on_to_its_second = ticks == 1 && self.turns_again;
+        let opens = self.revision == 0 || opens_soon;
         let comes_soon = is_coming && !super::past_a_slice::is_past(self.instance);
-        if !comes_soon || !(is_in_its_first || goes_on_to_its_second) {
+        if !comes_soon || !opens {
             return;
         }
         let hold = window.hold_keyboard(cx);
-        match is_in_its_first {
-            true => self.keys_wait.starts(hold, self.in_flight()),
-            false => self.keys_wait.ask(hold),
-        }
+        self.keys_wait.starts(hold, self.in_flight());
         self.watch_what_keys_wait_for(cx);
     }
 
@@ -2569,6 +2564,7 @@ impl Seat {
             .viewport_sent
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
+        let (is_opening, goes_on_soon) = (view.is_opening(), view.goes_on_soon());
         let back_queued = view.back_queued();
         if !same {
             self.asked_before_it_was_sent.clear();
@@ -2697,7 +2693,8 @@ impl Seat {
         self.comes_once_it_is_whole(cx);
         self.arm_clock(next_tick, cx);
         let has_more_to_hear = again || done > 0;
-        self.keys_wait.tick_landed(has_more_to_hear);
+        self.keys_wait
+            .tick_landed(is_opening && (has_more_to_hear || goes_on_soon));
         if has_more_to_hear {
             self.turn_after_the_frame(cx);
         }

@@ -218,6 +218,7 @@ fn run(
             task,
             follows,
             claim,
+            reads_here: false,
         },
     ));
 }
@@ -282,6 +283,7 @@ pub(in crate::runtime) fn hold_for_test(
             task: rt::task::spawn(task),
             follows: None,
             claim: Claim::default(),
+            reads_here: false,
         },
     ));
 }
@@ -304,6 +306,17 @@ pub(in crate::runtime) fn asked_at_length_for_test(
     move |said, done| {
         replies.answer(&claim, id, said, done);
     }
+}
+
+/// A read of what this device keeps, answered as the test says.
+#[cfg(test)]
+pub(in crate::runtime) fn read_here_for_test(
+    view: &mut View,
+    id: u64,
+) -> impl FnOnce(Answer) + use<> {
+    let answers = asked_for_test(view, id);
+    view.tasks.last_mut().expect("held above").1.reads_here = true;
+    answers
 }
 
 #[cfg(test)]
@@ -367,6 +380,18 @@ pub(in crate::runtime) fn spawn_reply(
     start(view, id, None, claim, async move {
         replies.answer(&held, id, future.await, true);
     })
+}
+
+/// [`spawn_reply`] of a read of what this device keeps, which is answered soon whatever the network does
+/// ([`reads_here`]).
+pub(in crate::runtime) fn spawn_read_here(
+    view: &mut View,
+    id: u64,
+    read: impl std::future::Future<Output = Answer> + rt::MaybeSend + 'static,
+) {
+    spawn_reply(view, id, read);
+    let (_, task) = view.tasks.last_mut().expect("the read just started");
+    task.reads_here = true;
 }
 
 /// The node to ask, the one the view's own connection names, or `None`
@@ -1043,6 +1068,13 @@ pub(in crate::runtime) struct NodeTask {
     follows: Option<Follow>,
     /// The task's hold on its request, which a reconnect takes from it.
     claim: Claim,
+    /// It reads what this device keeps, and waits for no network ([`spawn_read_here`]).
+    reads_here: bool,
+}
+
+/// Whether a read of what this device keeps is still to be answered.
+pub(in crate::runtime) fn reads_here(tasks: &[(u64, NodeTask)]) -> bool {
+    waited_for(tasks).any(|(_, task)| task.reads_here)
 }
 
 pub(in crate::runtime) fn any_unanswered(tasks: &[(u64, NodeTask)]) -> bool {

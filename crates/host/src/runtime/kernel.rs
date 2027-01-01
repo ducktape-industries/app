@@ -76,11 +76,13 @@ use hosted::hosted;
 pub(super) use node::{
     Carried, Farewell, Joints, NodeTask, any_awaited, any_unanswered, awaited,
     awaited_beside_writes, carried, farewells, farewells_under_way, joins_no_follow_from_before,
-    reconnected, say_kept, spawn_host_subscription, spawn_reply, spawn_turn,
+    reads_here, reconnected, say_kept, spawn_host_subscription, spawn_read_here, spawn_reply,
+    spawn_turn,
 };
 #[cfg(test)]
 pub(super) use node::{
-    asked_at_length_for_test, asked_for_test, follows_for_test, hold_for_test, writes_for_test,
+    asked_at_length_for_test, asked_for_test, follows_for_test, hold_for_test, read_here_for_test,
+    writes_for_test,
 };
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, link_read, query,

@@ -511,6 +511,13 @@ impl View {
         self.tree.now().map(|tree| tree.root())
     }
 
+    /// Whether it has yet to draw what it opens with. Its first tick only asks where it was opened, and
+    /// a tree with nothing in it waits for more: a view that lacks the reader's language draws nothing
+    /// until it has read the words this device keeps for it.
+    pub fn is_opening(&self) -> bool {
+        self.ticks <= 1 || matches!(self.root(), None | Some(wire::Node::Space))
+    }
+
     /// Brings the tree the host holds to `frame`, and says what sanitizing it cut; nothing for a
     /// frame that leaves the tree as it is.
     fn merge(
