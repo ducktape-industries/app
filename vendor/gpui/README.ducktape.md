@@ -737,6 +737,12 @@ Published sources and the Apache-2.0 license retained.
   Files: `src/elements/text.rs`.
   Tests: `crates/host/src/render/tests/primitives.rs`:
   `truncated_text_draws_its_line_breaks_on_one_line`.
+- **A clamped text that fits its lines as drawn is not cut.** The published crate cuts wrapping
+  text with `line_clamp` and a `text_overflow` by adding up single letters' widths, which leaves
+  kerning out, so a box as wide as its own words lost some of them ("Tech" drawn as "Te…"). Here the
+  text is wrapped as drawn first, and cut only where it takes more rows than the clamp.
+  Files: `src/elements/text.rs`.
+  Tests: `a_clamped_text_that_fits_its_lines_as_drawn_is_not_cut`.
 - **An element stands in a text in place of some of its words.** The published crate draws a text as
   glyphs alone, so a face in a sentence means a row of small texts, which wraps, selects and copies as
   many. `StyledText::with_elements` puts an element on the line at a range of the text: it takes its own

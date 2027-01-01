@@ -857,14 +857,38 @@ impl TextMeasure {
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {
-                line_wrapper.truncate_wrapped_line(
-                    text.clone(),
-                    wrap_width,
-                    max_lines,
-                    &truncation_affix,
-                    &runs,
-                    truncate_from,
-                )
+                // Lines wrap by the shaped glyphs, and the cut below adds up letter widths
+                // without kerning, which is wider. So a text whose lines fit as drawn is
+                // left whole, as one line is below.
+                let rows = window
+                    .text_system()
+                    .shape_text_around(
+                        text.clone(),
+                        font_size,
+                        &runs,
+                        &rooms,
+                        Some(wrap_width),
+                        None,
+                    )
+                    .log_err()
+                    .map(|lines| {
+                        lines
+                            .iter()
+                            .map(|line| line.wrap_boundaries().len() + 1)
+                            .sum::<usize>()
+                    });
+                if rows.is_some_and(|rows| rows <= max_lines) {
+                    (text.clone(), Cow::Borrowed(runs.as_slice()))
+                } else {
+                    line_wrapper.truncate_wrapped_line(
+                        text.clone(),
+                        wrap_width,
+                        max_lines,
+                        &truncation_affix,
+                        &runs,
+                        truncate_from,
+                    )
+                }
             } else if let Some(unclipped) = window
                 .text_system()
                 .shape_text(text.clone(), font_size, &runs, None, None)
@@ -1643,7 +1667,9 @@ impl Element for InteractiveText {
 mod tests {
     use super::*;
     use crate::{
-        Div, ParentElement as _, Styled as _, TestAppContext, VisualTestContext, canvas, div,
+        DevicePixels, Div, Font, FontId, FontMetrics, FontRun, GlyphId, LineLayout, NoopTextSystem,
+        ParentElement as _, PlatformTextSystem, RenderGlyphParams, Styled as _, TestAppContext,
+        TestDispatcher, TextRenderingMode, VisualTestContext, canvas, div,
     };
 
     const SAID: &str = "hi @ada\nto @eddy, ok";
@@ -1745,6 +1771,101 @@ mod tests {
         let (layout, cut) = stood(|it| it.w(px(1000.)).truncate(), cx);
         assert!(cut.is_empty());
         assert_eq!(layout.inline_element_at(3), None);
+    }
+
+    /// The noop text system with one kerning pair: an "e" stands closer to a "T" than its
+    /// letter's width alone would put it.
+    struct Kerned(NoopTextSystem);
+
+    impl PlatformTextSystem for Kerned {
+        fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> anyhow::Result<()> {
+            self.0.add_fonts(fonts)
+        }
+        fn all_font_names(&self) -> Vec<String> {
+            self.0.all_font_names()
+        }
+        fn font_id(&self, font: &Font) -> anyhow::Result<FontId> {
+            self.0.font_id(font)
+        }
+        fn font_metrics(&self, font: FontId) -> FontMetrics {
+            self.0.font_metrics(font)
+        }
+        fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> anyhow::Result<Bounds<f32>> {
+            self.0.typographic_bounds(font, glyph)
+        }
+        fn advance(&self, font: FontId, glyph: GlyphId) -> anyhow::Result<Size<f32>> {
+            self.0.advance(font, glyph)
+        }
+        fn glyph_for_char(&self, font: FontId, ch: char) -> Option<GlyphId> {
+            self.0.glyph_for_char(font, ch)
+        }
+        fn glyph_raster_bounds(
+            &self,
+            params: &RenderGlyphParams,
+        ) -> anyhow::Result<Bounds<DevicePixels>> {
+            self.0.glyph_raster_bounds(params)
+        }
+        fn rasterize_glyph(
+            &self,
+            params: &RenderGlyphParams,
+            bounds: Bounds<DevicePixels>,
+        ) -> anyhow::Result<(Size<DevicePixels>, Vec<u8>)> {
+            self.0.rasterize_glyph(params, bounds)
+        }
+        fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+            let mut line = self.0.layout_line(text, font_size, runs);
+            let mut letters = text.char_indices();
+            let mut pulled = px(0.);
+            for run in &mut line.runs {
+                for (position, (at, _)) in run.glyphs.positions_mut().zip(letters.by_ref()) {
+                    if text[..at].ends_with('T') && text[at..].starts_with('e') {
+                        pulled += font_size * 0.2;
+                    }
+                    position.x -= pulled;
+                }
+            }
+            line.width -= pulled;
+            line
+        }
+        fn recommended_rendering_mode(&self, font: FontId, size: Pixels) -> TextRenderingMode {
+            self.0.recommended_rendering_mode(font, size)
+        }
+    }
+
+    #[test]
+    fn a_clamped_text_that_fits_its_lines_as_drawn_is_not_cut() {
+        let mut cx = TestAppContext::build_with_text_system(
+            TestDispatcher::new(0),
+            None,
+            Arc::new(Kerned(NoopTextSystem)),
+        );
+        {
+            let window = cx.add_empty_window();
+            // What is drawn of `said`, clamped to `lines`, in a box a hair wider than
+            // `as_wide_as` is drawn, which is narrower than its letters' widths added up.
+            let mut drawn = |said: &'static str, lines: usize, as_wide_as: &'static str| {
+                let whole = StyledText::new(as_wide_as);
+                let layout = whole.layout().clone();
+                let room = size(px(2000.), px(2000.));
+                window.draw(Point::default(), room, move |_, _| div().child(whole));
+                let width = layout.position_for_index(as_wide_as.len()).unwrap().x + px(0.5);
+                let clamped = StyledText::new(said);
+                let layout = clamped.layout().clone();
+                window.draw(Point::default(), room, move |_, _| {
+                    div()
+                        .w(width)
+                        .text_ellipsis()
+                        .line_clamp(lines)
+                        .child(clamped)
+                });
+                layout.wrapped_text()
+            };
+            assert_eq!(drawn("Tech", 1, "Tech"), "Tech");
+            assert_eq!(drawn("Tech Tech", 2, "Tech "), "Tech \nTech");
+            assert!(drawn("Tech and more", 1, "Tech").ends_with('…'));
+            assert!(drawn("Tech Tech Tech", 2, "Tech ").ends_with('…'));
+        }
+        cx.quit();
     }
 
     #[crate::test]
