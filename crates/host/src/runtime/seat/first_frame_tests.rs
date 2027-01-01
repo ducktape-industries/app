@@ -441,23 +441,8 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
         (old.alive.clone(), old.theme_sent)
     };
     assert!(old_theme.is_some(), "the drawn view heard the theme");
-    let program = crate::runtime::view::prepared_for_test(frames_wat(&[full(boxed("card"))]));
-    let generation = lock(&mounted).start();
-    let load = Load {
-        program: PROGRAM,
-        seat: mounted.clone(),
-        generation,
-        asked_of: network.connection.lock().unwrap().clone(),
-        code: Some((::abi::BlobId::Sha256([7; 32]), false)),
-    };
-    load.land(|load, _| {
-        let mut code = ViewCode::for_test("", "", 320);
-        code.hash = program;
-        Ok(Loaded::Swap {
-            code,
-            shown: load.program.into(),
-        })
-    });
+    let code = crate::runtime::view::prepared_for_test(frames_wat(&[full(boxed("card"))]));
+    replaced_by(&network, &mounted, PROGRAM, code, &[]);
     native.run_until_parked();
     {
         let locked = lock(&mounted);
@@ -503,6 +488,114 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
         "no corrective tick, no second draw"
     );
     assert_eq!(ticks_of(&mounted), 1);
+}
+
+/// The view seated in `mounted` is to be replaced by an instance of `code`, as it is where its
+/// code changes and where the views start over.
+pub(super) fn replaced_by(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    mounted: &Arc<Mutex<Mounted>>,
+    program: &'static str,
+    code: [u8; 32],
+    declared: &[wire::methods::Capability],
+) {
+    let generation = lock(mounted).start();
+    let load = Load {
+        program,
+        seat: mounted.clone(),
+        generation,
+        asked_of: network.connection.lock().unwrap().clone(),
+        code: Some((::abi::BlobId::Sha256([7; 32]), false)),
+    };
+    load.land(|load, _| {
+        let mut new = ViewCode::for_test("", "", 320);
+        new.hash = code;
+        new.listing.capabilities = declared.to_vec();
+        Ok(Loaded::Swap {
+            code: new,
+            shown: load.program.into(),
+        })
+    });
+}
+
+/// [`frames_wat`], handing over a state that says nothing: an instance restored from it draws the
+/// first of `frames` again.
+pub(super) fn forgetful_wat(frames: &[wire::Frame]) -> String {
+    let wat = frames_wat(frames);
+    let reads_its_state = "(i32.load8_u (local.get 0))";
+    assert!(wat.contains(reads_its_state));
+    wat.replace(reads_its_state, "(i32.const 0)")
+}
+
+pub(super) fn asking(mut frame: wire::Frame, id: u64, kind: &str) -> wire::Frame {
+    frame.requests.push(wire::Request {
+        id,
+        kind: kind.into(),
+        payload: wire::encode(&()),
+    });
+    frame
+}
+
+/// What the host holds already, a replacement hears before the tree that takes its place is made.
+/// Nothing it asked beside that is answered before it is seated: it may still be let go of.
+#[gpui_kit::test]
+fn a_swaps_first_tree_is_drawn_by_what_the_host_holds(cx: &mut TestAppContext) {
+    use wire::methods::{
+        FramingGiven, HostMethods, HostSession, HostVisible, Method as _, WatchKey,
+    };
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "first-frame-held-by-the-host-test";
+    let declared = [wire::methods::Capability::Host];
+    let held = [
+        HostSession::KIND,
+        WatchKey::KIND,
+        HostMethods::KIND,
+        FramingGiven::KIND,
+    ];
+    let mut untold = full(boxed("untold"));
+    for (id, kind) in (1..).zip(held).chain([(5, HostVisible::KIND)]) {
+        untold = asking(untold, id, kind);
+    }
+    let wat = forgetful_wat(&[untold, full(boxed("told"))]);
+    let code = crate::runtime::view::prepared_for_test(wat);
+    crate::runtime::seat_code_for_test(&network, PROGRAM, 320, code);
+    crate::runtime::declare_for_test(&network, PROGRAM, &declared);
+    let (seat, _drawn, mounted, opened) = open(&network, cx, PROGRAM);
+    let mut native = opened.native;
+    let reader = crate::runtime::props(true, "dev", "aa", Some(Some(4)), "");
+    seat.update(&mut native, |seat, cx| {
+        seat.set_key(vec![1], cx);
+        seat.set_props(reader, cx);
+    });
+    native.run_until_parked();
+
+    replaced_by(&network, &mounted, PROGRAM, code, &declared);
+    native.run_until_parked();
+    let heard = || -> Vec<Vec<u64>> {
+        let ids = |events: &Vec<wire::Event>| {
+            let answered = events.iter().filter_map(|event| match event {
+                wire::Event::Response { id, result, .. } => result.is_ok().then_some(*id),
+                _ => None,
+            });
+            answered.collect::<std::collections::BTreeSet<u64>>()
+        };
+        let each = ticked_with(&mounted);
+        each.iter()
+            .map(|it| ids(it).into_iter().collect())
+            .collect()
+    };
+    assert_eq!(
+        heard(),
+        [vec![], vec![1, 2, 3, 4]],
+        "the second tick, whose tree is the first one shown, was told all the host held"
+    );
+    native.update(|window, cx| window.simulate_next_frame(cx));
+    native.run_until_parked();
+    assert_eq!(
+        heard()[2..],
+        [vec![5]],
+        "and it is told the rest once it is seated"
+    );
 }
 
 pub(super) fn frames_wat(frames: &[wire::Frame]) -> String {

@@ -13,6 +13,16 @@ enum Handover {
     Asked(async_channel::Receiver<Landed>),
 }
 
+/// What a view asks of the host that the host holds already, for this pane or for every view: who
+/// reads here, what this app does, and what the view that embeds it hands it. A replacement is
+/// answered these before its first tree is taken (`View::first_frame`).
+const HELD_BY_THE_HOST: [&str; 4] = [
+    wire::methods::HostSession::KIND,
+    wire::methods::WatchKey::KIND,
+    wire::methods::HostMethods::KIND,
+    wire::methods::FramingGiven::KIND,
+];
+
 /// The host's facts a drawn view holds for its replacement (`View::ambient`).
 pub struct Ambient {
     pub theme: Option<(bool, design::Look)>,
@@ -23,6 +33,7 @@ pub struct Ambient {
     pub chosen: Chosen,
     pub session: Option<Props>,
     pub key: Option<Vec<u8>>,
+    pub framed: wire::methods::Framing,
 }
 
 impl View {
@@ -519,8 +530,8 @@ impl View {
 
     /// The host's facts this drawn view holds, for its replacement to draw
     /// its first tree by: the theme, the pointer, the body it is laid out
-    /// in and who reads here, as the seat last told them. The offset is the
-    /// host's to read at any time.
+    /// in, who reads here and what its embedder hands it, as the seat last
+    /// told them. The offset is the host's to read at any time.
     fn ambient(&self) -> Ambient {
         Ambient {
             theme: self.theme_sent,
@@ -534,6 +545,7 @@ impl View {
             chosen: self.chosen.clone(),
             session: self.props_followed.clone(),
             key: self.key_current.clone(),
+            framed: self.framed.clone(),
         }
     }
 
@@ -562,6 +574,7 @@ impl View {
         self.sync_shortcuts(&ambient.chosen);
         self.sync_keys();
         self.set_key(ambient.key);
+        self.sync_framed(&ambient.framed);
         ambient.session
     }
 
@@ -1099,12 +1112,12 @@ impl View {
     /// A restored instance's first ticks, until one leaves nothing owed:
     /// its whole tree, or it is no replacement. Owed is the resync a
     /// picture it names by hash alone may cost it (`Pictures::hold`), and
-    /// who reads here (`session`), which its first tick asked. A view may
-    /// keep that out of its state and draw by it, as one does that frames
-    /// another by a link of its network: a tree made without it has no such
-    /// frame, and the seat would let go of the one that stands there, with
-    /// all it has read. What else it asks waits for the first redraw, so
-    /// one that is let go of before has asked nobody anything.
+    /// what its first tick asked of [`HELD_BY_THE_HOST`]. A view keeps
+    /// those out of its state and draws by them: a tree made without them
+    /// lacks what only this app can draw, and each view it frames by a link
+    /// of its network, and the seat would let go of the one that stands
+    /// there, with all it has read. What else it asks waits for the first
+    /// redraw, so one that is let go of before has asked nobody anything.
     pub async fn first_frame(
         &mut self,
         session: &Option<Props>,
@@ -1126,11 +1139,9 @@ impl View {
             requests.append(&mut self.frame.requests);
             cancels.append(&mut self.frame.cancels);
             if let Some(session) = untold.take() {
-                let asks_who_reads = |asked: &mut wire::Request| {
-                    asked.kind == wire::methods::HostSession::KIND
-                        || asked.kind == wire::methods::WatchKey::KIND
-                };
-                for asked in requests.extract_if(.., asks_who_reads) {
+                let is_held =
+                    |asked: &mut wire::Request| HELD_BY_THE_HOST.contains(&asked.kind.as_str());
+                for asked in requests.extract_if(.., is_held) {
                     self.asked(asked, session);
                 }
             }

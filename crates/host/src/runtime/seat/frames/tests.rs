@@ -425,6 +425,7 @@ fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_em
 /// draws the frame only once it was told who reads here, and says nothing of that in its state.
 #[gpui_kit::test]
 fn a_frame_goes_on_as_the_view_that_embeds_it_starts_over(cx: &mut TestAppContext) {
+    use super::super::first_frame_tests::{asking, forgetful_wat, replaced_by};
     let network = crate::runtime::Network::new();
     const PARENT: &str = "frames-start-over-parent";
     const CHILD: &str = "frames-start-over-child";
@@ -432,22 +433,15 @@ fn a_frame_goes_on_as_the_view_that_embeds_it_starts_over(cx: &mut TestAppContex
     crate::runtime::seat_for_test(&network, CHILD, 320);
     let asks_who_reads = wire::Frame {
         root: Some(framing(&[])),
-        requests: vec![wire::Request {
-            id: 1,
-            kind: wire::methods::HostSession::KIND.into(),
-            payload: wire::encode(&()),
-        }],
         ..Default::default()
     };
+    let asks_who_reads = asking(asks_who_reads, 1, wire::methods::HostSession::KIND);
     let was_told = wire::Frame {
         root: Some(framing(&["test:frames-start-over-child"])),
         ..Default::default()
     };
-    let wat = super::super::first_frame_tests::frames_wat(&[asks_who_reads, was_told]);
-    let reads_its_state = "(i32.load8_u (local.get 0))";
-    assert!(wat.contains(reads_its_state));
-    let code = wat.replace(reads_its_state, "(i32.const 0)");
-    let code = crate::runtime::view::prepared_for_test(code);
+    let wat = forgetful_wat(&[asks_who_reads, was_told]);
+    let code = crate::runtime::view::prepared_for_test(wat);
     let declared = [wire::methods::Capability::Host];
     crate::runtime::seat_code_for_test(&network, PARENT, 320, code);
     crate::runtime::declare_for_test(&network, PARENT, &declared);
@@ -465,23 +459,7 @@ fn a_frame_goes_on_as_the_view_that_embeds_it_starts_over(cx: &mut TestAppContex
         _ => panic!("not seated"),
     };
     let old = alive(&mounted);
-    let generation = lock(&mounted).start();
-    let load = Load {
-        program: PARENT,
-        seat: mounted.clone(),
-        generation,
-        asked_of: network.connection.lock().unwrap().clone(),
-        code: Some((::abi::BlobId::Sha256([7; 32]), false)),
-    };
-    load.land(|load, _| {
-        let mut again = ViewCode::for_test("", "", 320);
-        again.hash = code;
-        again.listing.capabilities = declared.to_vec();
-        Ok(Loaded::Swap {
-            code: again,
-            shown: load.program.into(),
-        })
-    });
+    replaced_by(&network, &mounted, PARENT, code, &declared);
     native.run_until_parked();
     draw_now(&mut native);
     assert!(
