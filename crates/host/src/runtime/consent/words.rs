@@ -427,33 +427,40 @@ impl Signing {
     /// Identity's ops on the view's own device entry, device group, shared secret and recovery seals, which it sends
     /// with no press: no role card, and none for an identity that ships no warning module.
     pub fn keeps_its_own_device(&self) -> bool {
-        use identity_contract::Op;
-        let retires = match self.identity_op::<Op>() {
-            Some(Op::RetireDeviceEntry { program }) => Some(program),
-            _ => None,
-        };
-        self.is_own(retires) || self.keeps_devices_together()
+        self.devices_it_changes()
+            .is_some_and(|program| self.is_own(&program))
     }
 
     /// Those of them that take no device out, which are signed for a program open nowhere too (`key.keep`).
     pub fn keeps_devices_together(&self) -> bool {
         use identity_contract::Op;
-        self.is_own(match self.identity_op::<Op>() {
-            Some(
-                Op::PublishDeviceEntry { program, .. }
-                | Op::FoundDeviceGroup { program, .. }
-                | Op::CommitDeviceGroup { program, .. }
-                | Op::PublishDeviceKeyPackages { program, .. }
-                | Op::SetAccountMlsKey { program, .. }
-                | Op::ShareSecret { program, .. }
-                | Op::SealToRecoveryKey { program, .. },
-            ) => Some(program),
-            _ => None,
-        })
+        let op = self.identity_op::<Op>();
+        let retires = matches!(op, Some(Op::RetireDeviceEntry { .. }));
+        !retires && self.keeps_its_own_device()
     }
 
-    fn is_own(&self, program: Option<String>) -> bool {
-        program.is_some_and(|name| name == self.program || self.formerly.contains(&name))
+    pub fn changes_anothers_devices(&self) -> bool {
+        self.devices_it_changes()
+            .is_some_and(|program| !self.is_own(&program))
+    }
+
+    fn devices_it_changes(&self) -> Option<String> {
+        use identity_contract::Op;
+        match self.identity_op::<Op>()? {
+            Op::PublishDeviceEntry { program, .. }
+            | Op::RetireDeviceEntry { program }
+            | Op::FoundDeviceGroup { program, .. }
+            | Op::CommitDeviceGroup { program, .. }
+            | Op::PublishDeviceKeyPackages { program, .. }
+            | Op::SetAccountMlsKey { program, .. }
+            | Op::ShareSecret { program, .. }
+            | Op::SealToRecoveryKey { program, .. } => Some(program),
+            _ => None,
+        }
+    }
+
+    fn is_own(&self, program: &str) -> bool {
+        self.program == program || self.formerly.iter().any(|name| name == program)
     }
 }
 

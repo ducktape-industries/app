@@ -1,5 +1,6 @@
 use super::*;
 use crate::backend::guard::Guard;
+use crate::runtime::kernel::tests::hostile::on_the_devices_of;
 use describe::{Description, Value, field, say};
 
 fn signing(program: &str, offices: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
@@ -380,61 +381,18 @@ fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
 #[test]
 fn a_views_device_entry_to_identity_asks_no_card() {
     let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity_contract::PROGRAM)]);
-    let ops = [
-        identity_contract::Op::PublishDeviceEntry {
-            kind: identity_contract::DeviceKind::Person,
-            program: "chat".into(),
-            agreement_key: [1; 32],
-            mls_signature_key: [2; 32],
-            signature: vec![3; 64],
-        },
-        identity_contract::Op::RetireDeviceEntry {
-            program: "chat".into(),
-        },
-        identity_contract::Op::FoundDeviceGroup {
-            program: "chat".into(),
-            generation: 1,
-            chain: vec![],
-        },
-        identity_contract::Op::CommitDeviceGroup {
-            program: "chat".into(),
-            commit: vec![4],
-            welcome: None,
-            chain: vec![5],
-        },
-        identity_contract::Op::PublishDeviceKeyPackages {
-            program: "chat".into(),
-            key_packages: vec![vec![6]],
-            last_resort: None,
-        },
-        identity_contract::Op::SetAccountMlsKey {
-            program: "chat".into(),
-            generation: 1,
-            epoch: 2,
-            mls_signature_key: [7; 32],
-            sealed: vec![8],
-        },
-        identity_contract::Op::ShareSecret {
-            program: "chat".into(),
-            name: [9; 32],
-            generation: 1,
-            epoch: 2,
-            sealed: vec![10],
-        },
-        identity_contract::Op::SealToRecoveryKey {
-            key: vec![11],
-            program: "chat".into(),
-            generation: 1,
-            epoch: 2,
-            sealed: vec![12],
-        },
-    ];
-    for body in ops.map(|op| abi::encode(&op)) {
+    for body in on_the_devices_of("chat").map(|op| abi::encode(&op)) {
         let role = |program: &str| {
             signing(program, Some(&roles), identity_contract::PROGRAM, &body).role()
         };
+        let changes_anothers = |program: &str| {
+            signing(program, Some(&roles), identity_contract::PROGRAM, &body)
+                .changes_anothers_devices()
+        };
         assert_eq!(role("chat"), None);
+        assert!(!changes_anothers("chat"));
         assert!(role("other").is_some());
+        assert!(changes_anothers("other"));
         let renamed = Signing {
             formerly: vec!["chat".into()],
             ..signing(
@@ -449,6 +407,7 @@ fn a_views_device_entry_to_identity_asks_no_card() {
             None,
             "its devices' group keeps the name it began by"
         );
+        assert!(!renamed.changes_anothers_devices());
     }
 }
 

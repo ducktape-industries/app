@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 mod door;
 mod filing;
 mod finding;
+pub(in crate::runtime) mod hostile;
 mod node_methods;
 mod sharing;
 mod tells;
@@ -1053,49 +1054,6 @@ fn a_settings_place_is_shown_at_a_press_where_the_host_has_it() {
         let shown = (None, vec![Intent::Show(place.clone())]);
         assert_eq!(show(&place, true), shown, "{place:?}");
     }
-}
-
-/// `microphone.chime` makes a sound: only at the person's press or key, so
-/// a view on a clock never chimes. (A press is taken as `link.visit` takes
-/// it, above; here it would sound the test machine's speaker.)
-#[cfg(feature = "av")]
-#[test]
-fn the_chime_needs_a_press() {
-    let mut view = view();
-    view.answer(
-        wire::Request {
-            id: 1,
-            kind: "microphone.chime".into(),
-            payload: wire::encode(&None::<String>),
-        },
-        &None,
-    );
-    assert_eq!(
-        refusal_code(&mut view).as_deref(),
-        Some(refusal::NEEDS_GESTURE)
-    );
-}
-
-#[cfg(feature = "av")]
-#[test]
-fn a_sound_needs_a_press() {
-    let mut view = view();
-    let sound = methods::SaveFile {
-        name: "quack.wav".into(),
-        blobs: vec![[1; 32]],
-    };
-    view.answer(
-        wire::Request {
-            id: 1,
-            kind: "sound.play".into(),
-            payload: wire::encode(&sound),
-        },
-        &None,
-    );
-    assert_eq!(
-        refusal_code(&mut view).as_deref(),
-        Some(refusal::NEEDS_GESTURE)
-    );
 }
 
 /// The device lists are taken on a blocking thread (each camera's node

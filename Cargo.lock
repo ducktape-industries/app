@@ -4152,6 +4152,7 @@ dependencies = [
  "gpui-kit",
  "gpui_renderer_wgpu",
  "hdrhistogram",
+ "hostile",
  "identity-contract",
  "identity-role",
  "image",
@@ -7343,6 +7344,20 @@ dependencies = [
  "stored",
  "thiserror 2.0.20",
  "tracing",
+]
+
+[[package]]
+name = "hostile"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=9a62884d6d48fa91844a2608641eff6af09fd5a7#9a62884d6d48fa91844a2608641eff6af09fd5a7"
+dependencies = [
+ "borsh",
+ "identity-contract",
+ "program",
+ "serde",
+ "toml 1.1.6+spec-1.1.0",
+ "validators-role",
+ "view-wire",
 ]
 
 [[package]]

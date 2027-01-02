@@ -163,6 +163,8 @@ impl From<Fetch> for Missed {
     }
 }
 
+const ANOTHERS_DEVICES: &str = "a view changes the device entry, device group, secrets and recovery seals of its own program alone";
+
 /// What the program an op goes to says of it before it is signed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Weighed {
@@ -180,11 +182,21 @@ impl From<Takes> for Weighed {
     }
 }
 
+pub(super) async fn weighed(node: &Node, signing: &Signing) -> Result<Weighed, wire::Error> {
+    match signing.changes_anothers_devices() {
+        true => Err(wire::Error::new(
+            abi::reason::UNAUTHORIZED,
+            ANOTHERS_DEVICES,
+        )),
+        false => by_its_program(node, signing).await,
+    }
+}
+
 /// What an op takes away and whether it counts, asked of the program it goes to, whose module is believed wherever it
 /// ships one. A program that ships none marks nothing, save the one that fills the identity role: accounts and keys are
 /// lost there, so its silence is not an answer, but for the view's own device entry. Refused only where the node cannot
 /// be reached for a module the program is known to ship.
-pub(super) async fn weighed(node: &Node, signing: &Signing) -> Result<Weighed, wire::Error> {
+async fn by_its_program(node: &Node, signing: &Signing) -> Result<Weighed, wire::Error> {
     use crate::runtime::roster::ProgramListing;
     let roster = node.roster();
     let code = match roster.code(&signing.target) {

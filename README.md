@@ -379,7 +379,9 @@ newest Linux archive of each channel.
   ships none is asked about before each of its ops), or a view whose
   program fills no office writes to an office's, a role that the network's `programs` says is one
   (`Query::Filled`; for a `programs` from before that query, each role `Query::Roles` answers; but not for identity's ops on that view's own device
-  entry, nor for its `Block` that blocks someone; the one that hears them again is asked). A card says what
+  entry, nor for its `Block` that blocks someone; the one that hears them again is asked). Such an op on another
+  program's device entry is refused and nobody is asked, whichever program the view is of, since its key there would read
+  what that program keeps encrypted. `op.put` asks nothing, as the host builds that op itself. A card says what
   changes in the words of the program the op goes to, asked of it as the card is made (the `confirming` trait,
   `crates/host/src/runtime/kernel/confirming.rs`), or by that program's description of the op where it has none,
   and folds the ids, the hashes and the sizes under Exact values. A press of several ops that land together is one

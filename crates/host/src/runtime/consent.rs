@@ -1,38 +1,6 @@
-//! The person's native yes before a view gets what only they may give: the device key's signature on
-//! an op, the local validator’s signature on one network invite, or access to a device.
-//!
-//! An op is asked for in two cases. One is an op its own program says takes something away (`describe::WARNING_SECTION`, a pure module
-//! beside its describe module): the card says it in the program's words, whoever asks. The app keeps
-//! no list of such ops. Where that module is there and cannot be read, or says nothing for the op,
-//! the card says so and asks as well, as it does before each op of an identity that ships none. The
-//! other is every op to a program that fills an office (programs, the validators, identity) from a view
-//! whose own program fills none: an account with a grant may change that view's code (no vote reviews it).
-//! Which roles are offices the programs role says (`Query::Filled`, `backend::views::roles`): a role that
-//! programs only ask each other at, as `files` and `messaging`, is not among them, so an ordinary save or
-//! message there asks nothing. Two kinds of op ask neither for a role nor
-//! for an identity that ships no such module: identity's
-//! ops on a program's device entries, device group, shared secret and recovery seals that name the
-//! requesting view's own program (any other program's are carded), and `op.put`: the host builds
-//! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the view hands it, and its outbox
-//! the `Taken` that ends that upload's custody. A third kind asks for no role, and is still asked of an identity
-//! that ships no such module: identity's `Block` that blocks someone (`Signing::role`). The one that hears them
-//! again is carded, or a view the blocked person wrote could undo the block unseen.
-//!
-//! The camera and microphone are asked for by `runtime::devices`, which keeps the yes; its card signs
-//! nothing, and its no is "Don't allow".
-//!
-//! [`words`] is what a card says, in each language the app brings; [`card`] draws it, the same on every device.
-//! The ask waits here, as a notice waits in `notify::center`: the
-//! request's `op.submit` task queues an [`Ask`] once its words are whole
-//! (the target's description read), parks on its answer, and wakes the
-//! shell ([`changes_channel`]). A shell of one screen shows the front of the queue; one of several
-//! windows shows each ask where its view stands ([`askers`]), a window's oldest first, in its
-//! dialog (`shell/layers/overlays/consent.rs`; under touch, a sheet), answering
-//! [`answer`] with the person's Confirm or Cancel. Cancel, or the dialog
-//! closed any other way, refuses the view `consent_refused`; nothing is signed. One op's ask waits
-//! per view at a time: a second while one waits is refused as it would be queued ([`queue_in`]). That
-//! one, and one with no window to ask in ([`let_go`]), is refused `not_asked`, so a view never takes
-//! it for the person's no. A device's ask waits its turn behind any other ([`queue_device_in`]).
+//! The person's yes before a view gets what only they may give: the device key's signature on an op, the local
+//! validator's on a network invite, a camera or a microphone. README.md says which ops ask, which are signed unasked
+//! and which are refused with nobody asked. The ask waits here until the shell shows it and hands back the answer.
 use crate::locale::InEach;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};

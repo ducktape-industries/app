@@ -90,6 +90,7 @@ blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9a62884d6d48fa
 # what this identity alone is asked: what an account's devices share and leave for its recovery words, which a program of
 # its own is to keep, and the picture a network lends. Another program in the role refuses it, and the app goes on without
 identity-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9a62884d6d48fa91844a2608641eff6af09fd5a7", package = "identity-contract" }
+hostile = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9a62884d6d48fa91844a2608641eff6af09fd5a7", package = "hostile" }
 resource-path = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9a62884d6d48fa91844a2608641eff6af09fd5a7", package = "resource-path" }
 mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9a62884d6d48fa91844a2608641eff6af09fd5a7", package = "mls-keys" }
 # how a sealed file stands on the network, in segments under its own key
