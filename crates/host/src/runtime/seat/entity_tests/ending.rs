@@ -4,7 +4,7 @@
 use super::super::first_frame_tests::frames_wat;
 use super::super::past_a_slice::RUNS_ON;
 use super::*;
-use crate::crash::ScreenStop;
+use crate::runtime::ScreenStop;
 
 fn press(mounted: &Arc<Mutex<Mounted>>) {
     match &mut lock(mounted).slot {

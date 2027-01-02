@@ -5,6 +5,7 @@ use gpui_kit::{AppContext as _, TestAppContext};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use view_runner::trace::Trace;
 
 const APP: &str = "4f1d0c6b2a9e8d7c5b3a190f8e6d4c2b0a917f35";
 const COMMIT: &str = "9c2e7a1b4d6f8035e1c9a7b5d3f10e2c4a6b8d70";

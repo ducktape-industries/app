@@ -1,7 +1,6 @@
 use super::*;
 use crate::backend::blobs::{Arrived, Blob};
 use crate::contract::Entries;
-use crate::contract::trace::Trace;
 use ducktape_locale::Phrase;
 use noded_client::words;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -870,7 +869,7 @@ impl View {
         };
         let refusal = self.fault.as_ref().and_then(|fault| fault.refusal.clone());
         let stop = match (why, refusal) {
-            (None, Some(refusal)) => crate::crash::ScreenStop::Refusal(refusal),
+            (None, Some(refusal)) => ScreenStop::Refusal(refusal),
             (why, _) => {
                 let trace = match (self.running.trace(), why) {
                     (Some(trace), Some(trap)) => Some(Trace { trap, ..trace }),
@@ -881,7 +880,7 @@ impl View {
                     }),
                     (trace, None) => trace,
                 };
-                crate::crash::ScreenStop::Trace(trace)
+                ScreenStop::Trace(trace)
             }
         };
         let stopped = |reason, code: Option<&ViewCode>| {

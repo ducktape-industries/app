@@ -4844,7 +4844,7 @@ fn a_view_that_stopped_may_be_copied_and_none_is_sent_that_nobody_can_mend(
         let failure = Failure::Trapped(Box::new(Stopped {
             reason: noded_client::words::own("unreachable executed"),
             vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
-            stop: crate::crash::ScreenStop::Trace(None),
+            stop: crate::runtime::ScreenStop::Trace(None),
             code,
         }));
         mounted.lock().unwrap().show(0, Slot::Failed(failure));

@@ -1,5 +1,5 @@
 use super::*;
-use crate::crash::{DrawingReason, DrawingRefusal};
+use crate::contract::trace::Trace;
 use crate::shortcuts::Chosen;
 use ducktape_locale::Phrase;
 
@@ -15,6 +15,29 @@ pub use older::Older;
 pub(crate) use subscribers::{Subscribers, Topic};
 
 // ---------- the view ----------
+
+/// Why the runtime stopped a screen, apart from the words shown on the device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenStop {
+    Trace(Option<Trace>),
+    Refusal(DrawingRefusal),
+}
+
+/// A drawing refusal’s reason and child positions, without the drawing’s contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DrawingRefusal {
+    pub reason: DrawingReason,
+    pub at: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrawingReason {
+    DuplicateId,
+    InvalidDrawing,
+    UnreadableDrawing,
+    UndeclaredCapability,
+    SpotlightRestriction,
+}
 
 /// The local explanation of a stopped view, with reportable facts only for a refused drawing.
 #[derive(Debug, PartialEq, Eq)]

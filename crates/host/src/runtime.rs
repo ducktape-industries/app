@@ -99,11 +99,12 @@ use seat::{
     view_override,
 };
 pub use view::Holding;
-#[cfg(feature = "ui")]
-pub(crate) use view::Press;
+pub(crate) use view::ScreenStop;
 pub use view::spotlight::{
     SpotlightFeed, SpotlightLists, carried_spotlight_says_of_itself, may_lay_out,
 };
+#[cfg(feature = "ui")]
+pub(crate) use view::{DrawingReason, DrawingRefusal, Press};
 use view::{Redraw, Topic, View};
 
 #[cfg(test)]

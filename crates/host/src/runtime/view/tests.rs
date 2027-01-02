@@ -69,9 +69,7 @@ fn a_vm_dump_keeps_the_trap_stack_without_guest_memory() {
     let Failure::Trapped(stopped) = failure else {
         panic!("a trap reports its VM diagnostics");
     };
-    assert!(
-        matches!(&stopped.stop, crate::crash::ScreenStop::Trace(Some(trace)) if trace.trap == "unreachable")
-    );
+    assert!(matches!(&stopped.stop, ScreenStop::Trace(Some(trace)) if trace.trap == "unreachable"));
     assert!(stopped.vm_dump.contains("Runner: Wasmtime"));
     assert!(stopped.vm_dump.contains("View SHA256:"));
     assert!(stopped.vm_dump.contains("wasm function"));
@@ -576,7 +574,7 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     assert_eq!(stopped.reason, own(&fault));
     assert!(matches!(
         stopped.stop,
-        crate::crash::ScreenStop::Refusal(DrawingRefusal {
+        ScreenStop::Refusal(DrawingRefusal {
             reason: DrawingReason::UnreadableDrawing,
             at: None
         })

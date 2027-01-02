@@ -10,6 +10,7 @@ mod tests;
 pub(crate) use asking::Asking;
 pub use last_time::{LastTime, at_the_foot};
 
+use crate::runtime::{DrawingReason, DrawingRefusal, ScreenStop};
 use futures::future::LocalBoxFuture;
 use gpui_kit::App;
 use serde::de::DeserializeOwned;
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use view_runner::trace::{self, MOST_STEPS, Step, Trace};
+use view_runner::trace::{self, MOST_STEPS, Step};
 
 /// How the run before ended, as its panic wrote it.
 const ENDED: &str = "crash.json";
@@ -104,38 +105,13 @@ pub(crate) struct Ran<'a> {
     pub code: abi::BlobId,
 }
 
-/// The reportable facts about a stopped screen, not the error spoken on the device.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ScreenStop {
-    Trace(Option<Trace>),
-    Refusal(DrawingRefusal),
-}
-
-/// The only facts of a drawing refusal that may go into the report.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DrawingRefusal {
-    pub reason: DrawingReason,
-    pub at: Option<Vec<u32>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DrawingReason {
-    DuplicateId,
-    InvalidDrawing,
-    UnreadableDrawing,
-    UndeclaredCapability,
-    SpotlightRestriction,
-}
-
-impl DrawingReason {
-    fn word(self) -> &'static str {
-        match self {
-            Self::DuplicateId => "duplicate_id",
-            Self::InvalidDrawing => "invalid_drawing",
-            Self::UnreadableDrawing => "unreadable_drawing",
-            Self::UndeclaredCapability => "undeclared_capability",
-            Self::SpotlightRestriction => "spotlight_restriction",
-        }
+fn drawing_reason(reason: DrawingReason) -> &'static str {
+    match reason {
+        DrawingReason::DuplicateId => "duplicate_id",
+        DrawingReason::InvalidDrawing => "invalid_drawing",
+        DrawingReason::UnreadableDrawing => "unreadable_drawing",
+        DrawingReason::UndeclaredCapability => "undeclared_capability",
+        DrawingReason::SpotlightRestriction => "spotlight_restriction",
     }
 }
 
@@ -191,7 +167,7 @@ fn report(app: &str, ran: Option<Ran>, stop: Stop) -> String {
     });
     let steps = (!stop.stack.is_empty()).then(|| format!("  \"stack\": {}", stack(stop.stack)));
     let refusal = stop.refusal.map(|refusal| {
-        let reason = serde_json::Value::from(refusal.reason.word());
+        let reason = serde_json::Value::from(drawing_reason(refusal.reason));
         let at = serde_json::json!(refusal.at);
         format!("  \"refusal\": {{\"reason\": {reason}, \"at\": {at}}}")
     });

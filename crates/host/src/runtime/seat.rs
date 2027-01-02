@@ -626,7 +626,7 @@ pub enum Failure {
 pub struct Stopped {
     pub reason: Phrase,
     pub vm_dump: String,
-    pub(crate) stop: crate::crash::ScreenStop,
+    pub(crate) stop: ScreenStop,
     /// The code it ran, where whoever makes it can mend it: a view made for a later app has nothing to mend.
     pub code: Option<abi::BlobId>,
 }
