@@ -590,6 +590,7 @@
     "write_down_your_recovery_words": "Write down your recovery words",
     "write_these_down_first": "Write these down first. If you lose this device without them, nobody can approve as you again, not even you.",
     "write_these_words_down": "Write these words down",
+    "yes_ends_with_this_page": "Your yes is for this page alone and ends when you leave or close it.",
     "yes_is_for_this_page_alone": "This page is open in {screen}, a screen {network} sends to this device. Your yes is for this page alone and ends when you leave or close it.",
     "you_approve_on": "You approve on {others}.",
     "you_did_not_allow_camera": "You did not allow the camera. Try again to be asked again.",

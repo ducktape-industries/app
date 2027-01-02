@@ -102,6 +102,11 @@ void ducktape_phone_artifact_at(uint64_t ticket, const char *address);
 void ducktape_phone_artifact_link(const char *address);
 void ducktape_phone_artifact_closed(uint64_t ticket);
 
+// What the person is asked as the page of a network at `address` wishes to use the camera, the microphone or both (not 0;
+// `PageAsks.swift`): `head`, `body`, `refuse` and `allow` as JSON, in the app's language. Freed with
+// `ducktape_phone_text_free`. Main thread.
+char *ducktape_phone_page_asks(const char *address, uint8_t camera, uint8_t microphone);
+
 // The web pieces' pages (`InlinePages.swift`, `crates/phone/src/os/ios/pages.rs`): 1 when a page loads
 // `address`; where page `page` is (`status`: -1 not answered yet, 0 failed, else the HTTP status); an
 // address it leaves the app for. Main thread.

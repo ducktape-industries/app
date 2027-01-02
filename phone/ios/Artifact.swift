@@ -74,6 +74,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   private let ticket: UInt64
   private let address: URL
   private let pages = Pages()
+  private let asks = PageAsks()
   private let taps = Taps()
   private let back = Back(type: .system)
   private let loading = UIActivityIndicatorView(style: .large)
@@ -215,14 +216,15 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   private func close(then next: @escaping () -> Void) {
     guard Artifact.shown === self else { return }
     Artifact.shown = nil
+    asks.withdrawTheQuestion()
     web?.configuration.userContentController.removeAllScriptMessageHandlers()
     web?.stopLoading()
     ducktape_phone_artifact_closed(ticket)
-    guard presentingViewController != nil else {
+    guard let takesTheSheetAndAllOverIt = presentingViewController else {
       Files.takeBack(self)
       return next()
     }
-    dismiss(animated: true, completion: next)
+    takesTheSheetAndAllOverIt.dismiss(animated: true, completion: next)
   }
 
   private func failed(_ said: String) {
@@ -254,7 +256,16 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? { nil }
 
+  func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    asks.asked(webView, type, decisionHandler)
+  }
+
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    asks.committed(webView)
     loading.stopAnimating()
     failure.isHidden = true
     finished = false
@@ -274,6 +285,7 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    asks.withdrawTheQuestion()
     guard finished, !revived else {
       failed(
         Spoken.says("ios_stopped_this_page"))

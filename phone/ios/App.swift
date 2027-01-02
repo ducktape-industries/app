@@ -819,6 +819,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   static let shared = Files()
   /// Those that wait for what is on its way out.
   private static var waiting: [UIViewController] = []
+  private static weak var toldToGoWhileComingUp: UIViewController?
   /// The pick out, until its files are chosen.
   private var picking: UInt64?
   private var keeping: (ticket: UInt64, urls: [URL])?
@@ -845,7 +846,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
       guard let controller, takeBack(controller) else { return }
       present(controller, centred: centred)
     }
-    let leaving = top.isBeingDismissed ? top.transitionCoordinator : nil
+    let leaving = leaves(top) ? top.transitionCoordinator : nil
     if let leaving, leaving.animate(alongsideTransition: nil, completion: { _ in DispatchQueue.main.async(execute: turn) }) {
       waiting.append(controller)
       return
@@ -860,6 +861,18 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     guard let at = waiting.firstIndex(of: controller) else { return false }
     waiting.remove(at: at)
     return true
+  }
+
+  static func takeOff(_ controller: UIViewController) {
+    guard !takeBack(controller) else { return }
+    let dismissedAgainItTakesDownWhatItStoodOver = leaves(controller)
+    guard !dismissedAgainItTakesDownWhatItStoodOver else { return }
+    if controller.isBeingPresented { toldToGoWhileComingUp = controller }
+    controller.presentingViewController?.dismiss(animated: false)
+  }
+
+  static func leaves(_ controller: UIViewController) -> Bool {
+    controller.isBeingDismissed || controller === toldToGoWhileComingUp
   }
 
   /// An iPad shows a sheet as a popover: from the middle of the screen, with no arrow.

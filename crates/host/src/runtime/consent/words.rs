@@ -769,18 +769,26 @@ pub fn for_document(
     shows_the_screen: bool,
 ) -> InEach<Card> {
     let (screen, network) = (view.screen(), view.network());
+    let mut card = for_document_in_no_view(address, uses);
+    card.change(|t, card| {
+        card.body = match shows_the_screen {
+            true => say!(t, page_would_see_your_screen, screen, network),
+            false => say!(t, yes_is_for_this_page_alone, screen, network),
+        };
+        card.facts.extend([
+            identifier(say!(t, program), view.program.clone()),
+            identifier(say!(t, network), network.to_owned()),
+        ]);
+    });
+    card
+}
+
+pub fn for_document_in_no_view(address: &str, uses: &InEach<Words>) -> InEach<Card> {
     let page = on_a_line(&spelled(address), MAX_VALUE);
     InEach::made(|t| Card {
         head: say!(t, let_this_page_use_your_named, named = uses.said(t)),
-        body: match shows_the_screen {
-            true => say!(t, page_would_see_your_screen, screen, network),
-            false => say!(t, yes_is_for_this_page_alone, screen, network),
-        },
-        facts: vec![
-            identifier(say!(t, page), page.clone()),
-            identifier(say!(t, program), view.program.clone()),
-            identifier(say!(t, network), network.to_owned()),
-        ],
+        body: say!(t, yes_ends_with_this_page),
+        facts: vec![identifier(say!(t, page), page.clone())],
         refuse: Some(say!(t, dont_allow)),
         verb: say!(t, allow),
         ..Card::default()

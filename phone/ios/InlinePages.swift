@@ -8,6 +8,7 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
   private var views: [UInt64: WKWebView] = [:]
   private var serves: [UInt64: [String]] = [:]
   private var owned: [UInt64: String] = [:]
+  private var asks: [UInt64: PageAsks] = [:]
   private var numbered: [String: UInt32] = [:]
   private var bridged: [UInt32: (page: UInt64, token: String, id: Int)] = [:]
   private var lastSocket: UInt32 = 0
@@ -53,6 +54,7 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     look(web)
     host.addSubview(web)
     views[page] = web
+    asks[page] = PageAsks()
     statuses[page] = -1
     let tell: (WKWebView) -> Void = { [weak self] web in self?.tell(page, web) }
     watching[page] = [
@@ -82,6 +84,7 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     guard let web = views[page] else { return }
     web.frame = frame
     web.isHidden = !shown
+    if !shown { asks[page]?.withdrawTheQuestion() }
   }
 
   func go(_ page: UInt64, _ to: UInt8, _ address: String) {
@@ -234,6 +237,7 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     closeSockets(page)
     serves.removeValue(forKey: page)
     owned.removeValue(forKey: page)
+    asks.removeValue(forKey: page)?.withdrawTheQuestion()
     fencing.removeValue(forKey: page)
     watching.removeValue(forKey: page)
     statuses.removeValue(forKey: page)
@@ -302,7 +306,9 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    if let page = page(of: webView) { closeSockets(page) }
+    guard let page = page(of: webView) else { return }
+    closeSockets(page)
+    asks[page]?.committed(webView)
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -326,6 +332,15 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     guard page(of: webView) != nil, let url = action.request.url, InlinePages.loads(url) else { return nil }
     webView.load(action.request)
     return nil
+  }
+
+  func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping (WKPermissionDecision) -> Void
+  ) {
+    guard let page = page(of: webView), let asks = asks[page] else { return decisionHandler(.deny) }
+    asks.asked(webView, type, decisionHandler)
   }
 }
 

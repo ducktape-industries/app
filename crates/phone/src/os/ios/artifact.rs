@@ -5,6 +5,7 @@
     reason = "the C ABI entries the Swift sheet calls and answers on"
 )]
 
+use super::super::launcher;
 use super::super::sheets::Sheets;
 use super::ffi::text_from_optional_nul_terminated_pointer as text;
 use ducktape_host::runtime::artifact::{self, Following, Showing};
@@ -119,6 +120,19 @@ unsafe extern "C" fn ducktape_phone_artifact_link(address: *const c_char) {
             tracing::error!(target: "ducktape::phone", "a link tapped in an artifact was not UTF-8")
         }
     }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ducktape_phone_page_asks(
+    address: *const c_char,
+    camera: u8,
+    microphone: u8,
+) -> *mut c_char {
+    // SAFETY: Swift passes a NUL-terminated string alive for the call.
+    let address = unsafe { text(address) }.unwrap_or_default();
+    let tongue = ducktape_host::contract::os().tongue();
+    let asked = launcher::page_asks(&address, camera != 0, microphone != 0, tongue);
+    CString::new(asked).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 #[unsafe(no_mangle)]

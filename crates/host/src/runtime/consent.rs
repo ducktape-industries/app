@@ -18,8 +18,8 @@ pub use card::{Hand, Question, card};
 pub(crate) use words::passcode;
 pub use words::{
     Card, Fact, Held, Names, Read, RoleAsk, Signing, Spoken, Step, Takes, Way, allowing, bulk,
-    devices, filled_field, for_document, for_site, identity_of, inviting, names_of, opening,
-    outside_grant, sharing,
+    devices, filled_field, for_document, for_document_in_no_view, for_site, identity_of, inviting,
+    names_of, opening, outside_grant, sharing,
 };
 
 /// The request's end of its ask: what its task waits on for the person's

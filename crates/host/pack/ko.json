@@ -2319,6 +2319,10 @@
     "Write these words down",
     "이 단어들을 적어 두세요"
   ],
+  "yes_ends_with_this_page": [
+    "Your yes is for this page alone and ends when you leave or close it.",
+    "지금 열린 이 페이지에만 허용되고, 페이지를 떠나거나 닫으면 끝납니다."
+  ],
   "yes_is_for_this_page_alone": [
     "This page is open in {screen}, a screen {network} sends to this device. Your yes is for this page alone and ends when you leave or close it.",
     "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 지금 열린 이 페이지에만 허용되고, 페이지를 떠나거나 닫으면 끝납니다."

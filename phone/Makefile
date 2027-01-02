@@ -7,6 +7,7 @@
 #   make ios-store-test     the device key store run against a Keychain its test plays (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-wake-test      the faces, pictures and network logos a notice hands to iOS (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-pages-test     what WebKit is answered for a network's page and for a file it frames (on a Mac; no Rust, no XcodeGen, no simulator)
+#   make ios-asks-test      whom a page's yes to the camera or the microphone is for, and when it ends (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-archive        the App Store archive, ad-hoc signed with its entitlements (on a Mac); BUILD=<n> is its CFBundleVersion
 #
 # FEATURES names more of the crate's cargo features; none by default. The AX
@@ -38,7 +39,7 @@ BUILD ?= 1
 
 IOS_SIM_PLATFORM = $$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
 
-.PHONY: ios-sim ios-check ios-store-test ios-wake-test ios-pages-test ios-widget-test ios-archive
+.PHONY: ios-sim ios-check ios-store-test ios-wake-test ios-pages-test ios-asks-test ios-widget-test ios-archive
 
 # The static library, the frameworks rustc says it needs (an xcconfig the
 # XcodeGen project reads), the project, the app. On the shared Mac: four jobs.
@@ -66,7 +67,7 @@ ios-check:
 	mkdir -p $(IOS_OUT)
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
 		-import-objc-header Phone.h App.swift Artifact.swift CardAttributes.swift Cards.swift InlinePages.swift \
-		DeviceKeyStore.swift Lock.swift Pages.swift PersonKeys.swift Pictured.swift WakeStore.swift Woken.swift \
+		DeviceKeyStore.swift Lock.swift PageAsks.swift Pages.swift PersonKeys.swift Pictured.swift WakeStore.swift Woken.swift \
 		Wake/Message.swift Widgets/PressIntent.swift
 	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
 		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift Pictured.swift WakeStore.swift Woken.swift
@@ -79,14 +80,16 @@ ios-store-test:
 		DeviceKeyStore.swift WakeStore.swift DeviceKeyStoreTest/main.swift
 	$(IOS_OUT)/device-key-store-test
 
-# UIKit and the extension's Swift on the Mac itself, as Mac Catalyst has them. Its caches are the build's: a compute run
+# UIKit and the app's Swift on the Mac itself, as Mac Catalyst has them. Its caches are the build's: a compute run
 # writes nowhere else.
+CATALYST = sdk="$$(xcrun --sdk macosx --show-sdk-path)" && \
+	xcrun --sdk macosx swiftc -swift-version 5 -target arm64-apple-ios17.0-macabi -module-cache-path $(IOS_OUT)/modules \
+	-Fsystem "$$sdk/System/iOSSupport/System/Library/Frameworks" -I "$$sdk/System/iOSSupport/usr/lib/swift" \
+	-L "$$sdk/System/iOSSupport/usr/lib/swift"
+
 ios-wake-test:
 	mkdir -p $(IOS_OUT)
-	cd $(ROOT)/phone/ios && sdk="$$(xcrun --sdk macosx --show-sdk-path)" && \
-		xcrun --sdk macosx swiftc -swift-version 5 -target arm64-apple-ios17.0-macabi -module-cache-path $(IOS_OUT)/modules \
-		-Fsystem "$$sdk/System/iOSSupport/System/Library/Frameworks" -I "$$sdk/System/iOSSupport/usr/lib/swift" \
-		-L "$$sdk/System/iOSSupport/usr/lib/swift" -o $(IOS_OUT)/wake-test \
+	cd $(ROOT)/phone/ios && $(CATALYST) -o $(IOS_OUT)/wake-test \
 		Wake/Message.swift Pictured.swift Woken.swift WakeTest/main.swift
 	CFFIXED_USER_HOME=$(IOS_OUT)/home $(IOS_OUT)/wake-test
 
@@ -95,6 +98,12 @@ ios-pages-test:
 	cd $(ROOT)/phone/ios && xcrun --sdk macosx swiftc -swift-version 5 -module-cache-path $(IOS_OUT)/modules -o $(IOS_OUT)/pages-test \
 		Pages.swift PagesTest/main.swift
 	$(IOS_OUT)/pages-test
+
+ios-asks-test:
+	mkdir -p $(IOS_OUT)
+	cd $(ROOT)/phone/ios && $(CATALYST) -o $(IOS_OUT)/asks-test \
+		PageAsks.swift PageAsksTest/main.swift
+	$(IOS_OUT)/asks-test
 
 ios-widget-test:
 	mkdir -p $(IOS_OUT)

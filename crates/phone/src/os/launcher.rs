@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use ducktape_host::locale::{Phrase, Tongue, Words};
+use ducktape_host::locale::{InEach, Phrase, Tongue, Words};
+use ducktape_host::runtime::consent;
+use ducktape_host::runtime::devices::Device;
 
 macro_rules! asked {
     ($($name:ident),+ $(,)?) => { &[$((stringify!($name), phrase!($name))),+] };
@@ -38,6 +40,25 @@ pub(super) fn words(t: Tongue) -> String {
     serde_json::to_string(&said.collect::<BTreeMap<&str, Words>>()).unwrap_or_default()
 }
 
+pub(super) fn page_asks(address: &str, camera: bool, microphone: bool, t: Tongue) -> String {
+    let wished = [(Device::Camera, camera), (Device::Microphone, microphone)];
+    let wished = wished.into_iter().filter(|(_, wishes)| *wishes);
+    let devices = wished.map(|(device, _)| device).collect();
+    let card = consent::for_document_in_no_view(
+        address,
+        &InEach::made(|t| consent::names_of(&devices, t)),
+    );
+    let card = card.said(t);
+    let page = card.facts.iter().map(|fact| fact.value.clone());
+    serde_json::json!({
+        "head": card.head,
+        "body": Words::joined(page.chain([card.body.clone()]), "\n\n"),
+        "refuse": card.refuse,
+        "allow": card.verb,
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -60,5 +81,31 @@ mod tests {
         let handed = super::words(Tongue::ENGLISH);
         let handed: BTreeMap<&str, String> = serde_json::from_str(&handed).unwrap();
         assert_eq!(asked, handed.into_keys().collect());
+    }
+
+    #[test]
+    fn a_page_that_asks_for_the_camera_is_named_by_its_address() {
+        let address = "duck://pond-1a2b3c4d/@fay/files/shared/%EB%B0%A9%EB%AC%B8.html?v=2#top";
+        let asked = |camera, microphone, t| {
+            let asked = super::page_asks(address, camera, microphone, t);
+            serde_json::from_str::<BTreeMap<String, String>>(&asked).unwrap()
+        };
+        let both = asked(true, true, Tongue::ENGLISH);
+        assert_eq!(
+            both["head"],
+            "Let this page use your camera and microphone?"
+        );
+        assert_eq!(
+            both["body"],
+            "duck://pond-1a2b3c4d/@fay/files/shared/방문.html\n\nYour yes is for this page alone and ends when you leave or close it."
+        );
+        assert_eq!([&both["refuse"], &both["allow"]], ["Don't allow", "Allow"]);
+        let camera = asked(true, false, Tongue::ENGLISH);
+        assert_eq!(camera["head"], "Let this page use your camera?");
+        let microphone = asked(false, true, Tongue::brought("ko"));
+        assert_eq!(
+            microphone["head"],
+            "이 페이지에서 마이크 사용을 허용할까요?"
+        );
     }
 }

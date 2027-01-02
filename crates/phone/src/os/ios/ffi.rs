@@ -515,7 +515,7 @@ pub unsafe extern "C" fn ducktape_phone_wake(
     text(&said).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
-/// Frees what [`ducktape_phone_wake`] or [`ducktape_phone_press`] answered.
+/// Frees what [`ducktape_phone_wake`], [`ducktape_phone_press`] or `ducktape_phone_page_asks` answered.
 ///
 /// # Safety
 /// `text` is null or came from one of them, and is freed once.

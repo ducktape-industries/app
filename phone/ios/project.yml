@@ -30,6 +30,7 @@ targets:
       - InlinePages.swift
       - DeviceKeyStore.swift
       - Lock.swift
+      - PageAsks.swift
       - Pages.swift
       - PersonKeys.swift
       - Pictured.swift
