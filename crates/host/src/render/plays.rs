@@ -22,7 +22,7 @@ const SMOOTH: Duration = Duration::from_millis(33);
 /// What was asked of a tree's videos and pictures and not done yet, and its pictures that are drawn.
 #[derive(Default)]
 pub(super) struct Plays {
-    asked: Revised<wire::PlayCommand>,
+    pub(super) asked: Revised<wire::PlayCommand>,
     pictures: HashMap<AuthoredPath, Picture>,
 }
 

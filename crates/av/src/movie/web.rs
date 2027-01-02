@@ -39,6 +39,8 @@ extern "C" {
     #[wasm_bindgen(method, getter)]
     fn ended(this: &Film) -> bool;
     #[wasm_bindgen(method, getter)]
+    fn stopped(this: &Film) -> bool;
+    #[wasm_bindgen(method, getter)]
     fn unfed(this: &Film) -> bool;
     #[wasm_bindgen(method, getter)]
     fn failure(this: &Film) -> Option<String>;
@@ -171,6 +173,10 @@ impl Player {
 
     pub(super) fn ended(&self) -> bool {
         self.with(Film::ended).unwrap_or(false)
+    }
+
+    pub(super) fn was_stopped(&self) -> bool {
+        self.with(Film::stopped).unwrap_or(false)
     }
 
     fn drawn(&self, fresh: bool) -> Option<Picture> {

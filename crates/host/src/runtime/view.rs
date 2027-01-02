@@ -528,6 +528,7 @@ impl View {
             return Ok(None);
         }
         (frame.arriving_mut()).for_each(|node| self.pictures.take(node));
+        let was = self.tree.now().cloned();
         let (moved, cuts) = match frame.root.take() {
             Some(root) => (self.tree.put(root), Default::default()),
             None => {
@@ -536,9 +537,7 @@ impl View {
             }
         };
         if let Some(tree) = self.tree.now() {
-            moved.each_in(tree, &mut |place, node| {
-                self.node_commands.heard(node, &place.path);
-            });
+            self.node_commands.arrived(was.as_deref(), tree, &moved);
         }
         self.moved.merge(moved);
         Ok(Some(cuts))

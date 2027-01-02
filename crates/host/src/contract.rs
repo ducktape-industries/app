@@ -2416,6 +2416,52 @@ pub mod testing {
         static TEST_FRAMES: std::cell::Cell<Option<&'static TestFrames>> = const { std::cell::Cell::new(None) };
     }
 
+    #[cfg(all(test, feature = "av"))]
+    thread_local! {
+        static TEST_VIDEOS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(all(test, feature = "av"))]
+    pub(crate) struct CountVideos(Option<usize>);
+
+    #[cfg(all(test, feature = "av"))]
+    pub(crate) fn videos_for_test() -> CountVideos {
+        CountVideos(TEST_VIDEOS.replace(Some(0)))
+    }
+
+    #[cfg(all(test, feature = "av"))]
+    impl CountVideos {
+        pub(crate) fn opened(&self) -> usize {
+            TEST_VIDEOS.get().unwrap()
+        }
+    }
+
+    #[cfg(all(test, feature = "av"))]
+    impl Drop for CountVideos {
+        fn drop(&mut self) {
+            TEST_VIDEOS.set(self.0);
+        }
+    }
+
+    #[cfg(all(test, feature = "av"))]
+    struct TestVideos;
+
+    #[cfg(all(test, feature = "av"))]
+    impl Videos for TestVideos {
+        fn open(
+            &self,
+            name: &str,
+            bytes: Arc<dyn ducktape_av::MovieBytes>,
+            paused: bool,
+            fit: gpui_kit::ObjectFit,
+            cx: &mut gpui_kit::App,
+        ) -> gpui_kit::Entity<ducktape_av::Movie> {
+            use gpui_kit::AppContext as _;
+            TEST_VIDEOS.set(TEST_VIDEOS.get().map(|opened| opened + 1));
+            cx.new(|cx| ducktape_av::Movie::new(bytes, name, paused, fit, cx))
+        }
+    }
+
     /// The callback that plays the system share sheet for this test thread.
     pub fn share_text_with(share: fn(&str)) {
         SHARE_TEXT.set(Some(share));
@@ -2763,6 +2809,12 @@ pub mod testing {
         fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {
             let frames: &dyn ArtifactFrames = TEST_FRAMES.with(std::cell::Cell::get)?;
             Some(frames)
+        }
+
+        #[cfg(all(test, feature = "av"))]
+        fn videos(&self) -> Option<&dyn Videos> {
+            TEST_VIDEOS.get()?;
+            Some(&TestVideos)
         }
 
         fn dirs(&self) -> &Dirs {

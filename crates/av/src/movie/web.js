@@ -167,6 +167,10 @@ export class Film {
     return this.video.ended;
   }
 
+  get stopped() {
+    return this.wanted && !!this.video.src && this.video.paused && !this.video.ended;
+  }
+
   get width() {
     return this.video.videoWidth;
   }

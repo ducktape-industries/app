@@ -221,10 +221,17 @@ impl ViewTree {
         let mut turning = index::Turning::default();
         let mut said = moving::Said::default();
         let mut stood: HashSet<AuthoredPath> = HashSet::new();
+        let mut films = crate::runtime::revised::Films::default();
         let of_a_call = self.placed.of_a_call();
         moved.each_in(was, &mut |place, node| {
             self.index.leaves(place, node, &mut turning);
             self.placed.left(node, &place.path);
+            films.leaves(node, &place.path, &now, || {
+                (
+                    self.plays.asked.leave(&place.path),
+                    self.videos.take(&place.path),
+                )
+            });
             self.motions.leaves(&now, place, node, &mut said);
             if !stood.contains(&place.path) {
                 stood.insert(place.path.clone());
@@ -235,10 +242,19 @@ impl ViewTree {
             self.index.comes(&now, place, node, &mut turning);
             self.placed.found(node, &place.path);
             self.webs.heard(node, &place.path, given, cx);
-            self.plays.hears(node, &place.path, given);
+            if !films.comes(node, &place.path, was) {
+                self.plays.hears(node, &place.path, given);
+            }
             self.motions.comes(was, place, node, &mut said);
             let is_a_list = variable_list::is_a_list(node);
             lists.extend(is_a_list.then(|| place.clone()));
+        });
+        films.arrive(was, &now, |path, held, node| {
+            let (commands, film) = held.unwrap_or_default();
+            self.plays.asked.leave(path);
+            self.plays.asked.place(path, commands);
+            self.videos.place(path, film);
+            self.plays.hears(node, path, given);
         });
         self.placed.turns(&now, given);
         let moves = self.placed.moved_since(&of_a_call);

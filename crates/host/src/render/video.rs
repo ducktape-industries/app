@@ -8,7 +8,7 @@ use super::*;
 pub(super) struct Videos {
     #[cfg(feature = "av")]
     pieces: HashMap<AuthoredPath, Playing>,
-    unplayed: std::collections::HashSet<AuthoredPath>,
+    unplayed: HashMap<AuthoredPath, u32>,
 }
 
 #[cfg(feature = "av")]
@@ -19,12 +19,37 @@ struct Playing {
     _state: Subscription,
 }
 
+#[derive(Default)]
+pub(super) struct Film {
+    #[cfg(feature = "av")]
+    playing: Option<Playing>,
+    unplayed: Option<u32>,
+}
+
 impl Videos {
     pub(super) fn retain(&mut self, placed: &placed::Placed) {
         let kept = |path: &AuthoredPath| placed.has(path, &placed::Opens::Video);
         #[cfg(feature = "av")]
         self.pieces.retain(|path, _| kept(path));
-        self.unplayed.retain(kept);
+        self.unplayed.retain(|path, _| kept(path));
+    }
+
+    pub(super) fn take(&mut self, path: &AuthoredPath) -> Film {
+        Film {
+            #[cfg(feature = "av")]
+            playing: self.pieces.remove(path),
+            unplayed: self.unplayed.remove(path),
+        }
+    }
+
+    pub(super) fn place(&mut self, path: &AuthoredPath, film: Film) {
+        #[cfg(feature = "av")]
+        if let Some(playing) = film.playing {
+            self.pieces.insert(path.clone(), playing);
+        }
+        if let Some(handler) = film.unplayed {
+            self.unplayed.insert(path.clone(), handler);
+        }
     }
 
     /// Where the videos are that a player plays.
@@ -92,8 +117,15 @@ impl ViewTree {
         let wire::Node::Video { on_state, .. } = node else {
             unreachable!()
         };
-        let first_time = self.videos.unplayed.insert(self.authored_path.clone());
-        if let Some(handler) = on_state.filter(|_| first_time) {
+        let Some(handler) = *on_state else {
+            self.videos.unplayed.remove(&self.authored_path);
+            return;
+        };
+        let was = self
+            .videos
+            .unplayed
+            .insert(self.authored_path.clone(), handler);
+        if was != Some(handler) {
             let state = wire::MediaState {
                 status: wire::MediaStatus::Unsupported,
                 ..Default::default()
@@ -146,11 +178,7 @@ impl ViewTree {
             let _state = cx.subscribe(&movie, move |this, _, now: &ducktape_av::Watched, cx| {
                 this.touch_followers(cx);
                 if let Some(handler) = heard.get() {
-                    let t = ducktape_locale::Tongue::of(cx);
-                    let mut state = super::av::told(&now.state, ducktape_av::Kind::Camera, t);
-                    state.at_ms = now.reached.at_ms;
-                    state.length_ms = now.reached.length_ms;
-                    cx.emit(wire::Event::Media { handler, state });
+                    tell(handler, now, cx);
                 }
             });
             let playing = Playing {
@@ -162,22 +190,37 @@ impl ViewTree {
             self.videos.pieces.insert(path.clone(), playing);
         }
         let playing = self.videos.pieces.get_mut(&path)?;
-        playing.on_state.set(*on_state);
+        let changed = playing.on_state.replace(*on_state) != *on_state;
         let movie = playing.movie.clone();
         let asked = self.plays.take(&path);
+        let mut seeks = asked.into_iter().filter_map(|command| match command {
+            wire::PlayCommand::GoTo { at_ms } => Some(at_ms),
+            wire::PlayCommand::Hold | wire::PlayCommand::GoOn => None,
+        });
+        let listener = on_state.filter(|_| changed);
+        let last = listener.map(|_| movie.read(cx).reported());
         movie.update(cx, |movie, cx| {
-            for command in asked {
-                match command {
-                    wire::PlayCommand::GoTo { at_ms } => movie.go_to(at_ms, cx),
-                    // a film stands by `paused` alone
-                    wire::PlayCommand::Hold | wire::PlayCommand::GoOn => {}
-                }
+            movie.set_playback(*paused, seeks.next(), cx);
+            for at_ms in seeks {
+                movie.go_to(at_ms, cx);
             }
-            movie.set_paused(*paused, cx);
             movie.set_fit(fit(), cx);
         });
+        let unchanged = last.filter(|last| &movie.read(cx).reported() == last);
+        if let Some((handler, last)) = listener.zip(unchanged) {
+            tell(handler, &last, cx);
+        }
         Some(movie)
     }
+}
+
+#[cfg(feature = "av")]
+fn tell(handler: u32, now: &ducktape_av::Watched, cx: &mut Context<ViewTree>) {
+    let t = ducktape_locale::Tongue::of(cx);
+    let mut state = super::av::told(&now.state, ducktape_av::Kind::Camera, t);
+    state.at_ms = now.reached.at_ms;
+    state.length_ms = now.reached.length_ms;
+    cx.emit(wire::Event::Media { handler, state });
 }
 
 #[cfg(feature = "av")]
@@ -270,6 +313,85 @@ mod tests {
         })
     }
 
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_film_taken_to_another_place_goes_on_there_and_is_opened_once(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let videos = crate::contract::testing::videos_for_test();
+        let sent_to = |number, at_ms| {
+            let mut film = video();
+            let wire::Node::Video {
+                revision, commands, ..
+            } = &mut film
+            else {
+                unreachable!()
+            };
+            (*revision, *commands) = (number, vec![wire::PlayCommand::GoTo { at_ms }]);
+            film
+        };
+        let over_all = |film| {
+            let mut whole = holder(vec![film]);
+            if let wire::Node::Container(whole) = &mut whole {
+                whole.id = Some(wire::ElementIdWire::Name("whole".into()));
+            }
+            holder(vec![whole])
+        };
+        let window = cx.open_window(
+            gpui_kit::size(gpui_kit::px(400.), gpui_kit::px(300.)),
+            |_, _| ViewTree::new(holder(vec![video()])),
+        );
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(videos.opened(), 1);
+        let path = |names: &[&str]| -> AuthoredPath {
+            let names = names.iter();
+            names
+                .map(|name| wire::ElementIdWire::Name((*name).into()))
+                .collect()
+        };
+        let line = path(&["root", "video"]);
+        let whole = path(&["root", "whole", "video"]);
+        let goto = |at_ms| wire::PlayCommand::GoTo { at_ms };
+        for (shown, at, expected) in [
+            (over_all(video()), &whole, vec![]),
+            (holder(vec![sent_to(1, 4_000)]), &line, vec![goto(4_000)]),
+            (over_all(sent_to(1, 4_000)), &whole, vec![]),
+            (holder(vec![sent_to(2, 5_000)]), &line, vec![goto(5_000)]),
+        ] {
+            native.cx.update(|cx| {
+                tree.update(cx, |tree, cx| {
+                    tree.replace(shown, &[], cx);
+                    assert_eq!(tree.plays.take(at), expected);
+                })
+            });
+            native.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(videos.opened(), 1);
+        }
+        native.cx.update(|cx| {
+            tree.update(cx, |tree, cx| {
+                tree.replace(holder(vec![sent_to(3, 600)]), &[], cx);
+                tree.replace(over_all(sent_to(4, 900)), &[], cx);
+                assert_eq!(tree.plays.take(&whole), [goto(600), goto(900)]);
+                tree.replace(holder(vec![sent_to(5, 1_000)]), &[], cx);
+            })
+        });
+        let mut another = video();
+        if let wire::Node::Video { file, .. } = &mut another {
+            file.blobs = vec![[8; 32]];
+        }
+        native.cx.update(|cx| {
+            tree.update(cx, |tree, cx| {
+                tree.replace(over_all(another), &[], cx);
+                assert!(tree.plays.take(&whole).is_empty());
+            })
+        });
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(videos.opened(), 2, "another file is another film");
+    }
+
     #[gpui_kit::test]
     fn a_host_that_plays_no_video_says_so_once_each_time_one_is_placed(
         cx: &mut gpui_kit::TestAppContext,
@@ -298,7 +420,7 @@ mod tests {
             native.update(|window, cx| window.draw(cx).clear(cx));
             native.run_until_parked();
         };
-        let unsupported = || {
+        let unsupported = |who| {
             heard
                 .borrow()
                 .iter()
@@ -306,22 +428,37 @@ mod tests {
                     matches!(
                         event,
                         wire::Event::Media {
-                            handler: 5,
+                            handler,
                             state: wire::MediaState {
                                 status: wire::MediaStatus::Unsupported,
                                 ..
                             },
-                        }
+                        } if *handler == who
                     )
                 })
                 .count()
         };
         show(vec![video()]);
-        assert_eq!(unsupported(), 1, "the first frame with it is told");
+        assert_eq!(unsupported(5), 1, "the first frame with it is told");
         show(vec![video()]);
-        assert_eq!(unsupported(), 1, "a frame that keeps it is not told again");
+        assert_eq!(unsupported(5), 1, "a frame that keeps it is not told again");
+        let mut held = video();
+        if let wire::Node::Video {
+            on_state, paused, ..
+        } = &mut held
+        {
+            *on_state = Some(7);
+            *paused = true;
+        }
+        show(vec![held.clone()]);
+        show(vec![held]);
+        assert_eq!(
+            unsupported(7),
+            1,
+            "the new listener learns of the refusal once"
+        );
         show(Vec::new());
         show(vec![video()]);
-        assert_eq!(unsupported(), 2, "placed again, it is told again");
+        assert_eq!(unsupported(5), 2, "placed again, it is told again");
     }
 }

@@ -1106,6 +1106,77 @@ fn a_restarted_view_keeps_its_network() {
 }
 
 #[test]
+fn a_seek_moves_with_its_film_even_when_the_frame_that_sent_it_was_never_drawn() {
+    let name = |name: &str| wire::ElementIdWire::Name(name.into());
+    let path = |place| vec![name("root"), name(place), name("film")];
+    let goes = |at_ms| wire::PlayCommand::GoTo { at_ms };
+    let holder = |id, children| {
+        wire::Node::Container(wire::ContainerNode {
+            id: Some(name(id)),
+            style: wire::StyleId(0),
+            interactivity: None,
+            children,
+        })
+    };
+    let film = |place, blob, revision, at: Option<u64>| {
+        let node = wire::Node::Video {
+            id: name("film"),
+            style: wire::StyleId(0),
+            file: wire::VideoFile {
+                name: "clip.mp4".into(),
+                blobs: vec![[blob; 32]],
+                lengths: vec![100],
+            },
+            object_fit: wire::ImageObjectFit::Contain,
+            paused: true,
+            on_state: None,
+            revision,
+            commands: at.map(goes).into_iter().collect(),
+        };
+        holder(place, vec![node])
+    };
+    let mut held = revised::NodeCommands::default();
+    let mut before = None;
+    let mut show = |films| {
+        let now = wire::Held::new(holder("root", films));
+        let moved = before.as_ref().map(|was| wire::Moved::between(was, &now));
+        held.arrived(before.as_ref(), &now, &moved.unwrap_or_default());
+        before = Some(now);
+    };
+    show(vec![
+        film("tile", 1, 1, Some(100)),
+        film("large", 2, 1, Some(200)),
+    ]);
+    show(vec![
+        film("tile", 2, 1, Some(200)),
+        film("large", 1, 2, Some(300)),
+    ]);
+    show(vec![film("tile", 2, 1, None), film("large", 1, 2, None)]);
+    let given = held.take();
+    assert_eq!(given.to_what_plays(&path("tile"), &[]), [goes(200)]);
+    assert_eq!(
+        given.to_what_plays(&path("large"), &[]),
+        [goes(100), goes(300)]
+    );
+    let was = before.unwrap();
+    let other = wire::Held::new(holder("root", vec![film("large", 3, 2, Some(400))]));
+    held.arrived(Some(&was), &other, &wire::Moved::between(&was, &other));
+    let given = held.take();
+    assert_eq!(given.to_what_plays(&path("large"), &[]), [goes(400)]);
+    let again = wire::Held::new(holder("root", vec![film("large", 3, 3, Some(500))]));
+    held.arrived(Some(&other), &again, &wire::Moved::between(&other, &again));
+    let two = wire::Held::new(holder(
+        "root",
+        vec![film("left", 3, 3, None), film("right", 3, 3, None)],
+    ));
+    held.arrived(Some(&again), &two, &wire::Moved::between(&again, &two));
+    let given = held.take();
+    for place in ["left", "right", "large"] {
+        assert!(given.to_what_plays(&path(place), &[]).is_empty());
+    }
+}
+
+#[test]
 fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
     let name = |name: &str| wire::ElementIdWire::Name(name.into());
     let splice = |count| wire::ListCommand::Splice {
@@ -1223,10 +1294,12 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
         })
     };
     let mut held = revised::NodeCommands::default();
+    let mut before = None;
     for frame in [frame(1, Some(1)), frame(2, Some(2)), frame(2, Some(2))] {
-        crate::runtime::walk_authored_paths(&frame, None, &mut Vec::new(), &mut |node, path| {
-            held.heard(node, path)
-        });
+        let now = wire::Held::new(frame);
+        let moved = before.as_ref().map(|was| wire::Moved::between(was, &now));
+        held.arrived(before.as_ref(), &now, &moved.unwrap_or_default());
+        before = Some(now);
     }
     let at = |id: &str| vec![name("root"), name(id)];
     let given = held.take();

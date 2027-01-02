@@ -48,7 +48,7 @@ capture = [
     "dep:ducktape-locale", "dep:gpui-kit", "dep:objc2-screen-capture-kit", "dep:x11rb", "dep:cpal", "dep:image", "dep:libc", "dep:tracing",
     "dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-av-foundation",
     "dep:objc2-core-media", "dep:objc2-core-video", "dep:dispatch2", "dep:objc2-core-audio",
-    "dep:objc2-avf-audio",
+    "dep:objc2-avf-audio", "dep:objc2-core-foundation",
     "dep:pulseaudio",
     "dep:ashpd", "dep:futures-channel", "dep:futures-lite", "dep:libloading",
     "dep:symphonia",
@@ -63,8 +63,8 @@ call = [
     "capture", "dep:sonora", "dep:cc",
     "dep:openh264", "dep:openh264-sys2",
     "dep:mp4parse", "dep:h264-reader", "dep:rusty_vp9", "dep:yuv",
-    "dep:objc2-video-toolbox", "dep:objc2-core-foundation",
-    "objc2-core-media?/CMBlockBuffer", "objc2-core-media?/CMFormatDescription",
+    "dep:objc2-video-toolbox",
+    "objc2-core-media?/CMBlockBuffer",
     "objc2-core-media?/CMTime", "objc2-core-media?/CMBase",
 ]
 
@@ -150,13 +150,13 @@ objc2 = { version = "0.6", optional = true }
 block2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSArray", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSValue"], optional = true }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVAssetResourceLoader", "AVCaptureVideoDataOutput", "AVError", "AVMediaFormat", "objc2-core-foundation"], optional = true }
-objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-core-video", "CMSampleBuffer", "CMTime"], optional = true }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-core-video", "CMFormatDescription", "CMSampleBuffer", "CMTime"], optional = true }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"], optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"], optional = true }
 # a call's picture: VideoToolbox's H.264 (Apple's licence), the frames as
 # CoreMedia sample buffers, their settings as CoreFoundation values
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTSession", "VTErrors", "VTCompressionSession", "VTCompressionProperties", "VTDecompressionSession", "VTDecompressionProperties", "objc2", "objc2-core-media", "objc2-core-video"], optional = true }
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString"], optional = true }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "objc2", "CFCGTypes", "CFArray", "CFDictionary", "CFNumber", "CFString"], optional = true }
 
 # macOS: what a microphone or speaker is, its transport and data source; a shared screen
 # through a ScreenCaptureKit stream of ours (paced, sized, and told when the system stops it)

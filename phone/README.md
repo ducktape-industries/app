@@ -586,6 +586,15 @@ The system takes the person's choice; neither the app nor the view asks what the
 `file.save` on iOS opens the share sheet for a picture as for any file. Save Image there needs
 `NSPhotoLibraryAddUsageDescription`; without it the system ends the app.
 
+## Videos in the window
+
+`Movies` opens the same video piece as the desktop, not a file preview. It follows the app's
+`Backgrounded` state from the moment it opens. Leaving the app stops playback, as does an audio
+interruption or unplugging headphones. Returning to the app does not resume it. A move from a
+message to the whole window and back keeps the same player on builds that carry moving videos;
+an older host opens the file again at its new place. The share sheet remains `file.save`, and a
+view can still offer `file.preview` for a format the player refused.
+
 ## Native image galleries
 
 The shared host's `file.preview` accepts ordered network-held file chunks and a

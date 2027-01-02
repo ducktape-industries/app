@@ -5,7 +5,7 @@
 //!
 //! The audio session is a call's while a microphone holds it: play and
 //! record, on the loudspeaker unless a headset is in, Bluetooth headsets
-//! and AirPods taken; the chime alone plays without recording
+//! and AirPods taken; a chime or film plays without recording
 //! ([`configured`]). cpal opens the one audio unit the session routes,
 //! so the devices listed are the session's routes ([`audio_devices`]): a
 //! microphone is one of its inputs, made the preferred one when picked; a
@@ -13,7 +13,7 @@
 //! earpiece (the loudspeaker default dropped when picked) or what the
 //! current route plays on. A Bluetooth headset is microphone and speaker
 //! at once: picking it for either moves both. The session is active while
-//! a microphone is open or the chime plays ([`activate`]); the last one
+//! a microphone is open or a chime or film plays ([`activate_for`]); the last one
 //! to end deactivates it, so the person's music plays on.
 //!
 //! A call, an alarm or another app taking the microphone ends the piece
@@ -663,15 +663,15 @@ fn forget_on_change() {
     });
 }
 
-fn came_or_went(notification: &NSNotification) -> bool {
+fn why_routed(notification: &NSNotification) -> Option<AVAudioSessionRouteChangeReason> {
     // SAFETY: an AVFAudio constant
-    let Some(key) = (unsafe { AVAudioSessionRouteChangeReasonKey }) else {
-        return false;
-    };
-    let reason =
-        number(notification, key).map(|reason| AVAudioSessionRouteChangeReason(reason as usize));
+    let key = unsafe { AVAudioSessionRouteChangeReasonKey }?;
+    number(notification, key).map(|reason| AVAudioSessionRouteChangeReason(reason as usize))
+}
+
+fn came_or_went(notification: &NSNotification) -> bool {
     matches!(
-        reason,
+        why_routed(notification),
         Some(
             AVAudioSessionRouteChangeReason::NewDeviceAvailable
                 | AVAudioSessionRouteChangeReason::OldDeviceUnavailable
@@ -746,7 +746,7 @@ impl Observers {
     fn hear(
         &mut self,
         name: Option<&'static NSNotificationName>,
-        heard: impl Fn(&NSNotification) + 'static,
+        heard: impl Fn(&NSNotification) + Send + Sync + 'static,
     ) {
         let Some(name) = name else { return };
         let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
@@ -816,6 +816,19 @@ pub(crate) fn prepare(_device: Option<&str>) -> Result<Prepared, Status> {
 
 pub(crate) fn activate(holding: Holds) -> Result<Active, Status> {
     let microphone = matches!(holding, Holds::Microphone(..));
+    let mut active = activate_for(microphone)?;
+    active._observers = match holding {
+        Holds::Microphone(feed, named) => watch(feed, named),
+        Holds::Speaker(ends) => ended(
+            move |why| ends(Status::Gone(why)),
+            SPEAKER_TAKEN,
+            AUDIO_STOPPED,
+        ),
+    };
+    Ok(active)
+}
+
+fn activate_for(microphone: bool) -> Result<Active, Status> {
     {
         let mut holds = ACTIVE.lock().expect("audio session");
         let session = configured(records(&holds, microphone)).map_err(Status::Failed)?;
@@ -829,11 +842,33 @@ pub(crate) fn activate(holding: Holds) -> Result<Active, Status> {
     }
     Ok(Active {
         microphone,
-        _observers: match holding {
-            Holds::Microphone(feed, named) => watch(feed, named),
-            Holds::Speaker(ends) => ended(move |why| ends(Status::Gone(why)), SPEAKER_TAKEN),
-        },
+        _observers: Observers::default(),
     })
+}
+
+pub(crate) fn sound_for_film(
+    stop: Arc<dyn Fn(Option<Phrase>) + Send + Sync>,
+) -> Result<Active, Phrase> {
+    let observers = {
+        let interrupted = stop.clone();
+        let mut observers = ended(move |why| interrupted(why), None, Some(AUDIO_STOPPED));
+        // SAFETY: an AVFAudio constant
+        let routed = unsafe { AVAudioSessionRouteChangeNotification };
+        observers.hear(routed, move |notification| {
+            if why_routed(notification)
+                == Some(AVAudioSessionRouteChangeReason::OldDeviceUnavailable)
+            {
+                stop(None);
+            }
+        });
+        observers
+    };
+    let mut active = activate_for(false).map_err(|status| match status {
+        Status::Failed(why) => why,
+        _ => phrase!(phones_sound_is_taken_by),
+    })?;
+    active._observers = observers;
+    Ok(active)
 }
 
 impl Drop for Active {
@@ -860,8 +895,12 @@ impl Drop for Active {
 const SPEAKER_TAKEN: Phrase = crate::sentences::call_or_another_app_took;
 const AUDIO_STOPPED: Phrase = crate::sentences::phones_audio_stopped;
 
-fn ended(ends: impl Fn(Phrase) + 'static, taken: Phrase) -> Observers {
-    let ends = std::rc::Rc::new(ends);
+fn ended<T: Clone + Send + Sync + 'static>(
+    ends: impl Fn(T) + Send + Sync + 'static,
+    taken: T,
+    unavailable: T,
+) -> Observers {
+    let ends = Arc::new(ends);
     let mut observers = Observers::default();
     // SAFETY: AVFAudio constants
     let (interrupted, lost, reset) = unsafe {
@@ -879,7 +918,8 @@ fn ended(ends: impl Fn(Phrase) + 'static, taken: Phrase) -> Observers {
     });
     for stopped in [lost, reset] {
         let ends = ends.clone();
-        observers.hear(stopped, move |_| ends(AUDIO_STOPPED));
+        let unavailable = unavailable.clone();
+        observers.hear(stopped, move |_| ends(unavailable.clone()));
     }
     observers
 }
@@ -889,6 +929,7 @@ fn watch(feed: &Arc<MicFeed>, named: Option<&str>) -> Observers {
     let mut observers = ended(
         move |why| told.end(Status::Gone(why)),
         crate::MICROPHONE_TAKEN,
+        AUDIO_STOPPED,
     );
     let (feed, named) = (feed.clone(), named.map(str::to_owned));
     // SAFETY: an AVFAudio constant
@@ -1148,10 +1189,69 @@ mod tests {
     }
 
     #[test]
+    fn a_film_stops_on_an_interruption_or_a_lost_output_not_when_one_returns() {
+        let _one = ONE_SESSION.lock().unwrap();
+        let (stop, stopped) = std::sync::mpsc::channel();
+        let playing = sound_for_film(Arc::new(move |why| {
+            let _ = stop.send(why);
+        }))
+        .unwrap();
+        // SAFETY: AVFAudio constants
+        let (route, reason, call, kind) = unsafe {
+            (
+                AVAudioSessionRouteChangeNotification.unwrap(),
+                AVAudioSessionRouteChangeReasonKey.unwrap(),
+                AVAudioSessionInterruptionNotification.unwrap(),
+                AVAudioSessionInterruptionTypeKey.unwrap(),
+            )
+        };
+        let center = NSNotificationCenter::defaultCenter();
+        let lost = told(
+            route,
+            reason,
+            AVAudioSessionRouteChangeReason::OldDeviceUnavailable.0 as isize,
+        );
+        center.postNotification(&lost);
+        assert_eq!(stopped.try_recv(), Ok(None));
+        center.postNotification(&told(
+            route,
+            reason,
+            AVAudioSessionRouteChangeReason::NewDeviceAvailable.0 as isize,
+        ));
+        assert!(stopped.try_recv().is_err());
+        center.postNotification(&told(
+            call,
+            kind,
+            AVAudioSessionInterruptionType::Began.0 as isize,
+        ));
+        assert_eq!(stopped.try_recv(), Ok(None));
+        center.postNotification(&told(
+            call,
+            kind,
+            AVAudioSessionInterruptionType::Ended.0 as isize,
+        ));
+        assert!(stopped.try_recv().is_err());
+        // SAFETY: AVFAudio constants
+        let services = unsafe {
+            [
+                AVAudioSessionMediaServicesWereLostNotification,
+                AVAudioSessionMediaServicesWereResetNotification,
+            ]
+        };
+        for name in services {
+            center.postNotification(&told(name.unwrap(), kind, 0));
+            assert_eq!(stopped.try_recv(), Ok(Some(AUDIO_STOPPED)));
+        }
+        drop(playing);
+        center.postNotification(&lost);
+        assert!(stopped.try_recv().is_err());
+    }
+
+    #[test]
     fn a_speaker_an_interruption_takes_is_told_gone_and_its_end_is_a_change() {
         let _one = ONE_SESSION.lock().unwrap();
         let (tell, told_gone) = std::sync::mpsc::channel();
-        let _speaker = ended(move |why| _ = tell.send(why), SPEAKER_TAKEN);
+        let _speaker = ended(move |why| _ = tell.send(why), SPEAKER_TAKEN, AUDIO_STOPPED);
         let (changed, changes) = std::sync::mpsc::channel();
         let _listening = crate::changes::listen(move || _ = changed.send(()));
         // SAFETY: AVFAudio constants

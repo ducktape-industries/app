@@ -1132,8 +1132,19 @@ impl ducktape_host::contract::Videos for Movies {
         fit: gpui_kit::ObjectFit,
         cx: &mut gpui_kit::App,
     ) -> gpui_kit::Entity<ducktape_av::Movie> {
+        use ducktape_host::runtime::Backgrounded;
         use gpui_kit::AppContext as _;
-        cx.new(|cx| ducktape_av::Movie::new(bytes, name, paused, fit, cx))
+        cx.new(|cx: &mut gpui_kit::Context<ducktape_av::Movie>| {
+            let mut film = ducktape_av::Movie::new(bytes, name, paused, fit, cx);
+            let place = cx.observe_global::<Backgrounded>(|film, cx| {
+                let behind = cx.global::<Backgrounded>().0;
+                film.set_backgrounded(behind, cx);
+            });
+            cx.on_release(move |_, _| drop(place)).detach();
+            let behind = cx.try_global::<Backgrounded>().is_some_and(|place| place.0);
+            film.set_backgrounded(behind, cx);
+            film
+        })
     }
 }
 

@@ -15,7 +15,11 @@ use objc2::rc::{Allocated, Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_av_foundation::AVAssetResourceLoaderDelegate;
-use objc2_core_media::{CMTime, kCMTimeZero};
+use objc2_core_foundation::CGAffineTransform;
+use objc2_core_media::{
+    CMTime, CMVideoFormatDescription, CMVideoFormatDescriptionGetDimensions,
+    CMVideoFormatDescriptionGetPresentationDimensions, kCMTimeZero,
+};
 use objc2_core_video::{
     CVPixelBuffer, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
 };
@@ -50,11 +54,6 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn CGContextDrawImage(context: *mut c_void, rect: Rect, image: *const c_void);
     fn CGContextRelease(context: *mut c_void);
-}
-
-#[link(name = "CoreMedia", kind = "framework")]
-unsafe extern "C" {
-    fn CMFormatDescriptionGetMediaSubType(description: *const c_void) -> u32;
 }
 
 #[link(name = "AVFoundation", kind = "framework")]
@@ -108,6 +107,7 @@ const WAITS_TO_PLAY: isize = 1;
 /// What making a player asks the file for at once: `videoCompositionWithPropertiesOfAsset:` wants both read before it is
 /// called, its documentation says.
 const NEEDED: [&str; 2] = ["tracks", "duration"];
+const GEOMETRY: [&str; 3] = ["preferredTransform", "naturalSize", "formatDescriptions"];
 const LOADED: isize = 2;
 const ADDRESS: &str = "ducktape-movie://file";
 const PREMULTIPLIED_FIRST: u32 = 2;
@@ -128,6 +128,7 @@ pub(super) struct Player {
 /// What the film is asked for before its file is read as far as a player needs ([`NEEDED`]). An asset asked for what it
 /// has not read yet holds whoever asks until the bytes are here, and that is the thread that draws the window.
 struct Opening {
+    track: Option<Retained<AnyObject>>,
     is_read: Arc<AtomicBool>,
     plays: bool,
     at_ms: Option<u64>,
@@ -147,8 +148,6 @@ struct Playing {
     is_given: Cell<bool>,
     going: Arc<AtomicBool>,
     stopped: Arc<Mutex<Option<Phrase>>>,
-    #[cfg(target_os = "ios")]
-    _sound: crate::ios::Active,
 }
 
 // SAFETY: the asset, the generator, the player, its item and its output are made on one thread and
@@ -264,7 +263,8 @@ impl Player {
         self.opening.get_or_insert_with(|| {
             loader.reads_anew();
             Opening {
-                is_read: reads_as_far_as_needed(asset, heard.clone()),
+                track: None,
+                is_read: reads_as_far_as_needed(asset, NEEDED, heard.clone()),
                 plays: false,
                 at_ms: None,
             }
@@ -274,13 +274,28 @@ impl Player {
     /// Does what was asked of it meanwhile, once its file is read that far.
     pub(super) fn goes_on(&mut self) -> Result<(), Phrase> {
         let is_read = |opening: &mut Opening| opening.is_read.load(Ordering::Acquire);
-        let Some(opening) = self.opening.take_if(is_read) else {
+        let Some(mut opening) = self.opening.take_if(is_read) else {
             return Ok(());
         };
-        if let Some(why) = self.unopened() {
-            return Err(self.loader.unread().unwrap_or(why));
-        }
-        let playing = self.playing()?;
+        let compose = match &opening.track {
+            Some(track) => {
+                self.read(track, GEOMETRY)?;
+                needs_composition(track)
+            }
+            None => {
+                self.read(&self.asset, NEEDED)?;
+                let tracks = video_tracks(&self.asset);
+                if tracks.len() == 1 {
+                    let track = tracks.firstObject().ok_or(UNPLAYED)?;
+                    opening.is_read = reads_as_far_as_needed(&track, GEOMETRY, self.heard.clone());
+                    opening.track = Some(track);
+                    self.opening = Some(opening);
+                    return Ok(());
+                }
+                !tracks.is_empty()
+            }
+        };
+        let playing = self.playing(compose)?;
         playing.plays.set(opening.plays);
         playing.waits.set(opening.at_ms);
         match opening.at_ms {
@@ -342,34 +357,26 @@ impl Player {
         Some(known.unwrap_or(why))
     }
 
-    /// Why the file could not be read as far as a player needs, if it could not.
-    fn unopened(&self) -> Option<Phrase> {
-        NEEDED.into_iter().find_map(|needed| {
+    fn read<const N: usize>(&self, source: &AnyObject, keys: [&str; N]) -> Result<(), Phrase> {
+        for key in keys {
             let mut error: Option<Retained<NSError>> = None;
-            // SAFETY: AVAsset's documented state of a load that is over, and the error it gives one that failed
+            // SAFETY: AVAsynchronousKeyValueLoading's documented state of a completed load, and its error
             let status: isize = unsafe {
-                msg_send![
-                    &*self.asset,
-                    statusOfValueForKey: &*NSString::from_str(needed),
-                    error: &mut error
-                ]
+                msg_send![source, statusOfValueForKey: &*NSString::from_str(key), error: &mut error]
             };
-            let failed = || error.as_deref().map_or(UNPLAYED, refused_by_the_system);
-            (status != LOADED).then(failed)
-        })
+            if status != LOADED {
+                let why = || error.as_deref().map_or(UNPLAYED, refused_by_the_system);
+                return Err(self.loader.unread().unwrap_or_else(why));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn ended(&self) -> bool {
         self.ended.load(Ordering::Relaxed)
     }
 
-    fn playing(&self) -> Result<Playing, Phrase> {
-        #[cfg(target_os = "ios")]
-        let _sound = crate::ios::activate(crate::backend::Holds::Speaker(Arc::new(|_| {})))
-            .map_err(|status| match status {
-                crate::Status::Failed(why) => why,
-                _ => phrase!(phones_sound_is_taken_by),
-            })?;
+    fn playing(&self, compose: bool) -> Result<Playing, Phrase> {
         let unplayed = || UNPLAYED;
         let asset = &*self.asset;
         // SAFETY: AVFoundation's documented constructors and setters, each on an object made here
@@ -377,10 +384,14 @@ impl Player {
             let item: Option<Retained<AnyObject>> =
                 msg_send![class!(AVPlayerItem), playerItemWithAsset: asset];
             let item = item.ok_or_else(unplayed)?;
-            let upright: Option<Retained<AnyObject>> = msg_send![
-                class!(AVMutableVideoComposition),
-                videoCompositionWithPropertiesOfAsset: asset
-            ];
+            let upright: Option<Retained<AnyObject>> = if compose {
+                msg_send![
+                    class!(AVMutableVideoComposition),
+                    videoCompositionWithPropertiesOfAsset: asset
+                ]
+            } else {
+                None
+            };
             if let Some(upright) = upright {
                 let size: NSSize = msg_send![&*upright, renderSize];
                 let holds_a_picture = size.width > 0. && size.height > 0.;
@@ -438,8 +449,6 @@ impl Player {
             is_given: Cell::new(false),
             going: Arc::default(),
             stopped,
-            #[cfg(target_os = "ios")]
-            _sound,
         })
     }
 }
@@ -625,11 +634,56 @@ fn why_stopped(note: &NSNotification) -> Phrase {
     }
 }
 
+fn video_tracks(asset: &AnyObject) -> Retained<NSArray<AnyObject>> {
+    // SAFETY: AVAsset's documented tracks of the given type
+    unsafe { msg_send![asset, tracksWithMediaType: &*NSString::from_str(VIDEO)] }
+}
+
+fn needs_composition(track: &AnyObject) -> bool {
+    // SAFETY: the video track's properties, whose asynchronous loads have all succeeded
+    let (turn, natural, formats): (CGAffineTransform, NSSize, Retained<NSArray<AnyObject>>) = unsafe {
+        (
+            msg_send![track, preferredTransform],
+            msg_send![track, naturalSize],
+            msg_send![track, formatDescriptions],
+        )
+    };
+    let identity = CGAffineTransform {
+        a: 1.,
+        b: 0.,
+        c: 0.,
+        d: 1.,
+        tx: 0.,
+        ty: 0.,
+    };
+    let transformed = turn != identity || formats.is_empty();
+    if transformed {
+        return true;
+    }
+    formats.iter().any(|format| {
+        // SAFETY: each element is a video format from this track, read before and after aspect and aperture correction
+        let (encoded, shown) = unsafe {
+            let format = video_format(&format);
+            (
+                CMVideoFormatDescriptionGetDimensions(format),
+                CMVideoFormatDescriptionGetPresentationDimensions(format, true, true),
+            )
+        };
+        shown != natural
+            || f64::from(encoded.width) != natural.width
+            || f64::from(encoded.height) != natural.height
+    })
+}
+
+unsafe fn video_format(format: &AnyObject) -> &CMVideoFormatDescription {
+    // SAFETY: each element of a video track's formatDescriptions is a CMVideoFormatDescription, borrowed for this read
+    unsafe { &*std::ptr::from_ref(format).cast() }
+}
+
 fn undecodable(asset: &AnyObject) -> Option<u32> {
     // SAFETY: AVAsset's documented tracks and each track's documented facts; `formats` keeps the CMFormatDescription read
     unsafe {
-        let tracks: Retained<NSArray<AnyObject>> =
-            msg_send![asset, tracksWithMediaType: &*NSString::from_str(VIDEO)];
+        let tracks = video_tracks(asset);
         let decodable = |track: &Retained<AnyObject>| -> bool {
             let decodable: Bool = msg_send![&**track, isDecodable];
             decodable.as_bool()
@@ -640,15 +694,14 @@ fn undecodable(asset: &AnyObject) -> Option<u32> {
         let track = tracks.firstObject()?;
         let formats: Retained<NSArray<AnyObject>> = msg_send![&*track, formatDescriptions];
         let format = formats.firstObject()?;
-        Some(CMFormatDescriptionGetMediaSubType(
-            Retained::as_ptr(&format).cast(),
-        ))
+        Some(video_format(&format).media_sub_type())
     }
 }
 
 /// Reads the file as far as a player needs, and tells when it did or could not.
-fn reads_as_far_as_needed(
-    asset: &AnyObject,
+fn reads_as_far_as_needed<const N: usize>(
+    source: &AnyObject,
+    needed: [&str; N],
     heard: Arc<dyn Fn() + Send + Sync>,
 ) -> Arc<AtomicBool> {
     let is_read = Arc::new(AtomicBool::new(false));
@@ -657,12 +710,12 @@ fn reads_as_far_as_needed(
         read.store(true, Ordering::Release);
         heard();
     });
-    let keys = NSArray::from_retained_slice(&NEEDED.map(NSString::from_str));
-    // SAFETY: AVAsset's documented asynchronous load; it copies the block and calls it once, on any thread, also for
+    let keys = NSArray::from_retained_slice(&needed.map(NSString::from_str));
+    // SAFETY: AVAsynchronousKeyValueLoading's asynchronous load; it copies the block and calls it once, on any thread, also for
     // a load that failed or was cancelled
     unsafe {
         let () = msg_send![
-            asset,
+            source,
             loadValuesAsynchronouslyForKeys: &*keys,
             completionHandler: &*told
         ];
@@ -999,7 +1052,7 @@ mod tests {
         fn VTIsHardwareDecodeSupported(format: u32) -> u8;
     }
 
-    struct Kept(&'static [u8]);
+    struct Kept(Vec<u8>);
 
     impl MovieBytes for Kept {
         fn length(&self, answer: Box<dyn FnOnce(Result<u64, Phrase>) + Send>) {
@@ -1021,7 +1074,7 @@ mod tests {
 
     #[test]
     fn a_file_that_holds_no_video_is_played_without_bringing_the_app_down() {
-        let (mut player, heard) = opened(Kept(&[7; 4096]));
+        let (mut player, heard) = opened(Kept(vec![7; 4096]));
         assert_eq!(player.play(), Ok(()));
         assert!(plays_once_it_is_read(&mut player, &heard).is_err());
         assert!(player.picture().is_none());
@@ -1058,6 +1111,28 @@ mod tests {
     type Waits = Arc<Mutex<Option<Vec<crate::MovieEnd>>>>;
 
     const FILM: &[u8] = include_bytes!("../../testdata/flat.mp4");
+
+    #[test]
+    fn only_an_upright_film_with_square_pixels_plays_directly() {
+        const TURNED: &[u8] = include_bytes!("../../testdata/turned.mp4");
+        let mut wide = FILM.to_vec();
+        let aspect = wide.windows(4).position(|name| name == b"pasp").unwrap();
+        wide[aspect + 4..aspect + 8].copy_from_slice(&2u32.to_be_bytes());
+        for (bytes, composed) in [
+            (FILM.to_vec(), false),
+            (TURNED.to_vec(), true),
+            (wide, true),
+        ] {
+            let (mut player, heard) = opened(Kept(bytes));
+            player.play().unwrap();
+            plays_once_it_is_read(&mut player, &heard).unwrap();
+            let playing = player.playing.as_ref().unwrap();
+            // SAFETY: the item the player holds and its documented video composition
+            let composition: Option<Retained<AnyObject>> =
+                unsafe { msg_send![&*playing.item, videoComposition] };
+            assert_eq!(composition.is_some(), composed);
+        }
+    }
 
     fn cut_off() -> Phrase {
         Phrase::as_is("the connection broke")

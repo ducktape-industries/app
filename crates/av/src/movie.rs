@@ -83,8 +83,7 @@ impl Reached {
     }
 }
 
-/// What a [`Movie`] emits: as its state changes, at each second of the film, and as it is held or
-/// sent elsewhere. While it is Live its playback says whether it plays or is held.
+/// A film's state and position, including a pause by its device.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Watched {
     pub state: crate::State,
@@ -101,11 +100,21 @@ pub struct Movie {
     shown: Option<Arc<RenderImage>>,
     fit: ObjectFit,
     paused: bool,
+    is_held: bool,
+    behind: bool,
+    #[cfg(target_os = "ios")]
+    sound: Option<Sound>,
     told: Watched,
     /// Where it was sent, until the picture there is drawn.
     sent_to: Option<u64>,
     _opening: Task<()>,
     _heard: Option<Task<()>>,
+}
+
+#[cfg(target_os = "ios")]
+struct Sound {
+    ready: bool,
+    _listening: Task<()>,
 }
 
 impl EventEmitter<Watched> for Movie {}
@@ -119,6 +128,8 @@ impl Movie {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|this: &mut Self, cx| {
+            #[cfg(target_os = "ios")]
+            this.silence();
             if let Some(shown) = this.shown.take() {
                 cx.drop_image(shown, None);
             }
@@ -146,6 +157,10 @@ impl Movie {
             shown: None,
             fit,
             paused,
+            is_held: false,
+            behind: false,
+            #[cfg(target_os = "ios")]
+            sound: None,
             told: Watched::default(),
             sent_to: None,
             _opening,
@@ -153,12 +168,48 @@ impl Movie {
         }
     }
 
+    /// Leaving the app holds the film. Coming back is not a request to play.
+    pub fn set_backgrounded(&mut self, behind: bool, cx: &mut Context<Self>) {
+        self.behind = behind;
+        if behind {
+            self.interrupt(cx);
+        }
+    }
+
+    fn interrupt(&mut self, cx: &mut Context<Self>) {
+        let stopped = self.stands() || self.is_over() || self.has_failed();
+        if stopped {
+            return;
+        }
+        self.is_held = true;
+        self.apply(cx);
+        match self.told.state.status {
+            Status::Starting if self.sent_to.is_none() => self.go_to(0, cx),
+            Status::Live => self.emit(self.watched(Status::Live), cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        self.set_playback(paused, None, cx);
+    }
+
+    /// A frame may take the film to a new place and resume it in the same act.
+    pub fn set_playback(&mut self, paused: bool, to: Option<u64>, cx: &mut Context<Self>) {
+        if self.has_failed() {
+            return;
+        }
         if paused == self.paused {
+            if let Some(at_ms) = to {
+                self.go_to(at_ms, cx);
+            }
             return;
         }
         self.paused = paused;
-        if !paused && self.is_over() {
+        self.is_held = false;
+        let starts_again = !paused && self.is_over();
+        if starts_again {
             self.told = Watched {
                 reached: Reached {
                     at_ms: 0,
@@ -167,8 +218,42 @@ impl Movie {
                 ..Watched::default()
             };
         }
-        self.apply(cx);
-        if self.told.state.status == Status::Live {
+        let cannot_play = self.behind && !paused;
+        if cannot_play {
+            cx.emit(self.watched(Status::Starting));
+            self.interrupt(cx);
+        } else if paused {
+            self.apply(cx);
+        }
+        if let Some(at_ms) = to {
+            self.go_to(at_ms, cx);
+        } else {
+            if !self.stands() {
+                self.apply(cx);
+            }
+            self.play_changed(cx);
+        }
+        let starting = !self.stands() && self.starting();
+        if starting {
+            cx.emit(self.watched(Status::Starting));
+        }
+    }
+
+    fn starting(&self) -> bool {
+        self.told.state.status == Status::Starting || self.waits_for_sound()
+    }
+
+    /// The state a new listener can take over without waiting for a change.
+    pub fn reported(&self) -> Watched {
+        match self.starting() {
+            true => self.watched(Status::Starting),
+            false => self.told.clone(),
+        }
+    }
+
+    fn play_changed(&mut self, cx: &mut Context<Self>) {
+        let live = self.told.state.status == Status::Live && !self.waits_for_sound();
+        if live {
             self.tell(Status::Live, cx);
         }
         cx.notify();
@@ -182,6 +267,12 @@ impl Movie {
         }
         self.sent_to = Some(self.reached().taken_to(at_ms));
         self.sets_out(cx);
+        if self.waits_for_sound() {
+            if self.is_over() {
+                self.told.state.status = Status::Starting;
+            }
+            return;
+        }
         let now = self.watched(match self.told.state.status.clone() {
             Status::Gone(_) => Status::Live,
             status => status,
@@ -204,12 +295,26 @@ impl Movie {
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
+        let stands = self.stands();
+        #[cfg(target_os = "ios")]
+        if !stands {
+            let needs_sound =
+                self.player.is_some() && !self.sound.as_ref().is_some_and(|sound| sound.ready);
+            if needs_sound {
+                self.ask_for_sound(cx);
+                return;
+            }
+        }
         let Some(player) = self.player.as_mut() else {
             return;
         };
-        let played = match self.paused {
+        let played = match stands {
             true => {
                 player.pause();
+                #[cfg(target_os = "ios")]
+                {
+                    self.sound = None;
+                }
                 Ok(())
             }
             false => player.play(),
@@ -217,6 +322,68 @@ impl Movie {
         if let Err(why) = played {
             self.tell(Status::Failed(why), cx);
         }
+    }
+
+    fn waits_for_sound(&self) -> bool {
+        #[cfg(target_os = "ios")]
+        return self.sound.as_ref().is_some_and(|sound| !sound.ready);
+        #[cfg(not(target_os = "ios"))]
+        false
+    }
+
+    #[cfg(target_os = "ios")]
+    fn ask_for_sound(&mut self, cx: &mut Context<Self>) {
+        if self.sound.is_some() {
+            return;
+        }
+        let (send, mut hear) = futures_channel::mpsc::unbounded();
+        let (hold, released) = futures_channel::oneshot::channel::<()>();
+        cx.background_spawn(async move {
+            let stopped = send.clone();
+            let sound = crate::ios::sound_for_film(Arc::new(move |why| {
+                let _ = stopped.unbounded_send(Err(why));
+            }));
+            let ready = sound.as_ref().map(|_| ()).map_err(|why| Some(why.clone()));
+            if send.unbounded_send(ready).is_ok() {
+                let _ = released.await;
+            }
+            drop(sound);
+        })
+        .detach();
+        let listening = cx.spawn(async move |this, cx| {
+            let _hold = hold;
+            while let Some(word) = futures_lite::StreamExt::next(&mut hear).await {
+                let stopped = word.is_err();
+                let heard = this.update(cx, |movie, cx| match word {
+                    Ok(()) => {
+                        let Some(sound) = &mut movie.sound else {
+                            return;
+                        };
+                        sound.ready = true;
+                        movie.apply(cx);
+                        movie.play_changed(cx);
+                    }
+                    Err(None) => movie.interrupt(cx),
+                    Err(Some(why)) => movie.tell(Status::Failed(why), cx),
+                });
+                let over = stopped || heard.is_err();
+                if over {
+                    break;
+                }
+            }
+        });
+        self.sound = Some(Sound {
+            ready: false,
+            _listening: listening,
+        });
+    }
+
+    #[cfg(target_os = "ios")]
+    fn silence(&mut self) {
+        if let Some(player) = self.player.as_mut() {
+            player.pause();
+        }
+        self.sound = None;
     }
 
     pub fn set_fit(&mut self, fit: ObjectFit, cx: &mut Context<Self>) {
@@ -258,6 +425,9 @@ impl Movie {
     }
 
     fn heard(&mut self, cx: &mut Context<Self>) {
+        if self.has_failed() {
+            return;
+        }
         let Some(player) = self.player.as_mut() else {
             return;
         };
@@ -269,6 +439,8 @@ impl Movie {
                 self.sent_to = None;
                 Some(Status::Gone(Phrase::default()))
             }
+            #[cfg(target_family = "wasm")]
+            None if player.was_stopped() => return self.interrupt(cx),
             None => None,
         };
         if let Some(status) = over {
@@ -277,8 +449,12 @@ impl Movie {
         cx.notify();
     }
 
+    fn stands(&self) -> bool {
+        self.paused || self.is_held
+    }
+
     fn watched(&self, status: Status) -> Watched {
-        let plays = status == Status::Live && !self.paused;
+        let plays = status == Status::Live && !self.stands();
         Watched {
             reached: self.reached_as(&status),
             state: crate::State {
@@ -293,6 +469,10 @@ impl Movie {
     }
 
     fn tell(&mut self, status: Status, cx: &mut Context<Self>) {
+        #[cfg(target_os = "ios")]
+        if matches!(status, Status::Gone(_) | Status::Failed(_)) {
+            self.silence();
+        }
         let now = self.watched(status);
         let (told, reached) = (&self.told, now.reached);
         let same_length = reached.length_ms == told.reached.length_ms;
@@ -323,12 +503,12 @@ impl Movie {
 
     /// Whether it goes on by itself now.
     pub fn runs(&self) -> bool {
-        self.is_open() && !self.paused
+        self.is_open() && !self.stands() && !self.waits_for_sound()
     }
 
     /// Whether another picture is to come.
     fn changes(&self) -> bool {
-        self.runs() || (self.is_open() && self.sent_to.is_some())
+        self.is_open() && !self.waits_for_sound() && (!self.stands() || self.sent_to.is_some())
     }
 }
 

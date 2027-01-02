@@ -396,6 +396,95 @@ fn a_film_sent_somewhere_before_it_is_open_opens_there(cx: &mut gpui_kit::TestAp
     });
 }
 
+#[gpui_kit::test]
+fn a_film_put_aside_as_it_opens_waits_for_another_play_in_front(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    crate::codec::tests::ready();
+    let movie = cx.new(|cx| {
+        crate::Movie::new(
+            kept(FLAT),
+            "ducks.mp4",
+            false,
+            gpui_kit::ObjectFit::Contain,
+            cx,
+        )
+    });
+    movie.update(cx, |movie, cx| {
+        movie.set_backgrounded(true, cx);
+        assert_eq!(
+            movie.sent_to,
+            Some(0),
+            "its first picture will show it held"
+        );
+        movie.go_to(700, cx);
+    });
+    cx.run_until_parked();
+    movie.update(cx, |movie, cx| {
+        assert_eq!(movie.player.as_ref().unwrap().reached().at_ms, 700);
+        movie.set_paused(true, cx);
+        movie.set_paused(false, cx);
+        assert!(!movie.runs(), "not even a play arriving behind another app");
+        movie.set_backgrounded(false, cx);
+        movie.set_paused(false, cx);
+        assert!(!movie.runs(), "drawing it again is not a play");
+        movie.set_paused(true, cx);
+        movie.set_paused(false, cx);
+        assert!(movie.runs());
+        movie.set_backgrounded(true, cx);
+        assert!(!movie.runs());
+        movie.set_backgrounded(false, cx);
+        assert!(!movie.runs());
+    });
+}
+
+#[gpui_kit::test]
+fn a_seek_and_a_play_in_one_frame_never_report_a_hold(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    crate::codec::tests::ready();
+    let movie = cx.new(|cx| {
+        let fit = gpui_kit::ObjectFit::Contain;
+        crate::Movie::new(kept(FLAT), "ducks.mp4", true, fit, cx)
+    });
+    cx.run_until_parked();
+    movie.update(cx, |movie, cx| {
+        movie.go_to(200, cx);
+        movie.tell(crate::Status::Live, cx);
+        assert_eq!(movie.reported().state.playback, crate::Playback::Idle);
+    });
+    let (tell, told) = mpsc::channel();
+    cx.update(|cx| {
+        cx.subscribe(&movie, move |_, report: &crate::Watched, _| {
+            tell.send((report.state.status.clone(), report.state.playback.clone()))
+                .unwrap();
+        })
+        .detach();
+    });
+    movie.update(cx, |movie, cx| movie.set_playback(false, Some(500), cx));
+    assert_eq!(
+        told.try_iter().collect::<Vec<_>>(),
+        [(crate::Status::Live, crate::Playback::Playing)]
+    );
+    movie.update(cx, |movie, cx| {
+        movie.set_backgrounded(true, cx);
+        movie.set_playback(false, Some(300), cx);
+        assert_eq!(movie.reported().state.playback, crate::Playback::Idle);
+        movie.set_paused(true, cx);
+    });
+    let _ = told.try_iter().last();
+    movie.update(cx, |movie, cx| {
+        movie.set_paused(false, cx);
+        movie.set_paused(false, cx);
+    });
+    assert_eq!(
+        told.try_iter().collect::<Vec<_>>(),
+        [
+            (crate::Status::Starting, crate::Playback::Idle),
+            (crate::Status::Live, crate::Playback::Idle),
+        ],
+        "a new play stopped as it starts, not another word about the old pause"
+    );
+}
+
 #[test]
 fn a_film_sent_elsewhere_as_it_ends_goes_on() {
     let mut playing = Playing::of(FLAT);

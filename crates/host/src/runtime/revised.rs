@@ -36,14 +36,27 @@ impl<C: Clone> Revised<C> {
         self.waiting.remove(path).unwrap_or_default()
     }
 
+    pub(crate) fn leave(&mut self, path: &AuthoredPath) -> (Option<u64>, Vec<C>) {
+        (self.heard.remove(path), self.take(path))
+    }
+
+    pub(crate) fn place(
+        &mut self,
+        path: &AuthoredPath,
+        (revision, waiting): (Option<u64>, Vec<C>),
+    ) {
+        if let Some(revision) = revision {
+            self.heard.insert(path.clone(), revision);
+        }
+        if !waiting.is_empty() {
+            self.waiting.insert(path.clone(), waiting);
+        }
+    }
+
     #[cfg(feature = "av")]
     pub(crate) fn carries(&mut self, from: &AuthoredPath, to: &AuthoredPath) {
-        if let Some(revision) = self.heard.remove(from) {
-            self.heard.insert(to.clone(), revision);
-        }
-        if let Some(waiting) = self.waiting.remove(from) {
-            self.waiting.insert(to.clone(), waiting);
-        }
+        let commands = self.leave(from);
+        self.place(to, commands);
     }
 
     pub(crate) fn retain(&mut self, keeps: impl Fn(&AuthoredPath) -> bool) {
@@ -54,6 +67,113 @@ impl<C: Clone> Revised<C> {
     fn take_all(&mut self) -> HashMap<AuthoredPath, Vec<C>> {
         std::mem::take(&mut self.waiting)
     }
+}
+
+/// The films whose old places went and whose new places came in one frame.
+#[derive(Default)]
+pub(crate) struct Films<T> {
+    gone: Vec<(AuthoredPath, T)>,
+    came: Vec<AuthoredPath>,
+}
+
+impl<T> Films<T> {
+    pub(crate) fn leaves(
+        &mut self,
+        node: &wire::Node,
+        path: &AuthoredPath,
+        now: &wire::Held,
+        take: impl FnOnce() -> T,
+    ) {
+        let wire::Node::Video { file, .. } = node else {
+            return;
+        };
+        if !same_film(now, path, file) {
+            self.gone.push((path.clone(), take()));
+        }
+    }
+
+    pub(crate) fn comes(
+        &mut self,
+        node: &wire::Node,
+        path: &AuthoredPath,
+        was: &wire::Held,
+    ) -> bool {
+        let wire::Node::Video { file, .. } = node else {
+            return false;
+        };
+        if same_film(was, path, file) {
+            return false;
+        }
+        self.came.push(path.clone());
+        true
+    }
+
+    pub(crate) fn arrive(
+        self,
+        was: &wire::Held,
+        now: &wire::Held,
+        mut put: impl FnMut(&AuthoredPath, Option<T>, &wire::Node),
+    ) {
+        let mut leaving = HashMap::new();
+        for (path, held) in self.gone {
+            if let Some((film, _)) = film_at(was, &path) {
+                leaving
+                    .entry(film)
+                    .and_modify(|one| *one = None)
+                    .or_insert(Some(held));
+            }
+        }
+        let mut arriving = HashMap::new();
+        for path in self.came {
+            if let Some((film, node)) = film_at(now, &path) {
+                arriving
+                    .entry(film)
+                    .or_insert_with(Vec::new)
+                    .push((path, node));
+            }
+        }
+        for (film, places) in arriving {
+            let mut held = leaving
+                .remove(&film)
+                .flatten()
+                .filter(|_| places.len() == 1);
+            for (path, node) in places {
+                put(&path, held.take(), node);
+            }
+        }
+    }
+}
+
+fn same_film(tree: &wire::Held, path: &AuthoredPath, file: &wire::VideoFile) -> bool {
+    matches!(tree.find(path), Some(wire::Node::Video { file: other, .. }) if other == file)
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct Film<'a> {
+    id: &'a wire::ElementIdWire,
+    name: &'a str,
+    blobs: &'a [[u8; 32]],
+    lengths: &'a [u64],
+}
+
+fn film_at<'a>(tree: &'a wire::Held, path: &AuthoredPath) -> Option<(Film<'a>, &'a wire::Node)> {
+    let node @ wire::Node::Video { id, file, .. } = tree.find(path)? else {
+        return None;
+    };
+    let wire::VideoFile {
+        name,
+        blobs,
+        lengths,
+    } = file;
+    Some((
+        Film {
+            id,
+            name,
+            blobs,
+            lengths,
+        },
+        node,
+    ))
 }
 
 /// What a view asks of a node that plays along a line of time, under its revision.
@@ -95,7 +215,33 @@ pub struct Given {
 }
 
 impl NodeCommands {
-    pub(super) fn heard(&mut self, node: &wire::Node, path: &AuthoredPath) {
+    pub(super) fn arrived(
+        &mut self,
+        was: Option<&wire::Held>,
+        now: &wire::Held,
+        moved: &wire::Moved,
+    ) {
+        let Some(was) = was else {
+            now.each(&mut |place, node| self.heard(node, &place.path));
+            return;
+        };
+        let mut films = Films::default();
+        moved.each_in(was, &mut |place, node| {
+            films.leaves(node, &place.path, now, || self.plays.leave(&place.path));
+        });
+        moved.each_in(now, &mut |place, node| {
+            if !films.comes(node, &place.path, was) {
+                self.heard(node, &place.path);
+            }
+        });
+        films.arrive(was, now, |path, commands, node| {
+            self.plays.leave(path);
+            self.plays.place(path, commands.unwrap_or_default());
+            self.heard(node, path);
+        });
+    }
+
+    fn heard(&mut self, node: &wire::Node, path: &AuthoredPath) {
         if let Some((revision, commands)) = asked_of_what_plays(node) {
             self.plays.heard(path, revision, commands);
         }
