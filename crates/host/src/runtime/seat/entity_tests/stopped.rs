@@ -92,7 +92,9 @@ fn a_report_that_went_moves_nothing_over_it_and_is_asked_for_no_more(cx: &mut Te
     crate::runtime::seat_for_test(&network, PROGRAM, 200);
     let address = Address::stands(cx);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
-    native.simulate_resize(size(px(900.), px(700.)));
+    // Lower than the report, as the Mac's smallest window is: what is over the button
+    // must not move as the report under it goes.
+    native.simulate_resize(size(px(488.), px(300.)));
     stops(&seat, "duplicate typed element identity", &mut native);
 
     let retry = stands("view-retry", &mut native);

@@ -361,7 +361,10 @@ impl Standin {
         let words_in = under_this_hand(type_scale::Step::Secondary);
         let asking = seat.asking().cloned();
         let (over, widest) = match &asking {
-            Some(_) => (div().flex_basis(relative(0.2)), crate::crash::WIDEST),
+            Some(_) => (
+                div().flex_basis(relative(0.2)).flex_shrink_0(),
+                crate::crash::WIDEST,
+            ),
             None => (div().flex_grow(1.), 280.),
         };
         let why = crate::a11y::live(
