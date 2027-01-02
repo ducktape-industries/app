@@ -337,13 +337,6 @@ impl Mounted {
         self.wake.send_replace(());
     }
 
-    pub(super) fn showed(&self) -> Option<String> {
-        match &self.slot {
-            Slot::Ready(view) => view.showing.clone().filter(|route| !route.is_empty()),
-            _ => None,
-        }
-    }
-
     pub(super) fn rekey(&mut self, props: &Props) -> bool {
         if !rekeyed(self.props.as_ref(), Some(props)) {
             return false;
@@ -702,15 +695,20 @@ impl fmt::Display for Failure {
 pub(super) type Registry = Mutex<HashMap<(&'static str, u64), Arc<Mutex<Mounted>>>>;
 
 pub(super) fn let_go(network: &Arc<Network>, program: &'static str, instance: u64) {
-    let program = current_id(network, program);
-    let Some(seat) = lock(&network.seats).remove(&(program, instance)) else {
-        return;
+    let (program, seat) = {
+        let mut registry = lock(&network.seats);
+        let program = current_id(network, program);
+        let Some(seat) = registry.remove(&(program, instance)) else {
+            return;
+        };
+        (program, seat)
     };
     put_back(network, program, &seat);
 }
 
 fn put_back(network: &Arc<Network>, program: &'static str, seat: &Arc<Mutex<Mounted>>) {
     let mut registry = lock(&network.seats);
+    let program = current_id(network, program);
     let mut left = lock(seat);
     left.leave();
     if left.step.is_some() {
@@ -784,15 +782,12 @@ fn mount(
     instance: u64,
     card: bool,
 ) -> Arc<Mutex<Mounted>> {
-    let program = current_id(network, program);
-    let is_given = network.given(program).is_some();
-    if instance != 0 && !is_given {
-        network.opens(program);
-    }
     let snapshot = lock(&network.connection).clone();
     let session = network.props.borrow().clone();
-    let a_state_waits = !card && super::left::waits(&snapshot, program, instance, &session);
     let mut registry = lock(&network.seats);
+    let program = current_id(network, program);
+    let is_given = network.given(program).is_some();
+    let a_state_waits = !card && super::left::waits(&snapshot, program, instance, &session);
     let listing = network.roster.program_listing(program);
     let code = listing.code();
     let components = snapshot.components.clone();
@@ -801,6 +796,9 @@ fn mount(
     });
     let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
     registry.insert((program, instance), seat.clone());
+    if instance != 0 {
+        seat_opened(network, program, instance);
+    }
     let mut locked = lock(&seat);
     if a_state_waits && locked.step.is_none() {
         locked.starts_again();
@@ -849,6 +847,9 @@ fn mount(
     });
     drop(locked);
     drop(registry);
+    if instance != 0 && !is_given {
+        network.opens(program);
+    }
     if failed_before_it_was_opened {
         network.roster.asks_at_the_next_block();
     }
@@ -907,8 +908,8 @@ fn give(
 /// seat, so what lands is a fresh instance rather than a swap against it.
 /// The next block asks for whatever else did not come.
 pub fn retry(network: &Arc<Network>, program: &'static str, instance: u64) {
-    let program = current_id(network, program);
     let registry = lock(&network.seats);
+    let program = current_id(network, program);
     let Some(seat) = registry.get(&(program, instance)).cloned() else {
         return;
     };
@@ -917,6 +918,7 @@ pub fn retry(network: &Arc<Network>, program: &'static str, instance: u64) {
     let mut locked = lock(&seat);
     let stopped = matches!(&locked.slot, Slot::Ready(view) if view.fault.is_some());
     if stopped || matches!(locked.slot, Slot::Failed(..)) {
+        reopen_place(network, program, instance, Restart::Fresh);
         locked.slot = Slot::Loading;
     }
     locked.retry = None;
@@ -1754,9 +1756,14 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
                 outdated,
                 ..
             } = &mut *locked;
-            let swapped_in = prepared.and_then(|fresh| swapped(slot, Box::new(fresh), &alive));
+            let swapped_in = prepared.and_then(|(fresh, reopen)| {
+                swapped(slot, Box::new(fresh), &alive).map(|fresh| (fresh, reopen))
+            });
             match swapped_in {
-                Ok(mut fresh) => {
+                Ok((mut fresh, reopen)) => {
+                    if reopen && let Some(network) = asked_of.on.get() {
+                        reopen_place(&network, program, *instance, Restart::Fresh);
+                    }
                     fresh.placed_in(*instance);
                     fresh.installed_generation = Some(generation);
                     fresh.report_display_truncation();
@@ -1829,7 +1836,10 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
             left = super::left::found(&on, program, instance, &session).await;
         }
         let state = left.as_ref().map(|left| left.state.clone());
-        fresh.started_from(state, &shown, &mut timing).await
+        fresh
+            .started_from(state, &shown, &mut timing)
+            .await
+            .map(|(fresh, _)| fresh)
     };
     let moved_on = |seat: &Mounted| seat.generation != generation;
     let Some(started) = unless(&mounted, moved_on, start).await else {

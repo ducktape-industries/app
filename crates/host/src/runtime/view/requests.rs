@@ -539,6 +539,11 @@ impl View {
         let mut events = std::mem::take(&mut self.pending);
         self.laying.tick_begins();
         events.retain(|event| event.level() <= level);
+        self.hears_place = self.place_response.take().is_some_and(|response| {
+            events
+                .iter()
+                .any(|event| matches!(event, wire::Event::Response { id, .. } if *id == response))
+        });
         if self.drawn != self.drawn_sent && level >= wire::DRAWN_LEVEL {
             self.drawn_sent = self.drawn;
             events.insert(0, wire::Event::Drawn { drawn: self.drawn });
@@ -576,8 +581,15 @@ impl View {
         let key = self.perf_key();
         self.tick_ended();
         self.laying.tick_landed();
+        let heard_place = std::mem::take(&mut self.hears_place);
         let answer = match landed {
-            Landed::Frame(frame) => Ok(frame),
+            Landed::Frame(frame) => {
+                // The guest answered that turn even if the host cannot draw its frame.
+                if heard_place && let Some(network) = self.connection.on.get() {
+                    crate::runtime::seat_heard(&network, self.program, self.instance);
+                }
+                Ok(frame)
+            }
             Landed::Fault(fault) => {
                 self.past_memory |= fault == Fault::Memory;
                 Err(ViewFault::from(fault.to_string()))

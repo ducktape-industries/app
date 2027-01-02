@@ -3689,15 +3689,12 @@ impl Sent {
         program: &'static str,
     ) -> Self {
         crate::contract::testing::revives_for_test(true);
-        let hears = |frame: wire::Frame| wire::Frame {
-            requests: vec![wire::Request {
-                id: 1,
-                kind: "host.route".into(),
-                payload: wire::encode(&()),
-            }],
-            ..frame
-        };
-        let frames = [hears(keyed("home")), keyed("room"), hears(keyed("again"))];
+        use super::first_frame_tests::hearing_routes;
+        let frames = [
+            hearing_routes(keyed("home")),
+            keyed("room"),
+            hearing_routes(keyed("again")),
+        ];
         let pump = answers_in_order(network, program, &frames);
         crate::runtime::declare_for_test(network, program, &[wire::methods::Capability::Host]);
         let (seat, _, mut native) = open(network, cx, program, false);
@@ -3718,6 +3715,11 @@ impl Sent {
 
     /// The page dies, and a new one takes the view up: the places it was told to go to since.
     fn dies_and_hears(mut self) -> Vec<String> {
+        self.dies_and_is_taken_up();
+        self.heard()
+    }
+
+    fn dies_and_is_taken_up(&mut self) {
         let dead = drawn_view(&self.mounted);
         assert_eq!(self.pump.die(), 1);
         self.native.run_until_parked();
@@ -3726,7 +3728,6 @@ impl Sent {
         }
         crate::contract::testing::revives_for_test(false);
         assert!(!Arc::ptr_eq(&drawn_view(&self.mounted), &dead));
-        self.heard()
     }
 
     /// The places the view that is drawn was told to go to.
@@ -3820,9 +3821,33 @@ fn a_newer_link_told_to_the_view_taken_up_is_owed_as_the_first_was(cx: &mut Test
 #[gpui_kit::test]
 fn a_place_that_two_views_died_at_is_not_told_a_third(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
-    let mut sent = Sent::off(&network, cx, "sent-to-its-death");
+    use super::first_frame_tests::{frames_wat, give_wat, hearing_routes, press_retry};
+    const PROGRAM: &str = "sent-to-its-death";
+    let mut sent = Sent::off(&network, cx, PROGRAM);
     sent.dies_and_goes_again();
-    assert_eq!(sent.dies_and_hears(), [""; 0]);
+    sent.dies_and_is_taken_up();
+    assert!(sent.heard().is_empty());
+
+    // The third instance finds another page before a later stop. Try again
+    // must not inherit the delivery the first two instances died hearing.
+    let instance = sent.seat.read_with(&sent.native, |seat, _| seat.instance());
+    {
+        let mut mounted = lock(&sent.mounted);
+        let Slot::Ready(view) = &mut mounted.slot else {
+            panic!("the third instance was not seated");
+        };
+        view.shows("room/elsewhere".into());
+    }
+    give_wat(
+        &network,
+        PROGRAM,
+        &frames_wat(&[hearing_routes(keyed("home"))]),
+    );
+    crate::runtime::fault_for_test(&network, PROGRAM, instance);
+    sent.native.run_until_parked();
+    draw_now(&mut sent.native);
+    press_retry(&mut sent.native);
+    assert_eq!(sent.heard(), ["room/elsewhere"]);
 }
 
 #[gpui_kit::test]
@@ -4550,15 +4575,23 @@ fn a_view_starts_again_where_it_was_once_somebody_reads_there(cx: &mut TestAppCo
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let instance = seat.read_with(&native, |seat, _| seat.instance());
     let on = network.connection.lock().unwrap().clone();
-    let mut goes_to = |showed: &str, asked: Option<&str>| {
+    let mut goes_to = |showed: &str, handed: Option<&str>, asked: Option<&str>| {
         network.set_reader_to_come(false);
         nudge(&seat, session("aa"), &mut native);
         draw_now(&mut native);
         let _closed = holding_a_socket(&seat, &native);
+        if let Some(handed) = handed {
+            crate::runtime::route_to(&network, PROGRAM, instance, handed.to_owned());
+        }
         match &mut mounted_of(&seat, &native).lock().unwrap().slot {
             Slot::Ready(view) => {
                 view.connection = on.clone();
-                view.showing = Some(showed.to_owned());
+                view.shows(showed.to_owned());
+                if handed.is_some() {
+                    view.subscribers.add(Topic::Route, 321);
+                    view.sync_route();
+                    assert!(!crate::runtime::is_sent(&network, PROGRAM, instance));
+                }
             }
             _ => panic!("not seated"),
         }
@@ -4576,13 +4609,20 @@ fn a_view_starts_again_where_it_was_once_somebody_reads_there(cx: &mut TestAppCo
         );
         crate::runtime::take_route(&network, PROGRAM, instance)
     };
-    assert_eq!(goes_to("general", None).as_deref(), Some("general"));
     assert_eq!(
-        goes_to("general", Some("fix")).as_deref(),
+        goes_to("general", Some("call/1"), None).as_deref(),
+        Some("general")
+    );
+    assert_eq!(
+        goes_to("general", Some("call/1"), Some("fix")).as_deref(),
         Some("fix"),
         "a link pressed since went unread"
     );
-    assert_eq!(goes_to("", None), None, "a view at its own first page");
+    assert_eq!(
+        goes_to("", Some("call/1"), None),
+        None,
+        "a view at its own first page"
+    );
 }
 
 #[gpui_kit::test]

@@ -1091,6 +1091,16 @@ app that ends, and a phone's app behind another, do cut what is under way, and t
 reads that off its state when it starts again. So does the end of a network this app
 does not keep, whose seats go with its last window (`Nets::drop_unheld`).
 
+A pane's place (`SeatPlace`) belongs to its seat, not to the view instance drawing it,
+and follows the seat when its program is renamed. Only `host.showing` names the page.
+After the turn that hears a destination answers, the host forgets the delivery: a route
+that performs an act without naming a page does not change where the pane stands.
+**Try again** and a replacement that starts clean replay a destination whose turn did
+not answer, or else reopen the named page. A key change reopens the named page, never
+an unfinished delivery from the old instance. A newer unread link or history return
+wins. Closing the pane forgets its place. Taking up a dead runner's snapshot ends its
+old delivery. Only the kept state decides whether the destination is owed one resend.
+
 What a widget command asks is done with the frame it came with, before that frame is
 drawn, where nothing of the draw is needed for it (`ViewTree::is_done_before_the_draw`,
 `Seat::run_commands_before_the_draw`): the keys given to a field, to a named container or by

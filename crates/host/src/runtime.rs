@@ -353,64 +353,117 @@ pub enum Destination {
     Return(Vec<u8>, crate::history::Stood),
 }
 
-/// What waits for a seat until its view asks for it: a link may name a seat before it is made.
+/// A pane's place belongs to the seat, not the instance that draws it. A link
+/// can also name a seat before it is made.
 #[derive(Default)]
-struct Waiting {
-    /// The place a link or a return asked of it: a newer one replaces an older one not read yet.
-    destination: Option<Destination>,
-    /// The view it was handed to died before it kept anything of it ([`sent_again`]).
-    again: bool,
+struct SeatPlace {
+    /// Only the view can say what page it shows. A route can also be an act.
+    named: Option<String>,
+    /// The delivery awaiting the answer to the tick that heard it.
+    handed: Option<Destination>,
+    pending: Option<Delivery>,
 }
 
-impl Waiting {
-    fn to(destination: Destination) -> Self {
-        Waiting {
-            destination: Some(destination),
-            again: false,
-        }
-    }
+struct Delivery {
+    destination: Destination,
+    how: DeliveryKind,
+}
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeliveryKind {
+    Requested,
+    Reopened,
+    Resent,
+}
+
+#[derive(Clone, Copy)]
+enum Restart {
+    Fresh,
+    Rekey,
+}
+
+impl SeatPlace {
     fn route(&self) -> Option<&String> {
-        match &self.destination {
-            Some(Destination::Route(route)) => Some(route),
-            Some(Destination::Return(..)) | None => None,
+        match &self.pending.as_ref()?.destination {
+            Destination::Route(route) => Some(route),
+            Destination::Return(..) => None,
         }
     }
 }
 
-type SeatsWaiting = Mutex<std::collections::BTreeMap<(&'static str, u64), Waiting>>;
+type SeatPlaces = Mutex<std::collections::BTreeMap<(&'static str, u64), SeatPlace>>;
 
 /// Hold `route` for seat `instance` of `program` until its view asks, and
 /// wake that seat if it is open: its view reads the route in its next
 /// turn, and no other seat of the program hears of it.
 pub fn route_to(network: &Network, program: &'static str, instance: u64, route: String) {
     tracing::info!(target: "ducktape::app", program, instance, %route, "a link's route waits for its seat");
-    let route = Destination::Route(route);
-    hold_for_seat(network, program, instance, |waiting| {
-        *waiting = Waiting::to(route)
+    hold_for_seat(network, program, instance, Destination::Route(route));
+}
+
+fn seat_opened(network: &Network, program: &'static str, instance: u64) {
+    network.roster.with_current(program, |program| {
+        lock(&network.places)
+            .entry((intern(program), instance))
+            .or_default();
     });
 }
 
-fn starts_again_at(network: &Network, program: &'static str, instance: u64, showed: String) {
-    hold_for_seat(network, program, instance, |waiting| {
-        if waiting.destination.is_none() {
-            *waiting = Waiting::to(Destination::Route(showed));
+/// The empty route means the view's own first page, which needs no instruction to open it.
+fn seat_shows(network: &Network, program: &'static str, instance: u64, route: &str) {
+    of_place(network, program, instance, |place| {
+        place.named = (!route.is_empty()).then(|| route.to_owned());
+    });
+}
+
+fn seat_heard(network: &Network, program: &'static str, instance: u64) {
+    of_place(network, program, instance, |place| place.handed = None);
+}
+
+/// An instance is starting over without its old state. Only a new, unread
+/// request crosses a key change beside the named page. The caller already
+/// owns the seat and wakes it, so this takes no registry or seat lock.
+fn reopen_place(network: &Network, program: &'static str, instance: u64, restart: Restart) {
+    of_place(network, program, instance, |place| {
+        let handed = place.handed.take();
+        let unfinished = match restart {
+            Restart::Fresh => handed,
+            Restart::Rekey => {
+                place.pending = place
+                    .pending
+                    .take()
+                    .filter(|delivery| delivery.how == DeliveryKind::Requested);
+                None
+            }
+        };
+        if place.pending.is_none() {
+            place.pending = unfinished
+                .or_else(|| place.named.clone().map(Destination::Route))
+                .map(|destination| Delivery {
+                    destination,
+                    how: DeliveryKind::Reopened,
+                });
         }
     });
 }
 
-/// `destination` waits for its seat once more, since the view it was handed to died before it kept anything of it.
-/// A newer one stands. Called with the seat's lock held, by the step that goes on to turn it: it wakes nobody.
-fn sent_again(network: &Network, program: &'static str, instance: u64, destination: Destination) {
-    let program = current_id(network, program);
-    let mut waiting = lock(&network.waiting);
-    let waiting = waiting.entry((program, instance)).or_default();
-    if waiting.destination.is_none() {
-        *waiting = Waiting {
-            again: true,
-            ..Waiting::to(destination)
-        };
-    }
+/// The dead runner's delivery ends here. Only its kept state can owe a
+/// resend; a newer unread destination still wins over that resend.
+fn take_up_place(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    owed: Option<Destination>,
+) {
+    of_place(network, program, instance, |place| {
+        place.handed = None;
+        if let Some(destination) = owed {
+            place.pending.get_or_insert(Delivery {
+                destination,
+                how: DeliveryKind::Resent,
+            });
+        }
+    });
 }
 
 pub fn return_to(
@@ -420,91 +473,130 @@ pub fn return_to(
     place: Vec<u8>,
     stood: crate::history::Stood,
 ) {
-    let place = Destination::Return(place, stood);
-    hold_for_seat(network, program, instance, |waiting| {
-        *waiting = Waiting::to(place)
-    });
+    hold_for_seat(
+        network,
+        program,
+        instance,
+        Destination::Return(place, stood),
+    );
 }
 
 fn hold_for_seat(
     network: &Network,
     program: &'static str,
     instance: u64,
-    put: impl FnOnce(&mut Waiting),
+    destination: Destination,
 ) {
+    network.roster.with_current(program, |program| {
+        lock(&network.places)
+            .entry((intern(program), instance))
+            .or_default()
+            .pending = Some(Delivery {
+            destination,
+            how: DeliveryKind::Requested,
+        });
+    });
+    // Resolve again with the registry held: the roster may have just renamed it.
+    let registry = lock(&network.seats);
     let program = current_id(network, program);
-    put(lock(&network.waiting)
-        .entry((program, instance))
-        .or_default());
-    // registry, then seat: the order `retry` takes them in
-    if let Some(seat) = lock(&network.seats).get(&(program, instance)) {
+    if let Some(seat) = registry.get(&(program, instance)) {
         lock(seat).wake.send_replace(());
     }
 }
 
-/// `read` of what waits for seat `instance` of `program`; `None` when nothing does.
-fn of_waiting<T>(
+fn of_place<T>(
     network: &Network,
     program: &'static str,
     instance: u64,
-    read: impl FnOnce(&mut Waiting) -> Option<T>,
+    read: impl FnOnce(&mut SeatPlace) -> T,
 ) -> Option<T> {
-    let program = current_id(network, program);
-    let mut waiting = lock(&network.waiting);
-    waiting.get_mut(&(program, instance)).and_then(read)
+    network.roster.with_current(program, |program| {
+        lock(&network.places)
+            .get_mut(&(intern(program), instance))
+            .map(read)
+    })
 }
 
 /// The route waiting for seat `instance` of `program`, handed out once.
 pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Option<String> {
-    of_waiting(network, program, instance, |waiting| {
-        let route = waiting.route().cloned()?;
-        waiting.destination = None;
+    of_place(network, program, instance, |place| {
+        let route = place.route().cloned()?;
+        place.pending = None;
         Some(route)
     })
+    .flatten()
 }
 
 /// Whether a place waits for the view of seat `instance` of `program` to go to it.
 fn is_sent(network: &Network, program: &'static str, instance: u64) -> bool {
-    let destination = |waiting: &mut Waiting| waiting.destination.as_ref().map(|_| ());
-    of_waiting(network, program, instance, destination).is_some()
+    of_place(network, program, instance, |place| place.pending.is_some()).unwrap_or(false)
 }
 
 fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Option<String> {
-    of_waiting(network, program, instance, |waiting| {
-        waiting.route().cloned()
-    })
+    of_place(network, program, instance, |place| place.route().cloned()).flatten()
 }
 
 fn return_waits(network: &Network, program: &'static str, instance: u64) -> bool {
-    let position = |waiting: &mut Waiting| match &waiting.destination {
-        Some(Destination::Return(..)) => Some(()),
-        Some(Destination::Route(_)) | None => None,
-    };
-    of_waiting(network, program, instance, position).is_some()
+    of_place(network, program, instance, |place| {
+        matches!(
+            &place.pending,
+            Some(Delivery {
+                destination: Destination::Return(..),
+                ..
+            })
+        )
+    })
+    .unwrap_or(false)
 }
 
-/// The place waiting for the view of seat `instance` of `program` and the subscription that hears it, handed out
-/// once; and whether it is sent there again.
+/// Hand the pending destination to its subscriber. It can be needed by a
+/// fresh instance until the turn that heard it answers, but it is not a place.
 fn take_destination(
     network: &Network,
     program: &'static str,
     instance: u64,
     subscribers: &view::Subscribers,
 ) -> Option<(u64, Destination, bool)> {
-    of_waiting(network, program, instance, |waiting| {
-        let topic = match waiting.destination.as_ref()? {
+    of_place(network, program, instance, |place| {
+        let topic = match &place.pending.as_ref()?.destination {
             Destination::Route(_) => Topic::Route,
             Destination::Return(..) => Topic::Return,
         };
         let id = subscribers.first(topic)?;
-        Some((id, waiting.destination.take()?, waiting.again))
+        let Delivery { destination, how } = place.pending.take()?;
+        place.handed = Some(destination.clone());
+        Some((id, destination, how == DeliveryKind::Resent))
     })
+    .flatten()
 }
 
-/// Seat `instance` of `program` went: what still waited for it goes with it.
+/// Seat `instance` of `program` went: its place and anything waiting for it go with it.
 fn seat_gone(network: &Network, program: &'static str, instance: u64) {
-    let program = current_id(network, program);
-    lock(&network.waiting).remove(&(program, instance));
+    network.roster.with_current(program, |program| {
+        lock(&network.places).remove(&(intern(program), instance));
+    });
+}
+
+/// The roster holds the name bindings while moving the seats' places and
+/// publishing the new names. Links waiting before mount follow as well.
+fn rename_places(places: &SeatPlaces, renames: &[(String, String)]) {
+    let mut places = lock(places);
+    for (from, to) in renames.iter().rev() {
+        let (from, to) = (intern(from), intern(to));
+        let keys: Vec<_> = places
+            .range((from, 0)..=(from, u64::MAX))
+            .map(|(&key, _)| key)
+            .collect();
+        for key in keys {
+            let Some(mut old) = places.remove(&key) else {
+                continue;
+            };
+            if let Some(new) = places.remove(&(to, key.1)) {
+                old.pending = new.pending.or(old.pending);
+            }
+            places.insert((to, key.1), old);
+        }
+    }
 }
 
 /// The ids of a node and of its identified ancestors, root first: the key

@@ -375,8 +375,7 @@ pub(super) fn answer(
         },
         (Capability::Host, "showing") => match wire::decode_asked::<String>(payload) {
             Ok(route) => {
-                view.intents.push(Intent::Showing(route.clone()));
-                view.showing = Some(route);
+                view.shows(route);
                 view.done(id);
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),

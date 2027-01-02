@@ -411,6 +411,9 @@ pub(super) struct View {
     pub before: bool,
     pub before_change: Option<bool>,
     pub handed: Option<crate::runtime::Destination>,
+    /// Subscription response queued for the next tick, not the redraw's history notification.
+    place_response: Option<u64>,
+    hears_place: bool,
     pub debug_mode: tokio::sync::watch::Receiver<bool>,
     pub(crate) haptics: crate::haptics::Heard,
     /// The view's `perf.record` subscriptions, each holding the perf counters on.

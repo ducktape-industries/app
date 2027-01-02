@@ -247,7 +247,7 @@ pub struct Network {
     pub(super) roster: Roster,
     pub(super) faces: Faces,
     pub(super) seats: Registry,
-    pub(super) waiting: super::SeatsWaiting,
+    pub(super) places: super::SeatPlaces,
     chain: OnceLock<String>,
     guest: Mutex<Option<Guest>>,
     reads: RosterReads,
@@ -317,7 +317,7 @@ impl Network {
             roster,
             faces: Default::default(),
             seats: Registry::default(),
-            waiting: Default::default(),
+            places: Default::default(),
             chain: OnceLock::new(),
             guest: Mutex::new(None),
             reads: RosterReads::default(),
@@ -1283,11 +1283,14 @@ impl Roster {
 
     /// The id `program` goes by now, after a rename: what a person has of it follows it there.
     pub fn current(&self, program: &str) -> String {
-        self.bound()
-            .renames
-            .iter()
-            .find(|(from, _)| from == program)
-            .map_or_else(|| program.to_owned(), |(_, to)| to.clone())
+        self.with_current(program, str::to_owned)
+    }
+
+    /// Use the name while the roster still binds it: for places that move with an alias.
+    pub(super) fn with_current<T>(&self, program: &str, read: impl FnOnce(&str) -> T) -> T {
+        let bound = self.bound();
+        let current = bound.renames.iter().find(|(from, _)| from == program);
+        read(current.map_or(program, |(_, to)| to.as_str()))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2202,21 +2205,25 @@ fn list(
         return None;
     }
     let (first_listing, said) = (!roster.was_read(), roster.list());
+    let on = asked_of.on.get();
+    let mut registry = lock(registry);
     let mut bound = roster.bound();
     let mut roles_moved = false;
     if let Some(roles) = roles {
         bound.asked_of = due.map(|_| asked_of.rev);
         roles_moved = bound.roles.replace(roles.clone()) != Some(roles);
     }
-    if let Some(renames) = renames {
-        let moved = bound.renames != renames;
-        if moved {
-            super::notify::carry_permissions(&asked_of.chain, &renames);
+    let renamed = renames.filter(|renames| *renames != bound.renames);
+    if let Some(renames) = &renamed {
+        if let Some(network) = &on {
+            super::rename_places(&network.places, renames);
         }
-        bound.renames = renames;
+        bound.renames.clone_from(renames);
     }
     drop(bound);
-    let mut registry = lock(registry);
+    if let Some(renames) = renamed {
+        super::notify::carry_permissions(&asked_of.chain, &renames);
+    }
     let names: Vec<&'static str> = programs.iter().map(|p| intern(&p.name)).collect();
     for renamed in registry
         .keys()
@@ -2228,7 +2235,6 @@ fn list(
             registry.insert((intern(&roster.current(renamed.0)), renamed.1), seat);
         }
     }
-    let on = asked_of.on.get();
     let given = |program: &str| {
         let network = on.as_ref();
         network.is_some_and(|network| network.given(program).is_some())
@@ -2317,6 +2323,18 @@ fn list(
     }
     loads.sort_by_key(|load| names.iter().position(|name| *name == load.program));
     Some(loads)
+}
+
+#[cfg(test)]
+pub(super) fn rename_for_test(network: &Network, from: &str, to: &str) {
+    let asked_of = lock(&network.connection).clone();
+    let answered = Answered {
+        programs: Vec::new(),
+        roles: None,
+        renames: Some(vec![(from.to_owned(), to.to_owned())]),
+        due: None,
+    };
+    assert!(list(&asked_of, &network.roster, &network.seats, answered).is_some());
 }
 
 /// What a link names, as far as the app can tell without the chain in

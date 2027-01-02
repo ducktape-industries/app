@@ -9,6 +9,7 @@ use view_wire::methods::Method as _;
 /// Where a replacement's state comes from: in hand (or none), or asked of the drawn view.
 enum Handover {
     Has(Option<Vec<u8>>),
+    Kept(Option<Vec<u8>>),
     Asked(async_channel::Receiver<Landed>),
 }
 
@@ -403,7 +404,7 @@ impl View {
         generation: u64,
         shown: &str,
         timing: &mut LoadTiming,
-    ) -> Option<Result<Self, Failure>> {
+    ) -> Option<Result<(Self, bool), Failure>> {
         let handed_over = async {
             let (asked, ambient, connection, instance) = {
                 let mut locked = lock(mounted);
@@ -413,8 +414,9 @@ impl View {
                 let asked = old.handover(&code.hash);
                 (asked, old.ambient(), connection, instance)
             };
-            let state = match asked {
-                Handover::Has(state) => state,
+            let (state, kept) = match asked {
+                Handover::Has(state) => (state, false),
+                Handover::Kept(state) => (state, true),
                 Handover::Asked(landing) => {
                     let taken = Instant::now();
                     let landed = next(&landing).await;
@@ -423,15 +425,18 @@ impl View {
                     match landed {
                         death @ Landed::Fault(Fault::Runner(_)) => {
                             old.parked = Some(death);
-                            old.last_kept()
+                            (old.last_kept(), true)
                         }
-                        landed => old.handed_over(landed, instance, &code.hash, taken, timing),
+                        landed => (
+                            old.handed_over(landed, instance, &code.hash, taken, timing),
+                            false,
+                        ),
                     }
                 }
             };
-            Ok((state, ambient, connection, instance))
+            Ok((state, kept, ambient, connection, instance))
         };
-        let (state, ambient, connection, instance) = match handed_over.await {
+        let (state, kept, ambient, connection, instance) = match handed_over.await {
             Ok(handed_over) => handed_over,
             Err(failure) => return Some(Err(failure)),
         };
@@ -439,7 +444,10 @@ impl View {
         let fresh = async {
             let fresh =
                 Self::seated_from(program, instance, code, shown, &connection, timing).await?;
-            Self::prepared(fresh, (state, ambient), shown, timing).await
+            let (fresh, carried) = Self::prepared(fresh, (state, ambient), shown, timing).await?;
+            // The runner-death path already resends what the snapshot lacks,
+            // at most once. Only an ordinary replacement starting clean must reopen.
+            Ok((fresh, !carried && !kept))
         };
         crate::runtime::seat::unless(mounted, is_let_go, fresh).await
     }
@@ -453,17 +461,17 @@ impl View {
             (dead.sibling(&shown), dead.last_kept(), dead.ambient())
         };
         let fresh = sibling.await.map_err(Failure::Refused)?;
-        Self::prepared(fresh, (state, ambient), &shown, &mut LoadTiming::default()).await
+        Self::prepared(fresh, (state, ambient), &shown, &mut LoadTiming::default())
+            .await
+            .map(|(fresh, _)| fresh)
     }
 
     /// The state last kept of this view, for the instance that goes on from it. Where this one was sent since
     /// waits for its seat again, or that instance would stand at the place the person was taken away from.
     fn last_kept(&mut self) -> Option<Vec<u8>> {
         let kept = self.kept.as_mut()?;
-        if let Some(network) = self.connection.on.get()
-            && let Some(destination) = kept.owes()
-        {
-            crate::runtime::sent_again(&network, self.program, self.instance, destination);
+        if let Some(network) = self.connection.on.get() {
+            crate::runtime::take_up_place(&network, self.program, self.instance, kept.owes());
         }
         kept.snapshot.clone()
     }
@@ -599,7 +607,7 @@ impl View {
 
     fn handover(&mut self, to: &[u8; 32]) -> Handover {
         if self.parked.is_some() {
-            return Handover::Has(self.last_kept());
+            return Handover::Kept(self.last_kept());
         }
         if self.ticks == 0 {
             return Handover::Has(self.from.as_ref().map(|left| left.state.clone()));
@@ -662,8 +670,8 @@ impl View {
         (state, ambient): (Option<Vec<u8>>, Ambient),
         shown: &str,
         timing: &mut LoadTiming,
-    ) -> Result<Self, Failure> {
-        let mut fresh = fresh.started_from(state, shown, timing).await?;
+    ) -> Result<(Self, bool), Failure> {
+        let (mut fresh, carried) = fresh.started_from(state, shown, timing).await?;
         let session = fresh.seed(ambient);
         let framed = Instant::now();
         let frame = fresh.first_frame(&session, shown).await;
@@ -675,7 +683,7 @@ impl View {
             first_frame.as_micros() as u64,
         );
         frame.map_err(|reason| fresh.failure(reason))?;
-        Ok(fresh)
+        Ok((fresh, carried))
     }
 
     pub async fn started_from(
@@ -683,7 +691,7 @@ impl View {
         state: Option<Vec<u8>>,
         shown: &str,
         timing: &mut LoadTiming,
-    ) -> Result<Self, Failure> {
+    ) -> Result<(Self, bool), Failure> {
         let mut fresh = self;
         let carried = match state {
             Some(state) => {
@@ -728,7 +736,7 @@ impl View {
         if !carried {
             fresh.timed_inited(shown, timing).await?;
         }
-        Ok(fresh)
+        Ok((fresh, carried))
     }
 
     /// A new instance of this one's code, named and manifested as `load` made this
@@ -809,6 +817,8 @@ impl View {
             before: _,
             before_change: _,
             handed: _,
+            place_response: _,
+            hears_place: _,
             debug_mode: _,
             haptics: _,
             record_holds: _,
@@ -995,7 +1005,10 @@ impl View {
             );
             !comes_by_itself
         };
-        !self.answers_no_more() && self.pending.iter().any(is_input)
+        // A destination arrives as a subscription response, but is input from
+        // the person. A healthy swap cannot snapshot it before its turn lands.
+        !self.answers_no_more()
+            && (self.place_response.is_some() || self.pending.iter().any(is_input))
     }
 
     pub fn has_an_act_only_it_can_answer(&self) -> bool {
@@ -1421,6 +1434,8 @@ impl View {
             before: false,
             before_change: None,
             handed: None,
+            place_response: None,
+            hears_place: false,
             debug_mode: kernel::debug(),
             haptics: crate::haptics::heard(),
             record_holds: Vec::new(),
@@ -1563,7 +1578,16 @@ impl View {
             kept.sent((!again).then(|| destination.clone()));
         }
         self.handed = Some(destination);
+        self.place_response = Some(id);
         self.stream_item(id, payload);
+    }
+
+    pub fn shows(&mut self, route: String) {
+        if let Some(network) = self.connection.on.get() {
+            super::super::seat_shows(&network, self.program, self.instance, &route);
+        }
+        self.intents.push(Intent::Showing(route.clone()));
+        self.showing = Some(route);
     }
 
     /// A route the view has still to hear: it waits for this seat, or for the next tick.

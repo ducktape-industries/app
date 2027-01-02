@@ -1524,15 +1524,20 @@ impl Seat {
         if self.props.as_ref() == Some(&props) {
             return false;
         }
-        let showed = lock(&self.mounted)
-            .showed()
-            .filter(|_| self.pane == Pane::Open);
-        let starts_again = lock(&self.mounted).rekey(&props);
-        if starts_again {
-            if let Some(showed) = showed {
-                let (program, instance) = (self.program(), self.instance);
-                crate::runtime::starts_again_at(&self.network, program, instance, showed);
+        let starts_again = {
+            let mut mounted = lock(&self.mounted);
+            let starts_again = mounted.rekey(&props);
+            if starts_again && self.pane == Pane::Open {
+                crate::runtime::reopen_place(
+                    &self.network,
+                    self.program(),
+                    self.instance,
+                    crate::runtime::Restart::Rekey,
+                );
             }
+            starts_again
+        };
+        if starts_again {
             self.in_flight = None;
             self._landing = None;
             self.keys_wait = Default::default();
