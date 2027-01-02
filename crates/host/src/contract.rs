@@ -2450,15 +2450,15 @@ pub mod testing {
     impl Videos for TestVideos {
         fn open(
             &self,
-            name: &str,
-            bytes: Arc<dyn ducktape_av::MovieBytes>,
+            _: &str,
+            _: Arc<dyn ducktape_av::MovieBytes>,
             paused: bool,
             fit: gpui_kit::ObjectFit,
             cx: &mut gpui_kit::App,
         ) -> gpui_kit::Entity<ducktape_av::Movie> {
             use gpui_kit::AppContext as _;
             TEST_VIDEOS.set(TEST_VIDEOS.get().map(|opened| opened + 1));
-            cx.new(|cx| ducktape_av::Movie::new(bytes, name, paused, fit, cx))
+            cx.new(|_| ducktape_av::Movie::unopened(paused, fit))
         }
     }
 

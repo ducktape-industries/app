@@ -153,6 +153,15 @@ impl Movie {
             }
         });
         Self {
+            _opening,
+            ..Self::unopened(paused, fit)
+        }
+    }
+
+    /// A film nothing opens: none of it is read and no player runs. [`Movie::new`] starts from it, and a test of
+    /// what holds films takes it as it is, since a player's own threads wake the test's scheduler whenever they like.
+    pub fn unopened(paused: bool, fit: ObjectFit) -> Self {
+        Self {
             player: None,
             shown: None,
             fit,
@@ -163,7 +172,7 @@ impl Movie {
             sound: None,
             told: Watched::default(),
             sent_to: None,
-            _opening,
+            _opening: Task::ready(()),
             _heard: None,
         }
     }
