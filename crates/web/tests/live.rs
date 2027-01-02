@@ -40,8 +40,8 @@ const SIGNED_IN: &str = "<!doctype html><meta charset=utf-8><title>signing in</t
 const LEAVING: &str = "<!doctype html><meta charset=utf-8><title>leaving</title><p>leaving</p><script>location.href = 'duck://duckpond-live/files/live/landing.html';</script>";
 const LEFT_FROM_POPUP: &str = "duck://duckpond-live/files/live/landing.html";
 const CLIPBOARD: &str = "<!doctype html><meta charset=utf-8><title>loading</title><input value=j988-copied style=\"position: fixed; inset: 0\"><script>const field = document.querySelector('input'); addEventListener('copy', () => { document.title = 'copied'; }); field.addEventListener('input', () => { document.title = 'pasted:' + field.value; }); new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });</script>";
-const ASKING: &str = "<!doctype html><meta charset=utf-8><title>loading</title><p>asking</p><script>navigator.permissions.query({ name: 'geolocation' }).then(async (status) => { const say = () => { document.title = 'geolocation:' + status.state; }; status.onchange = say; for (let asked = 0; asked < 3; asked += 1) { await new Promise((heard) => navigator.geolocation.getCurrentPosition(heard, heard)); } say(); });</script>";
-const DOCUMENT_ASKS: &str = "<!doctype html><meta charset=utf-8><title>loading</title><body><script>const ask = (from) => new Promise((said) => from.navigator.geolocation.getCurrentPosition(() => said('yes'), (error) => said(error.code === 1 ? 'no' : 'yes'))).catch(() => 'no'); const done = (what) => { document.title = 'done:' + what; };</script>";
+const ASKING: &str = "<!doctype html><meta charset=utf-8><title>loading</title><p>asking</p><script>navigator.permissions.query({ name: 'notifications' }).then(async (status) => { const where = await new Promise((heard) => navigator.geolocation.getCurrentPosition(() => heard('given'), (error) => heard('error ' + error.code))); for (let asked = 0; asked < 3; asked += 1) { await Notification.requestPermission(); } document.title = 'asked: location ' + where + ', notifications ' + status.state; });</script>";
+const DOCUMENT_ASKS: &str = "<!doctype html><meta charset=utf-8><title>loading</title><body><script>const ask = (from) => new Promise((said) => said(from.Notification.requestPermission())).then((got) => got === 'granted' ? 'yes' : 'no', () => 'no'); const done = (what) => { document.title = 'done:' + what; };</script>";
 const ASKS: &str = "<script>addEventListener('message', async (event) => done('itself yes, ' + event.data + ', itself again ' + await ask(window))); ask(window).then((said) => { const frame = document.createElement('iframe'); frame.src = 'asks-framed.html'; document.body.append(frame); if (said === 'no') { done('itself no'); } });</script>";
 const ASKS_FRAMED: &str = "<script>Promise.all([ask(window), ask(parent), fetch('asks-moved.html').then((read) => read.status)]).then(([framed, around, read]) => parent.postMessage('framed ' + framed + ', through the page around it ' + around + ', read ' + read, '*'));</script>";
 const ASKS_MOVED: &str = "<script>history.pushState(null, '', 'asks.html'); ask(window).then((said) => done('moved ' + said));</script>";
@@ -1159,12 +1159,15 @@ impl Run {
         let (refused, wished_once) = self.asks_three_times(port, false);
         let (title, wished_again) = self.asks_three_times(port, true);
         let site = [format!("127.0.0.1:{port}")];
-        let is_remembered = (refused == "geolocation:prompt") & (wished_once == site);
-        let is_forgotten = (title == "geolocation:granted") & (wished_again == site);
+        let is_remembered =
+            (refused == "asked: location error 1, notifications prompt") & (wished_once == site);
+        let is_forgotten =
+            (title == "asked: location error 1, notifications granted") & (wished_again == site);
         let missing = (!(is_remembered & is_forgotten)).then(|| {
             format!(
-                "a page that asks three times puts it once and hears one no: {refused} {wished_once:?}; \
-                 the next page of the site is asked for anew: {wished_again:?}"
+                "a page hears no for the location with no question, and one that asks three times for \
+                 notifications puts it once and hears one no: {refused} {wished_once:?}; the next page \
+                 of the site is asked for anew: {wished_again:?}"
             )
         });
         let verdict = Verdict {
@@ -1223,7 +1226,7 @@ impl Run {
         self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
         self.refusal = None;
         self.until(&page, |run| {
-            run.state(&page).title.starts_with("geolocation:") || run.refusal.is_some()
+            run.state(&page).title.starts_with("asked:") || run.refusal.is_some()
         });
         let title = self.state(&page).title;
         self.close(window.into());

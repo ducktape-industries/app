@@ -76,7 +76,7 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
   pressed: a site's sign-in popup hands its answer back to the page. What the popup leaves for
   is told to the owner as the page's own. Any other new window opens in the page that asked for
   it, the popup's own in the popup.
-- What a page wishes to use (camera, microphone, screen, location, notifications and the rest)
+- What a page wishes to use (camera, microphone, screen, notifications and the rest)
   its owner puts to the person (`AsksThePerson`), one at a time: the page draws no question
   itself, since whoever placed the page can draw over it. The ask is withdrawn as the page takes
   it back, goes to another document or closes. Whom a yes is for depends on what the page shows
@@ -95,6 +95,10 @@ takes back, forward, reload, stop, find and zoom. Nothing here knows of views or
   site's prompts end without a yes, and past a few refuses that site for a week and tells nobody:
   that count is taken back as a prompt ends and as a page loads, in a task of its own, since
   Chromium counts only after it told of the end (`takes_back_what_chromium_counted`).
+- Where this computer is, is put to nobody: a page that asks hears a no at once, since a yes
+  would give it nothing (`LOCATION_THE_APP_CANNOT_GIVE` in `asks.rs`). macOS gives an app its
+  place only where the bundle says why it wants it and is signed to ask, and ours does neither; on
+  Linux Chromium asks Google's location service, which wants a key we have none of.
 - A web page's download (never an artifact's) saves to `~/Downloads` (`downloads.rs`), its
   progress drawn over the page's foot, and the file is shown in the file manager (Finder) once
   saved.

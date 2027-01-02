@@ -1,5 +1,5 @@
-//! What a page wishes to use (camera, microphone, screen, location, notifications and the rest CEF
-//! asks for), one at a time for its owner to put to the person: a site's yes is kept in the page's
+//! What a page wishes to use (camera, microphone, screen, notifications and the rest CEF asks
+//! for), one at a time for its owner to put to the person: a site's yes is kept in the page's
 //! profile, a network document's while that document is open, and each no while the page is.
 
 use crate::{Asking, Wish};
@@ -15,6 +15,7 @@ use cef::{
 use ducktape_locale::{InEach, Phrase, Tongue, Words};
 
 const ANSWERS: &str = "site-permissions.json";
+const LOCATION_THE_APP_CANNOT_GIVE: u32 = 256;
 
 /// One thing a page may ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,7 +23,6 @@ pub(crate) enum Kind {
     Camera,
     Microphone,
     Screen,
-    Location,
     Notifications,
     Clipboard,
     /// A permission CEF names by this bit and the app has no word for.
@@ -41,7 +41,6 @@ impl Kind {
             Kind::Camera => "camera".into(),
             Kind::Microphone => "microphone".into(),
             Kind::Screen => "screen".into(),
-            Kind::Location => "location".into(),
             Kind::Notifications => "notifications".into(),
             Kind::Clipboard => "clipboard".into(),
             Kind::Other(bit) => format!("permission-{bit}"),
@@ -53,7 +52,6 @@ impl Kind {
             Kind::Camera => crate::sentences::camera,
             Kind::Microphone => crate::sentences::microphone,
             Kind::Screen => crate::sentences::screen,
-            Kind::Location => crate::sentences::location,
             Kind::Notifications => crate::sentences::notifications,
             Kind::Clipboard => crate::sentences::clipboard,
             Kind::Other(_) => crate::sentences::other_device_features,
@@ -89,15 +87,15 @@ pub(crate) fn of_media(bits: u32) -> Vec<Kind> {
     kinds_of(bits, &named)
 }
 
-pub(crate) fn of_prompt(bits: u32) -> Vec<Kind> {
+fn of_prompt(bits: u32) -> Option<Vec<Kind>> {
     let named = [
         (4, Kind::Camera),
         (16, Kind::Clipboard),
-        (256, Kind::Location),
         (4096, Kind::Microphone),
         (32768, Kind::Notifications),
     ];
-    kinds_of(bits, &named)
+    let can_be_given = bits & LOCATION_THE_APP_CANNOT_GIVE == 0;
+    can_be_given.then(|| kinds_of(bits, &named))
 }
 
 /// How CEF hears the answer. Told `DENY`, Chromium keeps a no in the profile for good, and the app has no page to
@@ -275,6 +273,13 @@ impl<H: Hears> Asks<H> {
         }
     }
 
+    pub(crate) fn prompted(&self, site: String, bits: u32, hears: H) {
+        match of_prompt(bits) {
+            Some(kinds) => self.ask(site, kinds, hears),
+            None => hears.hear(false),
+        }
+    }
+
     pub(crate) fn ask(&self, site: String, kinds: Vec<Kind>, hears: H) {
         if let Some(allowed) = self.decided(&site, &kinds) {
             return hears.hear(allowed);
@@ -375,10 +380,10 @@ mod tests {
         assert_eq!(of_media(3), [Kind::Camera, Kind::Microphone]);
         assert_eq!(of_media(12), [Kind::Screen]);
         assert_eq!(
-            of_prompt(256 | 32768 | 64),
-            [Kind::Location, Kind::Notifications, Kind::Other(64)]
+            of_prompt(32768 | 64),
+            Some(vec![Kind::Notifications, Kind::Other(64)])
         );
-        assert_eq!(of_prompt(0), [UNNAMED], "no bit is no yes");
+        assert_eq!(of_prompt(0), Some(vec![UNNAMED]), "no bit is no yes");
     }
 
     fn unkept() -> Answers {
@@ -456,6 +461,20 @@ mod tests {
         assert!(opened_again.first().is_some(), "refused for good");
     }
 
+    #[test]
+    fn where_this_computer_is_is_refused_with_no_question() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let hears = || Heard(heard.clone());
+        let tab = Asks::new(of_sites()());
+        tab.prompted(SITE.into(), 256, hears());
+        tab.prompted(SITE.into(), 256 | 32768, hears());
+        assert_eq!(tab.first(), None);
+        assert_eq!(*heard.borrow(), [false; 2]);
+        tab.prompted(SITE.into(), 32768, hears());
+        let (_, wish) = tab.first().expect("notifications are put to the person");
+        assert_eq!(wish.uses.said(Tongue::ENGLISH).as_str(), "notifications");
+    }
+
     const NETWORK: &str = "duck://pond/";
     const PLAN: &str = "duck://pond/files/shared/plan.html";
     const OTHER: &str = "duck://pond/files/shared/other.html";
@@ -468,10 +487,10 @@ mod tests {
         let asked_by = |page: &Asks<Heard>| page.first().map(|(_, wish)| wish.asking);
         let of = |address: &str| Some(Asking::Document(address.into()));
         page.loaded(PLAN);
-        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        page.ask(NETWORK.into(), vec![Kind::Microphone], hears());
         assert_eq!(asked_by(&page), of(PLAN));
         answers(&page, Some(true));
-        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        page.ask(NETWORK.into(), vec![Kind::Microphone], hears());
         assert_eq!(*heard.borrow(), [true, true], "asked again and again");
         page.ask(NETWORK.into(), vec![Kind::Screen], hears());
         answers(&page, Some(true));
@@ -479,14 +498,14 @@ mod tests {
         assert_eq!(asked_by(&page), of(PLAN), "a screen is asked each time");
         page.loaded(OTHER);
         assert_eq!(*heard.borrow(), [true, true, true, false]);
-        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        page.ask(NETWORK.into(), vec![Kind::Microphone], hears());
         assert_eq!(asked_by(&page), of(OTHER), "another file's yes");
         page.loaded(PLAN);
-        page.ask(NETWORK.into(), vec![Kind::Location], hears());
+        page.ask(NETWORK.into(), vec![Kind::Microphone], hears());
         assert_eq!(asked_by(&page), of(PLAN), "left and come back to");
         let beside = Asks::new(Yeses::of_the_document());
         beside.loaded(PLAN);
-        beside.ask(NETWORK.into(), vec![Kind::Location], hears());
+        beside.ask(NETWORK.into(), vec![Kind::Microphone], hears());
         assert_eq!(asked_by(&beside), of(PLAN), "open in another place");
     }
 
@@ -530,8 +549,8 @@ mod tests {
             asks: Rc::downgrade(&tab),
             heard: heard.clone(),
         };
-        tab.ask(SITE.into(), vec![Kind::Location], prompt(1));
-        tab.ask(SITE.into(), vec![Kind::Location], prompt(2));
+        tab.ask(SITE.into(), vec![Kind::Camera], prompt(1));
+        tab.ask(SITE.into(), vec![Kind::Camera], prompt(2));
         tab.ask(SITE.into(), vec![Kind::Notifications], prompt(3));
         answers(&tab, Some(true));
         assert_eq!(*heard.borrow(), [true, true]);

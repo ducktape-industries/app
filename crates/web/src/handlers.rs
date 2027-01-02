@@ -949,9 +949,8 @@ wrap_permission_handler! {
                 return 0;
             };
             let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
-            let kinds = crate::asks::of_prompt(requested_permissions);
             let callback = crate::asks::Callback::Prompt(prompt_id, callback.clone());
-            self.shared.asks.ask(site, kinds, callback);
+            self.shared.asks.prompted(site, requested_permissions, callback);
             self.shared.tell();
             1
         }
