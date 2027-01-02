@@ -1911,7 +1911,20 @@ run of the app that ended badly is asked about once, as the next one starts
 choose to show it to. Where the fault lies in what this app's publisher builds, the app itself
 or a program under `PROGRAMS` whose code names its commit, the card also shows the report
 that would go to them, and sends that very text to `REPORTS` once the person presses Send
-under it. A network's own program is only copied, since the publisher could not mend it.
+report over it. A network's own program is only copied, since the publisher could not mend it.
+
+What became of each crash's report is known in one place (`crates/host/src/crash/sendings.rs`),
+which every pane and window asks, so a crash is asked about until it was sent and no longer. Two
+stops are the same crash where the same builds of the app and the program stopped at the same
+place in the same way. A refused drawing goes by its reason alone: its place counts the rows
+above it, so the same fault stands elsewhere in the next list. The device keeps this in
+`sent.json`, beside how a run ended, for the build of the app that runs, so a newer app or
+program is asked about anew. Where the report did not go, it stays on the screen with one button
+that sends it again. Where no answer came it may have arrived all the same, so it then says
+`"again": true`, which the person reads in the text too, and the crash is counted once. One that
+never left, as on a device that is offline, goes as it was. The tabs of a browser share
+`sent.json`: each changes it by its own sending alone, and a press whose text another tab's
+sending has made old shows the new one and sends nothing yet.
 
 That press is the one way out: nothing else in the app asks anything of that address, no setting
 sends by itself, and a report that is closed is gone (`crates/host/src/crash/tests.rs` holds

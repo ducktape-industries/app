@@ -2045,7 +2045,7 @@ fn a_frame_says_why_its_view_stopped_and_stands_still_while_it_is_asked_for_agai
 }
 
 #[gpui_kit::test]
-fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_its_report_is_read_there(
+fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_its_report_is_sent_from_there(
     cx: &mut TestAppContext,
 ) {
     use super::super::standin::Standin;
@@ -2081,23 +2081,22 @@ fn a_view_that_stops_in_its_frame_is_drawn_no_more_and_its_report_is_read_there(
     assert!(offers("view-retry", &mut native));
     assert!(offers("view-report-copy", &mut native));
     assert!(
-        !offers("view-report", &mut native),
+        !offers("view-report-send", &mut native),
         "its code says no commit"
     );
+    let _address = crate::crash::tests::Address::stands(&mut native);
     let asking = child.read_with(&native, |seat, _| seat.asking().cloned().unwrap());
-    asking.update(&mut native, |asking, cx| asking.may_send("{}".into(), cx));
+    asking.update(&mut native, |asking, cx| {
+        let sendings = cx.global::<crate::crash::Road>().sendings.clone();
+        asking.may_send(crate::crash::tests::a_refusal(), sendings, cx);
+    });
     draw_now(&mut native);
-    native.update(|window, cx| window.click("view-report", cx));
-    draw_now(&mut native);
-    assert!(
-        offers("view-report-cancel", &mut native),
-        "the report is read through before it is sent"
-    );
+    assert!(offers("view-report-send", &mut native));
     stand_in(&child, Standin::from(&Slot::Loading), &mut native);
     draw_now(&mut native);
     assert_eq!(retry_drawn(&mut native), reads("Trying again…", Press::Off));
     assert!(
-        offers("view-report-cancel", &mut native),
+        offers("view-report-send", &mut native),
         "a load takes no report away"
     );
 }

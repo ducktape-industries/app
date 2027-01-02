@@ -5,6 +5,7 @@ use super::asking::Closed;
 use super::{Asking, Ended, Left};
 use crate::letters::{Lettered as _, under_this_hand};
 use crate::locale::Tongue;
+use crate::render::Scrolls;
 use design::type_scale::Step;
 use gpui_kit::accesskit::Live;
 use gpui_kit::component::ActiveTheme as _;
@@ -38,7 +39,7 @@ impl LastTime {
     }
 
     fn asks(&mut self, ended: Ended, cx: &mut Context<Self>) {
-        let asking = cx.new(|_| Asking::of_the_run_before(ended.copied, ended.report));
+        let asking = cx.new(|cx| Asking::of_the_run_before(ended.copied, ended.report, cx));
         cx.subscribe(&asking, |this, _, _: &Closed, cx| {
             this.asking = None;
             cx.notify();
@@ -54,15 +55,17 @@ impl LastTime {
     }
 }
 
-/// Where a window has the card: at the end of its foot, inside `edges`.
+/// Where a window has the card: at the end of its foot, inside `edges`, and never taller than what is between them.
 pub fn at_the_foot(card: Entity<LastTime>, edges: Edges<Pixels>) -> gpui_kit::Div {
     div()
         .absolute()
+        .top(edges.top + px(FROM_THE_EDGES))
         .bottom(edges.bottom + px(FROM_THE_EDGES))
         .left(edges.left + px(FROM_THE_EDGES))
         .right(edges.right + px(FROM_THE_EDGES))
         .flex()
         .justify_end()
+        .items_end()
         .child(card)
 }
 
@@ -74,14 +77,17 @@ impl Render for LastTime {
         let says = say!(Tongue::of(cx), something_went_wrong_in_ducktape);
         let title = div()
             .id("last-time-title")
+            .flex_none()
             .set_in(under_this_hand(Step::Body))
             .font_weight(FontWeight::MEDIUM);
-        let title = crate::a11y::live(title, Role::Status, Live::Polite, says.clone()).child(says);
+        let title =
+            crate::a11y::live(title, Role::Status, Live::Polite, says.clone()).child(says.clone());
         div()
             .id("last-time")
             .occlude()
             .w_full()
             .max_w(px(WIDE))
+            .max_h_full()
             .p_4()
             .flex()
             .flex_col()
@@ -93,7 +99,7 @@ impl Render for LastTime {
             .rounded(cx.theme().radius)
             .shadow_lg()
             .child(title)
-            .child(asking)
+            .child(Scrolls::new("last-time-asks", says, div().child(asking)))
             .into_any_element()
     }
 }

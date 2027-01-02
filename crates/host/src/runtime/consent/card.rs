@@ -15,8 +15,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AccessibleAction, App, Bounds, Canvas, ClickEvent, Div, ElementId, Entity, FontWeight,
     InteractiveElement as _, IntoElement, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    ParentElement as _, Pixels, Point, RenderOnce, Role, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, relative, svg,
+    ParentElement as _, Pixels, Point, RenderOnce, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, px, relative, svg,
 };
 use std::rc::Rc;
 
@@ -87,26 +87,6 @@ impl Sizes {
             stacked: crate::session::stacked(letters),
             ..FINGER
         }
-    }
-}
-
-/// What is asked, as tall as its words or as the room left them, its scrollbar over its edge.
-#[derive(IntoElement)]
-struct Said(Stateful<Div>);
-
-impl RenderOnce for Said {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scroll = window.use_keyed_state("consent-scroll", cx, |_, _| ScrollHandle::default());
-        let scroll = scroll.read(cx).clone();
-        let bar = crate::render::bar(&scroll, gpui_base::ScrollbarAxis::Vertical);
-        div()
-            .relative()
-            .flex_grow(1.)
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(self.0.track_scroll(&scroll))
-            .child(bar)
     }
 }
 
@@ -334,12 +314,6 @@ pub fn card(
             .text_color(color(tone))
             .child(crate::a11y::words(id, text))
     };
-    let said_in = crate::a11y::scrolls(
-        div().id("consent-said").overflow_y_scroll(),
-        Role::Group,
-        say!(t, what_is_asked),
-        color(palette.foreground),
-    );
     let head = face(sizes.head, design::weight::STRONG, false)
         .id("consent-head")
         .text_color(color(palette.foreground));
@@ -414,12 +388,10 @@ pub fn card(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(Said(
-            said_in
-                .flex_grow(1.)
-                .min_h_0()
-                .flex()
-                .flex_col()
+        .child(crate::render::Scrolls::new(
+            "consent-said",
+            say!(t, what_is_asked),
+            div()
                 .gap(px(design::spacing::BLOCK as f32))
                 .px(inset)
                 .when(!sizes.spread, |said| said.pt(inset))

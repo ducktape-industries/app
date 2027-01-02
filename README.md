@@ -841,7 +841,7 @@ page offers passkeys at and lets any page read it; `SITE`, whose links phones op
 `/cards/duck.jpg` a pasted link to the web page shows; `INTRODUCER_KEY` and `INTRODUCER_AT`, the
 introducer a network's link is looked up at when it names neither one nor a computer, which should be the one
 networks founded with this app list; `APPLE_TEAM`; `REPORTS`, where a crash report goes once a person
-has read it and pressed Send, or nothing where you take none; and `PROGRAMS`, the namespace your programs
+has read it and pressed Send report, or nothing where you take none; and `PROGRAMS`, the namespace your programs
 stand under (`@<yours>/*`), since a report is offered only for what its publisher can mend.
 `tools/dep-gate.sh` refuses a second copy of any of them. A new release key starts a chain of its
 own, so `crates/updater/release-keys.json` goes back to `[]` with it.

@@ -5,6 +5,7 @@
 use super::*;
 use crate::letters::{Lettered as _, under_this_hand};
 use crate::motion::Wait;
+use crate::render::Scrolls;
 use design::type_scale;
 use ducktape_locale::{Phrase, Tongue, Words};
 use gpui_kit::{AnyElement, App, Div, IntoElement as _, Styled as _, div, px, relative};
@@ -304,7 +305,9 @@ impl Standin {
     /// over its shapes, from the top of the full pane it will take, so
     /// nothing moves when it seats, and a failed one
     /// says what failed and why in the pane's middle, as the design crate's
-    /// empty state does. Try again asks
+    /// empty state does, or in its upper part where its report stands below,
+    /// so that nothing moves as that is sent. However long the error and low
+    /// the pane, it scrolls, so every button is in reach. Try again asks
     /// the seat's view for again (`retry`) and so turns the seat; a failure
     /// that asks again by itself offers none.
     pub fn element(
@@ -350,22 +353,26 @@ impl Standin {
         };
         const RETRY: &str = "view-retry";
         const UNAVAILABLE: &str = "view-unavailable";
-        let reason = div()
-            .id("view-standin")
-            .max_w_full()
-            .max_h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_3();
+        const WHY: &str = "view-why";
+        const STANDIN: &str = "view-standin";
+        /// How much of an error's words is read without a scroll.
+        const LINES: f32 = 6.;
+        let known_as = |part: &str| crate::render::in_view(program, part.to_owned());
+        let words_in = under_this_hand(type_scale::Step::Secondary);
+        let asking = seat.asking().cloned();
+        let (over, widest) = match &asking {
+            Some(_) => (div().flex_basis(relative(0.2)), crate::crash::WIDEST),
+            None => (div().flex_grow(1.), 280.),
+        };
         let why = crate::a11y::live(
             div().id(UNAVAILABLE),
             Role::Alert,
             Live::Assertive,
-            alert_label,
+            alert_label.clone(),
         )
-        .accessibility_id(crate::render::in_view(program, UNAVAILABLE.to_owned()))
-        .max_w_full()
+        .accessibility_id(known_as(UNAVAILABLE))
+        .w_full()
+        .flex_none()
         .flex()
         .flex_col()
         .items_center()
@@ -379,21 +386,33 @@ impl Standin {
         }))
         .child(
             div()
-                .max_w(px(280.))
-                .set_in(under_this_hand(type_scale::Step::Secondary))
+                .w_full()
+                .max_w(px(widest))
+                .max_h(px(LINES * words_in.tall() as f32))
+                .flex()
+                .flex_col()
+                .set_in(words_in)
                 .text_color(cx.theme().muted_foreground)
-                .child(words),
+                .child(Scrolls::new(
+                    known_as(WHY),
+                    words.clone(),
+                    div().child(words),
+                )),
         );
         #[cfg(test)]
         let why = {
             use gpui_kit::test::TestSupportExt as _;
             why.test_support()
         };
-        let reason = reason
+        let reason = div()
+            .p_4()
+            .items_center()
+            .gap_3()
+            .child(over)
             .child(why)
             .children(offers_retry.then(|| {
                 let button = Button::new(RETRY)
-                    .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
+                    .accessibility_id(known_as(RETRY))
                     .label(says_retry.clone())
                     .outline()
                     .disabled(asks_again)
@@ -402,25 +421,18 @@ impl Standin {
                         cx.stop_propagation();
                         retry(&network, program, instance);
                     }));
-                crate::a11y::inspected(div().id(RETRY).child(button), move || {
+                crate::a11y::inspected(div().id(RETRY).flex_none().child(button), move || {
                     crate::a11y::pressed(says_retry.clone())
                 })
             }))
-            .children(seat.asking().cloned());
-        #[cfg(test)]
-        let reason = {
-            use gpui_kit::test::TestSupportExt as _;
-            reason.test_support()
-        };
+            .children(asking)
+            .child(div().flex_grow(1.));
         div()
             .id(seat.ax_mark())
             .size_full()
             .flex()
             .flex_col()
-            .p_4()
-            .items_center()
-            .justify_center()
-            .child(reason)
+            .child(Scrolls::new(known_as(STANDIN), alert_label, reason))
             .into_any_element()
     }
 }

@@ -1,25 +1,29 @@
 //! A crash report: where a screen or the app itself stopped, in numbers and words out of short lists, for whoever makes
-//! them. It leaves the device by one road alone, a person's press on Send under the very text that goes ([`Asking`]), and
-//! nothing else here asks anything of that address. How a run ended is kept on the device until the next one asks.
+//! them. It leaves the device by one road alone, a person's press on Send report over the very text that goes
+//! ([`Asking`]), and nothing else here asks anything of that address. How a run ended is kept on the device until the
+//! next one asks, and what was sent for as long as this build runs there ([`Sendings`]).
 
 mod asking;
 mod last_time;
+mod sendings;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-pub(crate) use asking::Asking;
+pub(crate) use asking::{Asking, WIDEST};
 pub use last_time::{LastTime, at_the_foot};
+use sendings::Sendings;
 
 use crate::runtime::{DrawingReason, DrawingRefusal, ScreenStop};
 use futures::future::LocalBoxFuture;
-use gpui_kit::App;
+use gpui_kit::{App, AppContext as _, Entity};
+use noded_client::Error;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::panic::PanicHookInfo;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use view_runner::trace::{self, MOST_STEPS, Step};
 
 /// How the run before ended, as its panic wrote it.
@@ -73,7 +77,10 @@ pub(crate) enum Answer {
     /// This network runs a code of the program that the app's makers did not build.
     ChangedHere,
     Refused,
-    NotThrough,
+    /// It is certain that it did not arrive.
+    NotTaken,
+    /// Nobody answered, so it may have arrived.
+    Unheard,
 }
 
 type Sends = Rc<dyn Fn(String) -> LocalBoxFuture<'static, Answer>>;
@@ -82,7 +89,7 @@ type Sends = Rc<dyn Fn(String) -> LocalBoxFuture<'static, Answer>>;
 #[derive(Clone)]
 pub(crate) struct Road {
     pub app: &'static str,
-    pub sends: Sends,
+    pub sendings: Entity<Sendings>,
 }
 
 impl gpui_kit::Global for Road {}
@@ -92,8 +99,9 @@ async fn sent(address: &str, report: String) -> Answer {
     match answered.await {
         Ok(200) => Answer::Taken,
         Ok(403) => Answer::ChangedHere,
-        Ok(400 | 404 | 413) => Answer::Refused,
-        Ok(_) | Err(_) => Answer::NotThrough,
+        Ok(400 | 413) => Answer::Refused,
+        Ok(404) | Err(Error::Unreachable(_) | Error::Offline(_)) => Answer::NotTaken,
+        Ok(_) | Err(_) => Answer::Unheard,
     }
 }
 
@@ -173,6 +181,12 @@ fn report(app: &str, ran: Option<Ran>, stop: Stop) -> String {
     });
     let fields: Vec<String> = words.chain(steps).chain(refusal).collect();
     format!("{{\n{}\n}}", fields.join(",\n"))
+}
+
+/// The same report for a second time, where nobody can say whether the first arrived.
+fn again(report: &str) -> String {
+    let fields = report.strip_suffix("\n}").unwrap_or(report);
+    format!("{fields},\n  \"again\": true\n}}")
 }
 
 /// The report of a screen that stopped.
@@ -288,7 +302,7 @@ fn found() {
 struct Watched {
     app: &'static str,
     binary: Option<String>,
-    keeps: Box<dyn Keeps>,
+    keeps: Arc<dyn Keeps>,
     has_panicked: AtomicBool,
 }
 
@@ -318,11 +332,11 @@ impl Watched {
 /// Opens the road for a build that has one, answers what the run before left and watches this one.
 pub(crate) fn begins(run: Run, cx: &mut App) -> Option<Left> {
     let (app, address) = (run.commit?, publisher::REPORTS?);
-    cx.set_global(Road {
-        app,
-        sends: Rc::new(move |report| Box::pin(sent(address, report))),
-    });
-    let keeps = run.keeps?;
+    let keeps: Option<Arc<dyn Keeps>> = run.keeps.map(Arc::from);
+    let sends: Sends = Rc::new(move |report| Box::pin(sent(address, report)));
+    let sendings = cx.new(|_| Sendings::new(app, sends, keeps.clone()));
+    cx.set_global(Road { app, sendings });
+    let keeps = keeps?;
     let left = left(&*keeps);
     let binary = own_trace::binary();
     if let Some(binary) = &binary {

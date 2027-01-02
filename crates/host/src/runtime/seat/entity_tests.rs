@@ -14,6 +14,8 @@ mod keys_in_order;
 
 mod meanwhile;
 
+mod stopped;
+
 use super::tests::wait_for_seat;
 use super::*;
 use crate::locale::Tongue;

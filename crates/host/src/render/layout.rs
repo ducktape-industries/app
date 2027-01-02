@@ -1,6 +1,7 @@
 //! The Container node, and what the other renderers share of layout: `reveals` scrolls to a node that
 //! claims, by where the frame has it once that is whole (`once_whole`), `over_padding` floats a bar or a
-//! `reveals` over a scroller without counting as its content, `bar` is a bar on each way it scrolls.
+//! `reveals` over a scroller without counting as its content, `bar` is a bar on each way it scrolls, and `Scrolls` a
+//! column of the app's own that scrolls under one.
 use super::*;
 use crate::render::native_id;
 use crate::runtime::Reveal;
@@ -913,7 +914,69 @@ pub fn scrollbar(handle: &ScrollHandle) -> impl IntoElement {
     bar(handle, gpui_base::ScrollbarAxis::Vertical).mode(gpui_base::ScrollbarMode::Always)
 }
 
-pub(crate) fn bar(
+/// A column as tall as what is in it or as the room left it. What the room has no place for is scrolled to by hand and
+/// by the keys, and the bar over its edge says that there is more.
+#[derive(IntoElement)]
+pub(crate) struct Scrolls {
+    known_as: SharedString,
+    called: crate::locale::Words,
+    column: Div,
+}
+
+impl Scrolls {
+    pub(crate) fn new(
+        known_as: impl Into<SharedString>,
+        called: crate::locale::Words,
+        column: Div,
+    ) -> Self {
+        Self {
+            known_as: known_as.into(),
+            called,
+            column,
+        }
+    }
+}
+
+impl gpui_kit::RenderOnce for Scrolls {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            known_as,
+            called,
+            column,
+        } = self;
+        let scroll = format!("{known_as}-scroll");
+        let scroll = window.use_keyed_state(scroll, cx, |_, _| ScrollHandle::default());
+        let scroll = scroll.read(cx).clone();
+        let bar = bar(&scroll, gpui_base::ScrollbarAxis::Vertical);
+        let column = crate::a11y::scrolls(
+            column.id(known_as).overflow_y_scroll(),
+            gpui_kit::Role::Group,
+            called,
+            crate::theme::hsla(crate::theme::palette(cx).foreground),
+        );
+        let column = column
+            .flex_grow(1.)
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .track_scroll(&scroll);
+        #[cfg(test)]
+        let column = {
+            use gpui_kit::test::TestSupportExt as _;
+            column.test_support()
+        };
+        div()
+            .relative()
+            .flex_grow(1.)
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(column)
+            .child(bar)
+    }
+}
+
+pub(super) fn bar(
     handle: &(impl gpui_base::ScrollbarHandle + Clone),
     axis: gpui_base::ScrollbarAxis,
 ) -> gpui_base::Scrollbar {

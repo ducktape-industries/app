@@ -2886,7 +2886,7 @@ impl Seat {
                 code,
             };
             let report = crate::crash::of_a_screen(road.app, ran, &stop);
-            let _ = asked.update(cx, |asked, cx| asked.may_send(report, cx));
+            let _ = asked.update(cx, |asked, cx| asked.may_send(report, road.sendings, cx));
         })
         .detach();
         asking

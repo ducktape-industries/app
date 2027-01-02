@@ -1399,9 +1399,13 @@
     "The report couldn't be taken. Copy it instead.",
     "보고서를 받지 못했습니다. 대신 복사해서 전해 주세요."
   ],
-  "report_didnt_get_through": [
-    "The report didn't get through. Send it again, or copy it.",
-    "보고서가 닿지 않았습니다. 다시 보내거나 복사해 주세요."
+  "report_didnt_go": [
+    "The report didn't go. It's still here.",
+    "보고서를 보내지 못했습니다. 내용은 그대로 남아 있습니다."
+  ],
+  "report_sent_thank_you": [
+    "Report sent. Thank you.",
+    "보고서를 보냈습니다. 고맙습니다."
   ],
   "resident_agents": [
     "Resident agents",
@@ -1447,9 +1451,9 @@
     "Self-improving workspace",
     "팀과 함께 발전하는 워크스페이스"
   ],
-  "send": [
-    "Send",
-    "보내기"
+  "send_again": [
+    "Send again",
+    "다시 보내기"
   ],
   "send_report": [
     "Send report",
@@ -1466,10 +1470,6 @@
   "sent_to": [
     "Sent to",
     "요청 대상"
-  ],
-  "sent_to_people_who_make": [
-    "Sent to the people who make Ducktape.",
-    "Ducktape를 만드는 사람들에게 보냈습니다."
   ],
   "sep": [
     "Sep",
@@ -1630,10 +1630,6 @@
   "tell_me": [
     "I don't know, tell me",
     "모르겠습니다, 알려 주세요"
-  ],
-  "tells_people_who_make_ducktape": [
-    "Tells the people who make Ducktape where it stopped, and nothing you wrote.",
-    "Ducktape를 만드는 사람들에게 어디서 멈췄는지만 알립니다. 쓰신 글은 가지 않습니다."
   ],
   "thank_you": [
     "thank you",
@@ -1887,9 +1883,9 @@
     "This device couldn't save your setup: {error}",
     "이 기기에 설정을 저장하지 못했습니다: {error}"
   ],
-  "this_is_all_that_is": [
-    "This is all that is sent.",
-    "보내는 내용은 이것이 전부입니다."
+  "this_is_all_that_is_sent": [
+    "This is all that is sent to the people who make Ducktape. Nothing you wrote is in it.",
+    "Ducktape를 만드는 사람들에게 가는 내용은 이것이 전부입니다. 쓰신 글은 들어 있지 않습니다."
   ],
   "this_is_no_network_link": [
     "Enter a workspace name like home-net-5f3a9c21, a link or a web address like team.example.com.",
@@ -2326,6 +2322,10 @@
   "yes_is_for_this_page_alone": [
     "This page is open in {screen}, a screen {network} sends to this device. Your yes is for this page alone and ends when you leave or close it.",
     "{network}에서 제공하는 {screen} 화면에 열려 있는 페이지입니다. 지금 열린 이 페이지에만 허용되고, 페이지를 떠나거나 닫으면 끝납니다."
+  ],
+  "you_already_sent_this_report": [
+    "You already sent this report.",
+    "이미 보내신 보고서입니다."
   ],
   "you_approve_on": [
     "You approve on {others}.",

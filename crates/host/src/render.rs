@@ -72,7 +72,7 @@ mod interactivity;
 mod keys;
 pub use keys::{KeysHome, at_home, on_the_way, passed_by_tab};
 mod layout;
-pub(crate) use layout::bar;
+pub(crate) use layout::Scrolls;
 pub use layout::scrollbar;
 mod measure;
 mod moving;
