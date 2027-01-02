@@ -286,6 +286,60 @@ fn accepted_frames_retain_anonymous_list_scroll(cx: &mut gpui_kit::TestAppContex
     });
 }
 
+#[gpui_kit::test]
+fn a_list_reports_the_rows_in_sight_even_as_new_rows_arrive(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let page = |added: usize, revision: u64, commands: Vec<wire::ListCommand>| {
+        let mut rows = vec![fixed_row(0, 20., 0x404040)];
+        rows.extend((0..added).rev().map(|i| {
+            let height = if i == 0 { 20. } else { 10. };
+            fixed_row(200 + i as u64, height, 0x0000ff)
+        }));
+        rows.extend((1..145).map(|i| fixed_row(i, 20., 0x404040)));
+        let mut list = variable_list_node(rows.len(), wire::ListAlignment::Top, 0, rows);
+        if let wire::Node::List {
+            revision: at,
+            commands: sent,
+            ..
+        } = &mut list
+        {
+            *at = revision;
+            *sent = commands;
+        }
+        let style = div().w(px(200.)).h(px(280.)).style().clone();
+        container_with_style("room", style, [list])
+    };
+    let window = cx.open_window(size(px(200.), px(280.)), |_, _| {
+        ViewTree::new(page(0, 0, vec![]))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    for next in [
+        page(1, 1, vec![splice(1, 1)]),
+        page(5, 2, vec![splice(1, 4)]),
+    ] {
+        native.update(|window, cx| {
+            crate::render::draw_frame(window, cx);
+            tree.update(cx, |tree, cx| tree.replace(next, &[], cx));
+            window.simulate_next_frame(cx);
+        });
+    }
+    laid_out(&mut native);
+    native.update(|window, cx| _ = window.simulate_next_frame(cx));
+    let reports: Vec<_> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            wire::Event::ListScroll { handler: 42, event } => {
+                Some((event.count, event.visible_start..event.visible_end))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reports, [(145, 0..14), (146, 0..14), (150, 0..16)]);
+}
+
 /// A view's `scroll_to` (no wheel, no drag) reports once where the list
 /// settled: the visible range reaches the end; nothing more is reported
 /// while the list stands still.

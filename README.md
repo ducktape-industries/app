@@ -48,6 +48,10 @@ is as tall as each frame has them, also while one of them eases open or shut.
 Holding a window of rows (a room's history), it asks the view for a
 row it lacks, and scrolls as far as the rows it has measured reach.
 
+The host reads which rows are visible as each layout finishes. On the next
+frame it sends the view the latest layout's `ListScroll` if it changed. Rows
+that arrived in between count only once the list has laid them out.
+
 On touch screens the vertical scrollbar lies over the rows. If the list scrolls
 sideways with its parent, the bar stays at the right edge of the part in view.
 On desktop the bar has its own gutter beside the rows.

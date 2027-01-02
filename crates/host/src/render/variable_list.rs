@@ -5,14 +5,6 @@
 //! authored path, which ends in the list's id: a list is a scope of its own
 //! (`wire::identity`).
 //!
-//! Where the list stands (`ListScroll`) is reported once it has settled
-//! after any cause — a wheel, a drag, a view's `scroll_to`, a reveal, rows
-//! arriving, a resize: the frame after each render compares the list's
-//! state with the last report and emits only what changed, never per
-//! frame. gpui's own scroll handler fires on a wheel or a drag alone, and
-//! with the range from before the move, so it says only that the person
-//! moved the list (`stood`).
-//!
 //! gpui holds the list's state while it draws the rows, so a row whose look follows the list's
 //! scroll reads `rolled`, never the state: where the list stood as the draw began, or as the list
 //! itself was rendered in it.
@@ -36,7 +28,7 @@ pub(super) struct VariableList {
     /// It is as tall as its rows, however many: it never scrolls them itself.
     pub(super) grows_with_its_rows: bool,
     reported: Option<wire::ListScroll>,
-    settle_scheduled: bool,
+    pending: Option<ListReport>,
     inferred: Option<Inferred>,
     reveal: Option<Reveal>,
     pub(super) moved: std::rc::Rc<std::cell::Cell<bool>>,
@@ -45,6 +37,12 @@ pub(super) struct VariableList {
     pub(super) remeasured: usize,
     #[cfg(test)]
     pub(super) lowered: Vec<usize>,
+}
+
+struct ListReport {
+    revision: u64,
+    handler: u32,
+    event: wire::ListScroll,
 }
 
 impl VariableList {
@@ -211,7 +209,7 @@ impl ViewTree {
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
         let standing = self.standing();
-        let near = self.readied(&key, *request_handler, cx);
+        let near = self.readied(&key, *request_handler, *scroll_handler, cx);
         let native = gpui_kit::list(state.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| {
                 let list = this.variable_lists.get(&render_key);
@@ -284,16 +282,6 @@ impl ViewTree {
         list.padded = (scroll_inset.0, scroll_inset.1 - under);
         list.grows_with_its_rows = grows_with_its_rows;
         let moved = list.moved.clone();
-        if let Some(handler) = *scroll_handler
-            && !list.settle_scheduled
-        {
-            list.settle_scheduled = true;
-            let weak = cx.entity().downgrade();
-            let settle_key = key.clone();
-            window.on_next_frame(move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.settle_list(&settle_key, handler, cx));
-            });
-        }
         if list.reveal.is_some() {
             let weak = cx.entity().downgrade();
             let (reveal_key, layer) = (key.clone(), self.layer_from);
@@ -353,6 +341,7 @@ impl ViewTree {
         &self,
         key: &AuthoredPath,
         handler: u32,
+        scroll_handler: Option<u32>,
         cx: &Context<Self>,
     ) -> impl FnMut(std::ops::Range<usize>, &mut Window, &mut App) + use<> {
         let (weak, listed, key) = (cx.entity().downgrade(), self.listed(), key.clone());
@@ -361,6 +350,19 @@ impl ViewTree {
                 let Some(list) = this.variable_lists.get_mut(&key) else {
                     return;
                 };
+                let scheduled = list.pending.is_some();
+                list.pending = scroll_handler.map(|handler| ListReport {
+                    revision: list.revision,
+                    handler,
+                    event: settled(&list.state, list.alignment),
+                });
+                let needs_frame = !scheduled && list.pending.is_some();
+                if needs_frame {
+                    let (tree, path) = (weak.clone(), key.clone());
+                    window.on_next_frame(move |_, cx| {
+                        let _ = tree.update(cx, |this, cx| this.report_list(&path, cx));
+                    });
+                }
                 if list.asked_near == near {
                     return;
                 }
@@ -744,7 +746,7 @@ impl ViewTree {
                 padded: (px(0.), px(0.)),
                 grows_with_its_rows: false,
                 reported: None,
-                settle_scheduled: false,
+                pending: None,
                 inferred: None,
                 reveal: None,
                 moved,
@@ -852,29 +854,32 @@ impl ViewTree {
         });
     }
 
-    fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {
+    fn report_list(&mut self, key: &AuthoredPath, cx: &mut Context<Self>) {
         let trace_view = self.supplies.perf_key.filter(|_| self.send_trace);
         let Some(list) = self.variable_lists.get_mut(key) else {
             return;
         };
-        list.settle_scheduled = false;
-        let now = settled(&list.state, list.alignment);
-        if list.reported.as_ref() == Some(&now) {
+        let Some(ListReport {
+            revision,
+            handler,
+            event,
+        }) = list.pending.take()
+        else {
+            return;
+        };
+        if list.reported.as_ref() == Some(&event) {
             return;
         }
         if let Some(view) = trace_view {
             ListTrace {
                 view,
                 path: key,
-                revision: list.revision,
+                revision,
             }
-            .scroll(&now);
+            .scroll(&event);
         }
-        list.reported = Some(now.clone());
-        cx.emit(wire::Event::ListScroll {
-            handler,
-            event: now,
-        });
+        list.reported = Some(event.clone());
+        cx.emit(wire::Event::ListScroll { handler, event });
     }
 }
 
