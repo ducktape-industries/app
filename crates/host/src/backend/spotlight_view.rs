@@ -1,5 +1,5 @@
 //! The views that lay Spotlight out on this device: the one the app carries, built from programs'
-//! `crates/app/spotlight-view` (`assets/spotlight/README.md`), and the last version that ran of the one the
+//! `crates/app/spotlight/view` (`assets/spotlight/README.md`), and the last version that ran of the one the
 //! person picked, kept in the cache folder. A device that left the network it came from goes on
 //! with that copy.
 use super::blobs::Blob;

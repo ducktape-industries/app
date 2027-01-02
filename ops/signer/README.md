@@ -24,7 +24,7 @@ holds `outside-testers` until Apple has processed the build, so a desktop signat
 taken back. `announce.sh` asks the signer to post those of the notes that came after the release `mirror` found offered before this one, which is a newer one
 where a release held back went out while this one was built, under the release `publish` signed, in the room the job's env `ROOM`
 names, which the signer's config bounds (`publish.app.announce.rooms`). The post is one sentence over a card that lists the notes,
-a `json-render` block (programs `crates/sdk/json-render`). What the dispatch's payload says of the release (AGENTS.md, What changes
+a `json-render` block (programs `crates/lib/screens/json-render`). What the dispatch's payload says of the release (AGENTS.md, What changes
 the app) comes with the notes, since `ops/release-notes.py` is what reads it: the sentence, and when a note holds.
 Neither the signer nor conversations reads a card before it is posted, so one that did not draw would stand there as code. `announce.py`
 therefore puts only words into one fixed shape, which `signer-tools-test.py` holds to the letter; send a new shape through
@@ -66,7 +66,7 @@ harness's `post` first, which refuses what would not draw.
   ducktape release). It checks each file against its sha256, then uploads to that folder in R2: the
   programs pack and the web archive first (immutable, named by their sha256), with each platform's
   `ducktape-sealed-<platform>` (a person's encrypted conversations and folders from a terminal, programs
-  `crates/sdk/ducktape-sealed`) and its `.sha256`,
+  `crates/lib/encryption/ducktape-sealed`) and its `.sha256`,
   then each platform's `ducktape-<platform>`, `halo-<platform>` (the halo binary),
   `ducktape-found-<platform>` (the founding CLI, app `crates/found`), `ducktape-screens-<platform>` (what
   draws an app's screens for whoever builds one, app `crates/screens`) and `git-remote-duck-<platform>`
