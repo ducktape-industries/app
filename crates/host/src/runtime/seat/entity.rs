@@ -2643,7 +2643,10 @@ impl Seat {
         if !same {
             self.said_on_its_way.clear();
         }
-        let shows_nothing_yet = self.tree.is_none() || self.standin.is_some();
+        // Where this view has shown nothing yet, its first page stays off the
+        // screen while it has still to hear where it goes, also where the
+        // tree of the view it replaces stands.
+        let shows_nothing_yet = !same || self.tree.is_none() || self.standin.is_some();
         if is_on_its_way && shows_nothing_yet {
             self.on_its_way.get_or_insert_default();
             self.show_standin(Standin::from(&Slot::Loading), cx);

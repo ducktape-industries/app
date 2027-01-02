@@ -329,9 +329,10 @@ programs and then moves the pin here.
   newly opened has none. Where a browser draws the way itself, as Safari does
   under a finger, the phone does not slide the screen a second time.
 - **Opening.** A view hears where it was opened once it has asked for its routes,
-  a tick after its first tree, which is of its home. A seat that shows nothing yet
-  draws none of it until the view has gone where it was sent, and says it loads
-  only once that is a wait (`Seat::on_its_way`). Nor does it tell the shell the
+  a tick after its first tree, which is of its home. A seat that has drawn nothing
+  of that view yet, also where it takes another view's place, draws none of it
+  until the view has gone where it was sent, and says it loads only once that is a
+  wait (`Seat::on_its_way`). Nor does it tell the shell the
   title and the place the view says of its home, so no row of the sidebar comes for
   a place nobody opened (`Seat::says_where_it_is`). A frame sent to another place, a
   program the phone opens at one from another screen, and a tab of the desk that a

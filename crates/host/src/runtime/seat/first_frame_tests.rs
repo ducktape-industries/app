@@ -426,16 +426,17 @@ fn try_again_after_a_roster_rename_reopens_the_same_page(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_swap_that_cannot_keep_the_old_state_reopens_the_place(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
-    for (program, stopped) in [
-        ("swap-stopped-at-a-place", true),
-        ("swap-keeps-its-state", false),
+    for (program, stopped, loses) in [
+        ("swap-stopped-at-a-place", true, false),
+        ("swap-keeps-its-state", false, false),
+        ("swap-loses-its-state", false, true),
     ] {
         let home = hearing_routes(full(boxed("home")));
         let there = saying(full(boxed("old")), 10, "host.showing", "somewhere");
         frames_in_order(&network, program, 320, &[home, there, full(boxed("old"))]);
         let host = &[wire::methods::Capability::Host];
         crate::runtime::declare_for_test(&network, program, host);
-        let (seat, _, mounted, opened) = open_in(
+        let (seat, drawn, mounted, opened) = open_in(
             &network,
             cx,
             program,
@@ -443,15 +444,22 @@ fn a_swap_that_cannot_keep_the_old_state_reopens_the_place(cx: &mut TestAppConte
             Some("somewhere"),
             false,
         );
-        let Opened { native, .. } = opened;
+        let Opened { mut native, .. } = opened;
         if stopped {
             let instance = seat.read_with(&native, |seat, _| seat.instance());
             crate::runtime::fault_for_test(&network, program, instance);
             native.run_until_parked();
         }
         let next = [hearing_routes(full(boxed("new")))];
-        let code = crate::runtime::view::prepared_for_test(forgetful_wat(&next));
+        let wat = match loses {
+            true => refusing_its_state_wat(&next),
+            false => forgetful_wat(&next),
+        };
+        let code = crate::runtime::view::prepared_for_test(wat);
+        drawn.borrow_mut().clear();
         replaced_by(&network, &mounted, program, code, host);
+        native.run_until_parked();
+        native.update(|window, cx| window.simulate_next_frame(cx));
         native.run_until_parked();
         let locked = lock(&mounted);
         let Slot::Ready(view) = &locked.slot else {
@@ -466,9 +474,18 @@ fn a_swap_that_cannot_keep_the_old_state_reopens_the_place(cx: &mut TestAppConte
             matches!(event, wire::Event::Response { result: Ok(bytes), .. } if *bytes == place)
         });
         assert_eq!(
-            heard, stopped,
+            heard,
+            stopped || loses,
             "a kept snapshot must not be sent to the same place twice"
         );
+        // What it draws before it heard where to go is its home: in a new tab, the sidebar.
+        if stopped || loses {
+            let drawn = drawn.borrow();
+            assert!(
+                !drawn.is_empty() && drawn.iter().all(|(ticks, _)| *ticks >= 2),
+                "{program} drew home before it heard where to go: {drawn:?}"
+            );
+        }
     }
 }
 
@@ -735,6 +752,14 @@ pub(super) fn forgetful_wat(frames: &[wire::Frame]) -> String {
     let reads_its_state = "(i32.load8_u (local.get 0))";
     assert!(wat.contains(reads_its_state));
     wat.replace(reads_its_state, "(i32.const 0)")
+}
+
+/// [`frames_wat`] that traps as it is handed a state: a view that cannot go on from the one before it.
+fn refusing_its_state_wat(frames: &[wire::Frame]) -> String {
+    let wat = frames_wat(frames);
+    let reads_its_state = "(i32.load8_u (local.get 0))";
+    assert!(wat.contains(reads_its_state));
+    wat.replace(reads_its_state, "(unreachable)")
 }
 
 pub(super) fn asking(mut frame: wire::Frame, id: u64, kind: &str) -> wire::Frame {
