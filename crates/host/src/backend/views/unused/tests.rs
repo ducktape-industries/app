@@ -61,7 +61,12 @@ fn prepared(runner: &WasmtimeRunner, seed: u8) -> CodeSource {
     let view =
         format!("(module (memory (export \"memory\") 1) (func (result i32) i32.const {seed}))");
     let view = wat::parse_str(view).expect("parses");
-    let prepared = block_on(runner.prepare(hash(seed), Code::of(&view), 1 << 16));
+    let prepared = block_on(runner.prepare(
+        hash(seed),
+        Code::of(&view),
+        1 << 16,
+        crate::contract::Preparation::Needed,
+    ));
     prepared.expect("prepares").source
 }
 

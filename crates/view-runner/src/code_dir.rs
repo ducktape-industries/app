@@ -29,7 +29,7 @@ impl CodeDir {
     pub fn write(file: &Path, code: &[u8]) -> std::io::Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
         let n = WRITES.fetch_add(1, Ordering::Relaxed);
-        let partial = file.with_extension(format!("{}-{n}.partial", std::process::id()));
+        let partial = partial(file, std::process::id(), n);
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -45,6 +45,10 @@ impl CodeDir {
         written
     }
 
+    pub fn discard_first_write(file: &Path, exited_pid: u32) {
+        let _ = std::fs::remove_file(partial(file, exited_pid, 0));
+    }
+
     pub fn kept(&self) -> BTreeSet<[u8; 32]> {
         (self.files()).map(|(hash, _)| hash).collect()
     }
@@ -57,6 +61,10 @@ impl CodeDir {
     fn files(&self) -> impl Iterator<Item = ([u8; 32], PathBuf)> {
         entries(&self.path).filter_map(|path| Some((code_of(&path, &self.suffix)?, path)))
     }
+}
+
+fn partial(file: &Path, pid: u32, write_number: u64) -> PathBuf {
+    file.with_extension(format!("{pid}-{write_number}.partial"))
 }
 
 fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {

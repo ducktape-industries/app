@@ -1,6 +1,6 @@
 use super::*;
 use crate::backend::blobs::{Arrived, Blob};
-use crate::contract::Entries;
+use crate::contract::{Entries, Preparation};
 use ducktape_locale::Phrase;
 use noded_client::words;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,6 +81,25 @@ impl View {
             }
         };
         let instance = lock(mounted).instance;
+        let for_this_load = || {
+            let mut changed = lock(mounted).wake.subscribe();
+            changed.mark_changed();
+            let seat = Arc::downgrade(mounted);
+            Preparation::Following(Box::pin(futures::stream::unfold(
+                changed,
+                move |mut changed| {
+                    let seat = seat.clone();
+                    async move {
+                        changed.changed().await.ok()?;
+                        let needed = seat.upgrade().is_some_and(|seat| {
+                            let seat = lock(&seat);
+                            seat.generation == generation && seat.instance != 0
+                        });
+                        Some((needed, changed))
+                    }
+                },
+            )))
+        };
         if let Some(path) = view_override(program) {
             let reason = format!("DUCKTAPE_VIEWS_DIR developer override: {}", path.display());
             logged(None, "Overridden", &reason);
@@ -97,7 +116,7 @@ impl View {
             };
             waits_for_code.store(true, Ordering::Relaxed);
             let hash = bytes.sha256();
-            let prepared = Self::prepare(&**runner, hash, code, &shown)
+            let prepared = Self::prepare(&**runner, hash, code, &shown, for_this_load())
                 .await
                 .map_err(before_any_candidate)?;
             let view = Box::new(ViewCode {
@@ -228,7 +247,8 @@ impl View {
             let compiled = Instant::now();
             waits_for_code.store(true, Ordering::Relaxed);
             let runner = crate::contract::runner();
-            let code = Self::prepare(&**runner, hash, view_bytes.code(), &shown).await;
+            let code =
+                Self::prepare(&**runner, hash, view_bytes.code(), &shown, for_this_load()).await;
             timing.compile = compiled.elapsed();
             crate::perf::record(key, "compile", timing.compile.as_micros() as u64);
             let prepared = code?;
@@ -1178,7 +1198,7 @@ impl View {
             use sha2::Digest as _;
             sha2::Sha256::digest(bytes).into()
         };
-        let prepared = Self::prepare(&**runner, code, Code::of(bytes), shown);
+        let prepared = Self::prepare(&**runner, code, Code::of(bytes), shown, Preparation::Needed);
         let _held = futures::executor::block_on(prepared).map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
         let manifest = manifest_text(bytes).unwrap_or_default();
@@ -1209,7 +1229,14 @@ impl View {
                 use sha2::Digest as _;
                 sha2::Sha256::digest(bytes).into()
             };
-            let prepared = Self::prepare(&**runner, hash, Code::of(bytes), program).await?;
+            let prepared = Self::prepare(
+                &**runner,
+                hash,
+                Code::of(bytes),
+                program,
+                Preparation::Needed,
+            )
+            .await?;
             let code = view_code(
                 runner,
                 blob,
@@ -1232,6 +1259,7 @@ impl View {
         hash: [u8; 32],
         code: Code<'_>,
         shown: &str,
+        preparation: Preparation,
     ) -> Result<Prepared, Failure> {
         let bytes = code.bytes;
         // refused here, a manifest `manifest_of` would read as empty never
@@ -1250,7 +1278,7 @@ impl View {
             tracing::warn!(target: "ducktape::app", reason = "view_wire_differs", "{shown}: {wire}");
         }
         runner
-            .prepare(hash, code, Self::view_bytes())
+            .prepare(hash, code, Self::view_bytes(), preparation)
             .await
             .map_err(|failure| Failure::Refused(words::own(format!("{shown}: {failure}"))))
     }

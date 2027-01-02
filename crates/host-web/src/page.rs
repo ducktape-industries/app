@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use view_runner::trace::Trace;
 use view_runner::{
     Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing,
-    Prepared, SeatId, Unanswered, ViewInstance, ViewRunner,
+    Preparation, Prepared, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -225,6 +225,7 @@ impl ViewRunner for WebRunner {
         hash: [u8; 32],
         code: Code<'a>,
         view_bytes: usize,
+        _preparation: Preparation,
     ) -> rt::Fut<'a, Result<Prepared, Failure>> {
         Box::pin(self.prepared(hash, code, view_bytes))
     }

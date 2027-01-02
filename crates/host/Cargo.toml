@@ -22,7 +22,7 @@ default = ["wasmtime", "ui", "intro", "live-client", "sockets"]
 # the wasmtime view runner (`runner::WasmtimeRunner`) and `program.describe`
 # on it: the desktop. Off for iOS, where views run in
 # JavaScriptCore (`crates/host-jsc`) and no process of ours may JIT.
-wasmtime = ["dep:wasmtime", "describe/host"]
+wasmtime = ["dep:wasmtime", "describe/host", "tokio/process"]
 # The window half: gpui-kit and everything drawn with it (`render`, the
 # seats' entities, `session`, `a11y`, `fonts`, `theme`, `start`, the
 # clipboard, the AX door). Without it the crate is what a view runner's

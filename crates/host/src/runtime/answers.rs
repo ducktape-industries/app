@@ -5,7 +5,7 @@ use super::notifier::{Part, Running, until_stopped, wanted};
 use super::view::Press;
 use super::*;
 use crate::backend::views::Program;
-use crate::contract::Entries;
+use crate::contract::{Entries, Preparation};
 use roster::{Network, On, ProgramListing};
 use std::collections::BTreeMap;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -315,7 +315,10 @@ async fn run(
     bare: bool,
     asked_of: &Connection,
 ) -> wire::Error {
-    let part = match ANSWERS.load(program, code, bare, None, asked_of).await {
+    let part = match ANSWERS
+        .load(program, code, bare, None, asked_of, Preparation::Needed)
+        .await
+    {
         Ok(Some(Ok(part))) => part,
         Ok(Some(Err(reason))) => {
             ANSWERS.refused(program, &reason);

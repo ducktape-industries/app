@@ -32,19 +32,21 @@
 use crate::contract::trace::{self, Step, Trace};
 use crate::contract::{
     Code, CodeDir, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Landed, Landing,
-    Prepared, RunnerConfig, SeatId, Unanswered, ViewInstance, ViewRunner,
+    Preparation, Prepared, RunnerConfig, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
-use futures::FutureExt as _;
 use futures::future::{Shared, WeakShared};
+use futures::{FutureExt as _, StreamExt as _};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll, Waker};
+use tokio::io::AsyncReadExt as _;
+use tokio::process::{Child, Command};
 use view_wire as wire;
 use wasmtime::{Caller, Config, Engine, Linker, Memory, Module, OptLevel, Store, TypedFunc};
 
@@ -71,6 +73,11 @@ enum Calls {
     OnViewThreads,
 }
 
+#[cfg(test)]
+mod priority_tests;
+mod schedule;
+use schedule::{Claim, Job, Queue, Turn};
+
 type Described = Mutex<HashMap<[u8; 32], Weak<Module>>>;
 
 struct Compiler {
@@ -78,12 +85,26 @@ struct Compiler {
     dir: Option<CodeDir>,
     settings: u64,
     apart: Option<(PathBuf, [OsString; 2])>,
-    making: Mutex<HashMap<[u8; 32], WeakShared<Making>>>,
-    turn: Arc<tokio::sync::Mutex<()>>,
+    making: Mutex<HashMap<[u8; 32], Request>>,
+    queue: Arc<Queue>,
 }
 
 type Made = Result<(Arc<Module>, CodeSource), Failure>;
 type Making = rt::Fut<'static, Made>;
+
+struct Request {
+    made: WeakShared<Making>,
+    job: Arc<Job>,
+}
+
+enum Attempt<T> {
+    Yielded,
+    Finished(T),
+}
+
+fn lost(lost: rt::task::Lost) -> Failure {
+    Failure::Runner(lost.to_string())
+}
 
 /// The argument that runs this binary as a compile child
 /// ([`compile_child`]), followed by `<cache dir> <file> <offset> <len>
@@ -219,7 +240,7 @@ impl WasmtimeRunner {
                 settings,
                 apart,
                 making: Mutex::default(),
-                turn: Arc::default(),
+                queue: Arc::default(),
             }),
             code: Mutex::default(),
             described: Arc::default(),
@@ -229,16 +250,46 @@ impl WasmtimeRunner {
 }
 
 impl Compiler {
-    fn makes(&self, hash: &[u8; 32]) -> bool {
-        lock(&self.making)
-            .get(hash)
-            .is_some_and(|made| made.upgrade().is_some())
+    fn pending(&self, hash: &[u8; 32]) -> Option<Shared<Making>> {
+        lock(&self.making).get(hash)?.made.upgrade()
     }
 
-    fn made(self: &Arc<Self>, hash: [u8; 32], source: Source) -> rt::Fut<'static, Made> {
-        let (made, joined) = self.making(hash, source);
+    fn made(
+        self: &Arc<Self>,
+        hash: [u8; 32],
+        source: Source,
+        preparation: Preparation,
+    ) -> rt::Fut<'static, Made> {
+        let (made, job, joined) = self.making(hash, source);
+        let claim = Claim::new(
+            self.queue.clone(),
+            job,
+            matches!(preparation, Preparation::Needed),
+        );
         Box::pin(async move {
-            let (module, source) = made.await?;
+            let (module, source) = match preparation {
+                Preparation::Following(mut needed) => {
+                    let mut claim = claim;
+                    let mut made = std::pin::pin!(made);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            next = needed.next() => {
+                                let Some(next) = next else {
+                                    claim.set(false);
+                                    break made.await;
+                                };
+                                claim.set(next);
+                            }
+                            done = &mut made => break done,
+                        }
+                    }
+                }
+                Preparation::Needed | Preparation::Ahead => {
+                    let _claim = claim;
+                    made.await
+                }
+            }?;
             match joined {
                 true => Ok((module, CodeSource::Memory)),
                 false => Ok((module, source)),
@@ -246,32 +297,79 @@ impl Compiler {
         })
     }
 
-    fn making(self: &Arc<Self>, hash: [u8; 32], source: Source) -> (Shared<Making>, bool) {
+    fn making(
+        self: &Arc<Self>,
+        hash: [u8; 32],
+        source: Source,
+    ) -> (Shared<Making>, Arc<Job>, bool) {
         let mut making = lock(&self.making);
-        if let Some(made) = making.get(&hash).and_then(WeakShared::upgrade) {
-            return (made, true);
+        let existing = making.get(&hash).and_then(|request| {
+            request
+                .made
+                .upgrade()
+                .map(|made| (made, request.job.clone(), true))
+        });
+        if let Some(existing) = existing {
+            return existing;
         }
-        making.retain(|_, made| made.upgrade().is_some());
-        let made = (Box::pin(self.clone().make(hash, source)) as Making).shared();
-        making.insert(hash, made.downgrade().expect("an unpolled compile"));
-        (made, false)
+        making.retain(|_, request| request.made.upgrade().is_some());
+        let job = Arc::new(Job::default());
+        let make = self.clone().make(hash, Arc::new(source), job.clone());
+        let made = (Box::pin(make) as Making).shared();
+        making.insert(
+            hash,
+            Request {
+                made: made.downgrade().expect("an unpolled compile"),
+                job: job.clone(),
+            },
+        );
+        (made, job, false)
     }
 
-    async fn make(self: Arc<Self>, hash: [u8; 32], source: Source) -> Made {
-        let lost = |lost: rt::task::Lost| Failure::Runner(lost.to_string());
-        let compiler = self.clone();
-        let kept = rt::task::blocking(move || compiler.kept(&hash)).await;
-        if let Some(module) = kept.map_err(lost)? {
+    async fn make(self: Arc<Self>, hash: [u8; 32], source: Arc<Source>, job: Arc<Job>) -> Made {
+        if let Some(module) = self.read_kept(hash).await? {
             return Ok((Arc::new(module), CodeSource::Disk));
         }
-        let turn = self.turn.clone().lock_owned().await;
-        rt::task::blocking(move || {
-            let _turn = turn;
-            let (module, source) = self.compiled(hash, &source)?;
-            Ok((Arc::new(module), source))
-        })
-        .await
-        .map_err(lost)?
+        loop {
+            let turn = self.queue.turn(&job).await;
+            let attempt = self.clone().attempt(hash, source.clone(), job.clone());
+            match self
+                .start_attempt(&hash, turn, attempt)
+                .await
+                .map_err(|_| lost(rt::task::Lost))??
+            {
+                Attempt::Yielded => continue,
+                Attempt::Finished((module, from)) => return Ok((Arc::new(module), from)),
+            }
+        }
+    }
+
+    fn start_attempt<T: Send + 'static>(
+        &self,
+        hash: &[u8; 32],
+        turn: Turn,
+        attempt: impl std::future::Future<Output = T> + Send + 'static,
+    ) -> tokio::sync::oneshot::Receiver<T> {
+        // An attempt owns its place in the registry as well as the slot.
+        // While it runs, a new asker for this hash joins its result even
+        // if every previous asker left. It cannot restart its own compile.
+        let pending = self
+            .pending(hash)
+            .expect("the preparation taking this turn");
+        let (tell, told) = tokio::sync::oneshot::channel();
+        rt::task::spawn(async move {
+            let ready = attempt.await;
+            drop((turn, pending));
+            let _ = tell.send(ready);
+        });
+        told
+    }
+
+    async fn read_kept(self: &Arc<Self>, hash: [u8; 32]) -> Result<Option<Module>, Failure> {
+        let compiler = self.clone();
+        rt::task::blocking(move || compiler.kept(&hash))
+            .await
+            .map_err(lost)
     }
 
     fn kept(&self, hash: &[u8; 32]) -> Option<Module> {
@@ -279,7 +377,7 @@ impl Compiler {
         mapped(&self.engine, &code_file(dir.path(), hash, self.settings))
     }
 
-    fn compile_apart(&self, hash: &[u8; 32], source: &Source) -> Option<CodeSource> {
+    fn compile_command(&self, hash: &[u8; 32], source: &Source) -> Option<Command> {
         let (exe, args) = self.apart.as_ref()?;
         let Source::File {
             path, offset, len, ..
@@ -287,14 +385,64 @@ impl Compiler {
         else {
             return None;
         };
-        let hash = noded_client::hex::hex_encode(hash);
-        let ran = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .args(args)
             .arg(path)
-            .args([&offset.to_string(), &len.to_string(), &hash])
+            .args([
+                &offset.to_string(),
+                &len.to_string(),
+                &noded_client::hex::hex_encode(hash),
+            ])
             .stdin(Stdio::null())
-            .output();
-        match ran {
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        Some(command)
+    }
+
+    async fn compile_apart(
+        &self,
+        hash: [u8; 32],
+        mut command: Command,
+        job: &Job,
+    ) -> Result<Attempt<Option<CodeSource>>, Failure> {
+        let name = noded_client::hex::hex_encode(&hash);
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                tracing::warn!(reason = "compile_apart_unavailable", hash = %name, %error);
+                return Ok(Attempt::Finished(None));
+            }
+        };
+        self.child_result(hash, &mut child, job).await
+    }
+
+    async fn child_result(
+        &self,
+        hash: [u8; 32],
+        child: &mut Child,
+        job: &Job,
+    ) -> Result<Attempt<Option<CodeSource>>, Failure> {
+        let name = noded_client::hex::hex_encode(&hash);
+        let pid = child.id();
+        let ran = tokio::select! {
+            biased;
+            ran = output(child) => ran,
+            () = self.queue.requested(job) => {
+                if let Err(error) = child.start_kill() {
+                    tracing::warn!(reason = "compile_apart_stop_failed", hash = %name, %error);
+                }
+                child.wait().await.map_err(|error| Failure::Runner(error.to_string()))?;
+                if let (Some(dir), Some(pid)) = (&self.dir, pid) {
+                    let file = code_file(dir.path(), &hash, self.settings);
+                    rt::task::blocking(move || CodeDir::discard_first_write(&file, pid)).await.map_err(lost)?;
+                }
+                tracing::debug!(reason = "compile_apart_yielded", hash = %name);
+                return Ok(Attempt::Yielded);
+            }
+        };
+        let from = match ran {
             Ok(output) if output.status.success() => match &output.stdout[..] {
                 b"disk" => Some(CodeSource::Disk),
                 _ => Some(CodeSource::Cold),
@@ -303,37 +451,70 @@ impl Compiler {
             Ok(output) => {
                 tracing::warn!(
                     reason = "compile_apart_failed",
-                    %hash,
+                    hash = %name,
                     status = %output.status,
                     error = %String::from_utf8_lossy(&output.stderr).trim(),
                 );
                 None
             }
             Err(error) => {
-                tracing::warn!(reason = "compile_apart_unavailable", %hash, %error);
+                child
+                    .wait()
+                    .await
+                    .map_err(|error| Failure::Runner(error.to_string()))?;
+                tracing::warn!(reason = "compile_apart_unavailable", hash = %name, %error);
                 None
             }
-        }
+        };
+        Ok(Attempt::Finished(from))
     }
 
-    fn compiled(&self, hash: [u8; 32], source: &Source) -> Result<(Module, CodeSource), Failure> {
+    async fn attempt(
+        self: Arc<Self>,
+        hash: [u8; 32],
+        source: Arc<Source>,
+        job: Arc<Job>,
+    ) -> Result<Attempt<(Module, CodeSource)>, Failure> {
+        if let Some(module) = self.read_kept(hash).await? {
+            return Ok(Attempt::Finished((module, CodeSource::Disk)));
+        }
+        if self.queue.should_yield(&job) {
+            return Ok(Attempt::Yielded);
+        }
+        if let Some(command) = self.compile_command(&hash, &source) {
+            match self.compile_apart(hash, command, &job).await? {
+                Attempt::Yielded => return Ok(Attempt::Yielded),
+                Attempt::Finished(Some(from)) => {
+                    if let Some(module) = self.read_kept(hash).await? {
+                        return Ok(Attempt::Finished((module, from)));
+                    }
+                    tracing::warn!(
+                        reason = "compile_apart_missed",
+                        hash = %noded_client::hex::hex_encode(&hash),
+                    );
+                }
+                Attempt::Finished(None) => {}
+            }
+        }
+        if self.queue.should_yield(&job) {
+            return Ok(Attempt::Yielded);
+        }
+        let built = rt::task::blocking(move || self.compile_here(hash, &source))
+            .await
+            .map_err(lost)??;
+        Ok(Attempt::Finished(built))
+    }
+
+    fn compile_here(
+        &self,
+        hash: [u8; 32],
+        source: &Source,
+    ) -> Result<(Module, CodeSource), Failure> {
         let failed = |error: wasmtime::Error| Failure::Runner(error.to_string());
         let Some(dir) = &self.dir else {
             let module = Module::new(&self.engine, source.bytes(&hash)?).map_err(failed)?;
             return Ok((module, CodeSource::Cold));
         };
-        if let Some(module) = self.kept(&hash) {
-            return Ok((module, CodeSource::Disk));
-        }
-        if let Some(from) = self.compile_apart(&hash, source) {
-            if let Some(module) = self.kept(&hash) {
-                return Ok((module, from));
-            }
-            tracing::warn!(
-                reason = "compile_apart_missed",
-                hash = %noded_client::hex::hex_encode(&hash),
-            );
-        }
         let file = code_file(dir.path(), &hash, self.settings);
         let compiled = compile_to(&self.engine, &source.bytes(&hash)?, &file).map_err(failed)?;
         let module = match mapped(&self.engine, &file) {
@@ -345,6 +526,23 @@ impl Compiler {
     }
 }
 
+async fn output(child: &mut Child) -> std::io::Result<Output> {
+    async fn read(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut bytes).await?;
+        }
+        Ok(bytes)
+    }
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (status, stdout, stderr) = tokio::join!(child.wait(), read(stdout), read(stderr));
+    Ok(Output {
+        status: status?,
+        stdout: stdout?,
+        stderr: stderr?,
+    })
+}
+
 impl WasmtimeRunner {
     /// The engine, for the tests that build a module by hand.
     #[cfg(any(test, feature = "test-support"))]
@@ -353,8 +551,8 @@ impl WasmtimeRunner {
     }
 
     #[cfg(test)]
-    pub(crate) async fn another_compiles(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.compiler.turn.clone().lock_owned().await
+    pub(crate) async fn another_compiles(&self) -> Turn {
+        self.compiler.queue.turn(&Arc::new(Job::default())).await
     }
 }
 
@@ -443,6 +641,7 @@ impl ViewRunner for WasmtimeRunner {
         hash: [u8; 32],
         code: Code<'a>,
         view_bytes: usize,
+        preparation: Preparation,
     ) -> rt::Fut<'a, Result<Prepared, Failure>> {
         Box::pin(async move {
             if let Some(module) = self.held_in_memory(&hash, view_bytes) {
@@ -451,11 +650,14 @@ impl ViewRunner for WasmtimeRunner {
                     hold: module,
                 });
             }
-            if !self.compiler.makes(&hash) {
+            if self.compiler.pending(&hash).is_none() {
                 view_meter::accepts(code.bytes)
                     .map_err(|refusal| Failure::Unsupported(refusal.to_string()))?;
             }
-            let (module, source) = self.compiler.made(hash, Source::of(code)).await?;
+            let (module, source) = self
+                .compiler
+                .made(hash, Source::of(code), preparation)
+                .await?;
             Ok(Prepared {
                 source,
                 hold: self.hold(hash, module, view_bytes),
@@ -517,7 +719,8 @@ impl ViewRunner for WasmtimeRunner {
         hash: [u8; 32],
         module: Code<'_>,
     ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>> {
-        let module = self.compiler.bare(hash, module);
+        // Somebody is waiting to read what an op does.
+        let module = self.compiler.bare(hash, module, Preparation::Needed);
         let (compiler, described) = (self.compiler.clone(), self.described.clone());
         Box::pin(async move {
             let held = lock(&described).get(&hash).and_then(Weak::upgrade);
@@ -540,7 +743,8 @@ impl ViewRunner for WasmtimeRunner {
         hash: [u8; 32],
         module: Code<'_>,
     ) -> rt::Fut<'static, Result<Arc<dyn crate::contract::KeptModule>, Unanswered>> {
-        let module = self.compiler.bare(hash, module);
+        // These are the grammars, and a text draws before its colours.
+        let module = self.compiler.bare(hash, module, Preparation::Ahead);
         let engine = self.compiler.engine.clone();
         Box::pin(async move {
             let kept = Kept {
@@ -986,6 +1190,7 @@ impl Compiler {
         self: &Arc<Self>,
         hash: [u8; 32],
         module: Code<'_>,
+        preparation: Preparation,
     ) -> impl Future<Output = Result<Arc<Module>, Unanswered>> + Send + use<> {
         let (bytes, source) = (Arc::<[u8]>::from(module.bytes), Source::of(module));
         let compiler = self.clone();
@@ -994,7 +1199,7 @@ impl Compiler {
             if !accepted.await? {
                 return Err(Unanswered::Module);
             }
-            let (module, _) = compiler.made(hash, source).await?;
+            let (module, _) = compiler.made(hash, source, preparation).await?;
             let import_free = module.imports().len() == 0;
             import_free.then_some(module).ok_or(Unanswered::Module)
         }
@@ -1402,7 +1607,12 @@ mod tests {
         code: &[u8],
         view_bytes: usize,
     ) -> Result<Prepared, Failure> {
-        futures::executor::block_on(runner.prepare(hash, Code::of(code), view_bytes))
+        futures::executor::block_on(runner.prepare(
+            hash,
+            Code::of(code),
+            view_bytes,
+            Preparation::Needed,
+        ))
     }
 
     const PAGE: usize = 65_536;
@@ -1469,7 +1679,7 @@ mod tests {
         );
     }
 
-    fn a_view(answers: u32) -> Vec<u8> {
+    pub(super) fn a_view(answers: u32) -> Vec<u8> {
         wat::parse_str(format!(
             r#"(module
             (memory (export "memory") 1)
@@ -1486,9 +1696,9 @@ mod tests {
             compile_apart: Some(dir.path().join("no-such-binary")),
         });
         let (hash, code) = ([21; 32], a_view(64));
-        let another_compiles = (runner.compiler.turn.clone().try_lock_owned()).expect("idle");
+        let another_compiles = futures::executor::block_on(runner.another_compiles());
         let mut asked: Vec<_> = (0..24)
-            .map(|_| ViewRunner::prepare(&runner, hash, Code::of(&code), PAGE))
+            .map(|_| ViewRunner::prepare(&runner, hash, Code::of(&code), PAGE, Preparation::Needed))
             .collect();
         for prepared in &mut asked {
             assert!(prepared.as_mut().now_or_never().is_none());
@@ -1523,9 +1733,9 @@ mod tests {
             bytes: &code,
             file: Some((&file, 0)),
         };
-        let another_compiles = (runner.compiler.turn.clone().try_lock_owned()).expect("idle");
+        let another_compiles = futures::executor::block_on(runner.another_compiles());
         let mut asked: Vec<_> = (0..3)
-            .map(|_| ViewRunner::prepare(&runner, hash, in_the_file, PAGE))
+            .map(|_| ViewRunner::prepare(&runner, hash, in_the_file, PAGE, Preparation::Needed))
             .collect();
         for prepared in &mut asked {
             assert!(prepared.as_mut().now_or_never().is_none());
@@ -1553,8 +1763,9 @@ mod tests {
         let (kept, new) = (a_view(64), a_view(128));
         prepared(&runner(), [23; 32], &kept, PAGE).expect("compiles");
         let runner = runner();
-        let _another_compiles = (runner.compiler.turn.clone().try_lock_owned()).expect("idle");
-        let mut waiting = ViewRunner::prepare(&runner, [24; 32], Code::of(&new), PAGE);
+        let _another_compiles = futures::executor::block_on(runner.another_compiles());
+        let mut waiting =
+            ViewRunner::prepare(&runner, [24; 32], Code::of(&new), PAGE, Preparation::Needed);
         assert!(waiting.as_mut().now_or_never().is_none());
         let ready = prepared(&runner, [23; 32], &kept, PAGE).expect("maps");
         assert_eq!(ready.source, CodeSource::Disk);

@@ -104,7 +104,14 @@ async fn seat(runner: &dyn ViewRunner, init_loops: bool) -> Seat {
         .replace("FAR", &far);
     let code = wat::parse_str(text).expect("the case's view");
     let hash = [0xc0 + u8::from(init_loops); 32];
-    let prepared = runner.prepare(hash, Code::of(&code), VIEW_BYTES).await;
+    let prepared = runner
+        .prepare(
+            hash,
+            Code::of(&code),
+            VIEW_BYTES,
+            crate::Preparation::Needed,
+        )
+        .await;
     let prepared = prepared.unwrap_or_else(|why| panic!("not prepared: {why}"));
     let (land, landed) = Landing::channel();
     let (tells, past) = async_channel::unbounded();

@@ -17,7 +17,8 @@ use super::node::{Node, node_on, section_of};
 use super::*;
 use crate::code::{self, Grammar, Making, Read};
 use crate::contract::{
-    Entries, Failure, Landed, Landing, Prepared, SeatId, Unanswered, ViewInstance, ViewRunner,
+    Entries, Failure, Landed, Landing, Preparation, Prepared, SeatId, Unanswered, ViewInstance,
+    ViewRunner,
 };
 use crate::runtime::Roster;
 use crate::runtime::roster::{On, ProgramListing};
@@ -234,8 +235,9 @@ impl Language {
             (hash, module)
         });
         let (hash, module) = named.await.map_err(|lost| lost.to_string())?;
+        // The text can draw before its colours arrive.
         match runner
-            .prepare(hash, module.code(), View::view_bytes())
+            .prepare(hash, module.code(), View::view_bytes(), Preparation::Ahead)
             .await
         {
             Ok(prepared) => Ok(Module::Prepared {

@@ -71,13 +71,13 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
     let runner = web_runner();
     let hash = [1; 32];
     let held = runner
-        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     assert_eq!(held.source, CodeSource::Cold);
     assert_eq!(
         runner
-            .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+            .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE, Preparation::Needed)
             .await
             .expect("prepares")
             .source,
@@ -112,7 +112,7 @@ async fn a_view_opens_and_a_kept_module_runs_with_no_file_asked_of_the_node() {
     let scripts = scripts_started();
     let hash = [10; 32];
     let _held = runner
-        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let _one = seated(&runner, hash).await;
@@ -132,7 +132,7 @@ async fn a_module_carrying_its_parts_runs_the_entries_its_seat_names() {
     let hash = [9; 32];
     let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_PARTS).expect("parses");
     let _held = runner
-        .prepare(hash, Code::of(&code), 4 * PAGE)
+        .prepare(hash, Code::of(&code), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     for (entries, ran) in [
@@ -166,7 +166,7 @@ async fn a_grow_past_the_view_memory_setting_is_memory() {
         (func (export "tick") (param i32 i32) (result i64) i64.const 0)"#,
     );
     let _held = runner
-        .prepare(hash, Code::of(&code), 4 * PAGE)
+        .prepare(hash, Code::of(&code), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
@@ -184,7 +184,7 @@ async fn a_panic_hook_hands_its_first_line_over() {
         (func (export "tick") (param i32 i32) (result i64) unreachable)"#,
     );
     let _held = runner
-        .prepare(hash, Code::of(&code), 4 * PAGE)
+        .prepare(hash, Code::of(&code), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
@@ -216,7 +216,12 @@ async fn a_view_missing_an_export_is_a_fault() {
     let runner = web_runner();
     let hash = [4; 32];
     let _held = runner
-        .prepare(hash, Code::of(&view(r#"(func (export "init"))"#)), 4 * PAGE)
+        .prepare(
+            hash,
+            Code::of(&view(r#"(func (export "init"))"#)),
+            4 * PAGE,
+            Preparation::Needed,
+        )
         .await
         .expect("prepares");
     let (landed, _) = seat(&runner, hash).await;
@@ -231,7 +236,7 @@ async fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
     let runner = web_runner();
     let hash = [5; 32];
     let _held = runner
-        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
@@ -261,7 +266,7 @@ async fn snapshot_and_restore_answer_a_result() {
         (func (export "restore") (param i32 i32) (result i64) i64.const 0x80600000005)"#,
     );
     let _held = runner
-        .prepare(hash, Code::of(&code), 4 * PAGE)
+        .prepare(hash, Code::of(&code), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
@@ -293,7 +298,7 @@ async fn an_unknown_import_traps_when_called() {
     )
     .expect("parses");
     let _held = runner
-        .prepare(hash, Code::of(&code), 4 * PAGE)
+        .prepare(hash, Code::of(&code), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
@@ -310,7 +315,7 @@ async fn code_nothing_holds_is_freed() {
     let runner = web_runner();
     let hash = [8; 32];
     let held = runner
-        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE, Preparation::Needed)
         .await
         .expect("prepares");
     let (instance, _) = seated(&runner, hash).await;
@@ -327,7 +332,7 @@ async fn code_nothing_holds_is_freed() {
     );
     assert_eq!(
         runner
-            .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+            .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE, Preparation::Needed)
             .await
             .expect("prepares")
             .source,
@@ -341,12 +346,16 @@ async fn the_runner_refuses_what_the_meter_refuses() {
     let started = wat::parse_str(r#"(module (memory (export "memory") 1) (func $go) (start $go))"#)
         .expect("parses");
     assert!(matches!(
-        runner.prepare([9; 32], Code::of(&started), 4 * PAGE).await,
+        runner
+            .prepare([9; 32], Code::of(&started), 4 * PAGE, Preparation::Needed)
+            .await,
         Err(Failure::Unsupported(_))
     ));
     let big = wat::parse_str(r#"(module (memory (export "memory") 8))"#).expect("parses");
     assert!(matches!(
-        runner.prepare([10; 32], Code::of(&big), 4 * PAGE).await,
+        runner
+            .prepare([10; 32], Code::of(&big), 4 * PAGE, Preparation::Needed)
+            .await,
         Err(Failure::Runner(_))
     ));
 }
@@ -409,7 +418,12 @@ async fn kept(runner: &WebRunner) -> Arc<dyn KeptModule> {
 async fn a_kept_module_that_never_returns_holds_up_no_view_and_no_other_module() {
     let runner = web_runner();
     let _held = runner
-        .prepare([16; 32], Code::of(&view(TICKS)), 4 * PAGE)
+        .prepare(
+            [16; 32],
+            Code::of(&view(TICKS)),
+            4 * PAGE,
+            Preparation::Needed,
+        )
         .await
         .expect("prepares");
     let (looping, other) = (kept(&runner).await, kept(&runner).await);

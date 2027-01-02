@@ -10,7 +10,9 @@
 //! it ends as one does on a real runner, at its instance's `stop` or drop.
 
 use super::WasmtimeRunner;
-use crate::contract::{Entries, Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner};
+use crate::contract::{
+    Entries, Fault, Landed, Landing, Preparation, SeatId, ViewInstance, ViewRunner,
+};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -197,8 +199,9 @@ impl ViewRunner for DeferredRunner {
         hash: [u8; 32],
         code: crate::contract::Code<'a>,
         view_bytes: usize,
+        preparation: Preparation,
     ) -> rt::Fut<'a, Result<crate::contract::Prepared, crate::contract::Failure>> {
-        ViewRunner::prepare(&self.inner, hash, code, view_bytes)
+        ViewRunner::prepare(&self.inner, hash, code, view_bytes, preparation)
     }
 
     fn holds_again(&self) -> bool {

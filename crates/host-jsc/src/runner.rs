@@ -21,8 +21,8 @@ use crate::lock;
 use base64::Engine as _;
 use ducktape_host::contract::trace::Trace;
 use ducktape_host::contract::{
-    CodeDir, Describer, Entries, Failure, Fault, Here, KeptModule, Landed, Landing, Prepared,
-    RunnerConfig, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner,
+    CodeDir, Describer, Entries, Failure, Fault, Here, KeptModule, Landed, Landing, Preparation,
+    Prepared, RunnerConfig, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
 use objc2::MainThreadMarker;
 use std::cell::RefCell;
@@ -466,6 +466,7 @@ impl ViewRunner for JscRunner {
         hash: [u8; 32],
         code: ducktape_host::contract::Code<'a>,
         view_bytes: usize,
+        _preparation: Preparation,
     ) -> rt::Fut<'a, Result<Prepared, Failure>> {
         Box::pin(async move {
             self.wasm()?;

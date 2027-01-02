@@ -13,12 +13,24 @@ pub mod trace;
 
 pub const SLICE: u64 = 250_000_000;
 
+/// The caller's demand for code, independent of the runner's execution runtime.
+pub enum Preparation {
+    /// For work someone is waiting on now.
+    Needed,
+    /// For work that need not delay a needed preparation.
+    Ahead,
+    /// Emits the current demand first, then a new value as it changes. `true`
+    /// means needed; `false`, a pending first value, or the stream ending means ahead.
+    Following(rt::BoxStream<'static, bool>),
+}
+
 pub trait ViewRunner: Send + Sync + 'static {
     fn prepare<'a>(
         &'a self,
         hash: [u8; 32],
         code: Code<'a>,
         view_bytes: usize,
+        preparation: Preparation,
     ) -> rt::Fut<'a, Result<Prepared, Failure>>;
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing);
     fn describer(

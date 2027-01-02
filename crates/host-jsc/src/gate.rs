@@ -12,7 +12,7 @@
 //! own, never the main thread (where JSC's answers land).
 
 use ducktape_host::contract::{
-    Code, Entries, Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner,
+    Code, Entries, Fault, Landed, Landing, Preparation, SeatId, ViewInstance, ViewRunner,
 };
 use sha2::Digest as _;
 use std::io::Read as _;
@@ -26,7 +26,7 @@ fn prepared(
     hash: [u8; 32],
     code: &[u8],
 ) -> Result<ducktape_host::contract::Prepared, String> {
-    let prepared = runner.prepare(hash, Code::of(code), VIEW_BYTES);
+    let prepared = runner.prepare(hash, Code::of(code), VIEW_BYTES, Preparation::Needed);
     futures::executor::block_on(prepared).map_err(|failure| format!("prepare: {failure}"))
 }
 

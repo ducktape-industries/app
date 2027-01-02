@@ -1474,7 +1474,7 @@ pub use view_runner::code_dir::CodeDir;
 pub use view_runner::trace;
 pub use view_runner::{
     Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Here, KeptModule, Landed,
-    Landing, Prepared, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner, Watch,
+    Landing, Preparation, Prepared, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner, Watch,
 };
 
 /// How a shell configures its runner.

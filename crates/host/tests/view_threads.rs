@@ -44,7 +44,12 @@ fn seated(
     Prepared,
 ) {
     let code = wat::parse_str(text).expect("parses");
-    let prepared = runner.prepare(hash, Code::of(&code), 4 * PAGE);
+    let prepared = runner.prepare(
+        hash,
+        Code::of(&code),
+        4 * PAGE,
+        ducktape_host::contract::Preparation::Needed,
+    );
     let held = futures::executor::block_on(prepared).expect("compiles");
     runner.instantiate(hash, SeatId("view-threads", 0), Entries::View, land);
     let Ok(Landed::Seated(instance)) = landing.recv_blocking() else {

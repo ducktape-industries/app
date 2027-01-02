@@ -379,6 +379,16 @@ programs and then moves the pin here.
   (`Awaited`, `crates/host/src/runtime/seat/awaited.rs`). That goes on as the pane comes, goes
   out of sight or closes. A pane that still waits for a node to send its code holds nothing back,
   and notifiers wait for no pane to come, since notices must not.
+  On the desktop, after a cache miss, the one native compiler takes code needed
+  by an open pane, a finder, a device request or an op's description ahead
+  of speculative work.
+  The host passes that priority to `ViewRunner::prepare`; a mount promotes
+  the pending compile for that code, even if the original callers have left.
+  An unrelated speculative compile running in the child gives up the slot
+  after the child exits and takes its turn again afterward. This is only a
+  compiler queue: waiting for bytes, a key, or a pane to draw does not by
+  itself reserve the compiler or keep a notifier from using prepared code.
+  The separate rule above for when ordinary notifiers read bytes still holds.
 - **One scale of text sizes.** The app sets its own words on the scale every
   view is set on, the `design` crate's (`type_scale`): four sizes under a
   pointer, five under a finger, each on its own line height. A screen names what

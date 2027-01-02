@@ -266,6 +266,7 @@ impl Mounted {
             self.slot = Slot::Loading;
         }
         self.generation += 1;
+        self.wake.send_replace(());
         self.generation
     }
 
@@ -804,7 +805,10 @@ fn mount(
     if a_state_waits && locked.step.is_none() {
         locked.starts_again();
     }
-    locked.instance = instance;
+    if locked.instance != instance {
+        locked.instance = instance;
+        locked.wake.send_replace(());
+    }
     locked.card = card;
     locked.is_given = is_given;
     if let Slot::Ready(view) = &mut locked.slot {

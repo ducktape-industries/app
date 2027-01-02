@@ -3,7 +3,7 @@
 //! becomes a notice, and what it asks the window thread reaches its network's `Seats`.
 use super::*;
 use crate::backend::views::Program;
-use crate::contract::Entries;
+use crate::contract::{Entries, Preparation};
 use roster::Network;
 
 /// The instance a notifier's requests and perf samples go under: no pane's.
@@ -344,7 +344,11 @@ async fn start_each(programs: Vec<Starting>, asked_of: &Connection) {
         if *stopped.borrow() {
             continue;
         }
-        let loaded = NOTIFIER.load(program, &code, bare, ahead.as_ref(), asked_of);
+        let preparation = match to_come.is_some() {
+            true => Preparation::Needed,
+            false => Preparation::Ahead,
+        };
+        let loaded = NOTIFIER.load(program, &code, bare, ahead.as_ref(), asked_of, preparation);
         let Some(loaded) = until_stopped(stopped.clone(), loaded).await else {
             continue;
         };
@@ -407,6 +411,7 @@ impl Part {
         bare: bool,
         ahead: Option<&ReadAhead>,
         asked_of: &Connection,
+        preparation: Preparation,
     ) -> Result<Option<Result<View, String>>, crate::backend::blobs::Fetch> {
         let Some(view) = self.carried(code, bare, ahead, asked_of).await? else {
             return Ok(None);
@@ -414,7 +419,9 @@ impl Part {
         if let Some(components) = &asked_of.components {
             components.prepares(code, &view.sha256());
         }
-        Ok(Some(self.seated(program, &view, asked_of).await))
+        Ok(Some(
+            self.seated(program, &view, asked_of, preparation).await,
+        ))
     }
 
     pub(super) fn refused(&self, program: &str, reason: &str) {
@@ -463,6 +470,7 @@ impl Part {
         program: &'static str,
         view: &crate::backend::blobs::Blob,
         connection: &Connection,
+        preparation: Preparation,
     ) -> Result<View, String> {
         let shown = self.shown(program);
         let (listing, unknown) = self.listing(view, &shown)?;
@@ -483,7 +491,7 @@ impl Part {
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
         let code = view.sha256();
-        let _held = View::prepare(&**runner, code, view.code(), &shown)
+        let _held = View::prepare(&**runner, code, view.code(), &shown, preparation)
             .await
             .map_err(|failure| failure.to_string())?;
         let mut part = View::seated(
