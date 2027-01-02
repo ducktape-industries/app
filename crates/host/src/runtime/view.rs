@@ -1,4 +1,5 @@
 use super::*;
+use crate::crash::{DrawingReason, DrawingRefusal};
 use crate::shortcuts::Chosen;
 use ducktape_locale::Phrase;
 
@@ -14,6 +15,59 @@ pub use older::Older;
 pub(crate) use subscribers::{Subscribers, Topic};
 
 // ---------- the view ----------
+
+/// The local explanation of a stopped view, with reportable facts only for a refused drawing.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ViewFault {
+    words: String,
+    refusal: Option<DrawingRefusal>,
+}
+
+impl From<String> for ViewFault {
+    fn from(words: String) -> Self {
+        Self {
+            words,
+            refusal: None,
+        }
+    }
+}
+
+impl From<wire::Refused> for ViewFault {
+    fn from(refused: wire::Refused) -> Self {
+        let reason = match refused.reason() {
+            wire::Refused::Duplicate(_) => DrawingReason::DuplicateId,
+            _ => DrawingReason::InvalidDrawing,
+        };
+        let words = refused.to_string();
+        let at = match refused {
+            wire::Refused::At { at, .. } => Some(at),
+            _ => None,
+        };
+        Self {
+            words,
+            refusal: Some(DrawingRefusal { reason, at }),
+        }
+    }
+}
+
+impl ViewFault {
+    fn drawing(reason: DrawingReason, words: String) -> Self {
+        Self {
+            words,
+            refusal: Some(DrawingRefusal { reason, at: None }),
+        }
+    }
+
+    fn words(&self) -> &str {
+        &self.words
+    }
+}
+
+impl std::fmt::Display for ViewFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.words())
+    }
+}
 
 /// How long a press or key stays a view's activation: the web's transient
 /// activation duration.
@@ -377,8 +431,8 @@ pub(super) struct View {
     /// so periodic view subscriptions use this list — driven from the window
     /// thread's own redraw, never from a thread that would have to wake it.
     pub clocks: Vec<kernel::Clock>,
-    /// The trap that ended the view, if one did. A faulted view never ticks again.
-    pub fault: Option<String>,
+    /// Why the view ended, if it did. A faulted view never ticks again.
+    pub(super) fault: Option<ViewFault>,
     pub(crate) past_memory: bool,
     /// Its call in flight ran on past a press that waits for it, and was stopped for that (`ends_as_it_runs_on`).
     pub(in crate::runtime) ran_on: bool,
@@ -545,7 +599,11 @@ impl View {
 
     /// Ends the instance for `why`: it is never entered again.
     pub(in crate::runtime) fn end(&mut self, why: String) {
-        self.fault = Some(why);
+        self.finish(why.into());
+    }
+
+    fn finish(&mut self, fault: ViewFault) {
+        self.fault = Some(fault);
         self.say_farewell();
     }
 
@@ -649,21 +707,23 @@ pub fn prepared_on_for_test(
 /// is trusted — the counts, the tree.
 /// The frame's style entries join `styles`, the table of the tree the host
 /// holds (a whole tree's replace it); a refused frame leaves it as it was.
-pub(super) fn shape(
+fn shape(
     landed: crate::contract::FrameBytes,
     styles: &mut wire::Styles,
-) -> Result<(wire::Frame, wire::SanitizeReport), String> {
-    let mut frame = match landed.read {
-        Some(read) => *read?,
-        None => wire::decode::<wire::Frame>(&landed.bytes)?,
+) -> Result<(wire::Frame, wire::SanitizeReport), ViewFault> {
+    let read = match landed.read {
+        Some(read) => read.map(|frame| *frame),
+        None => wire::decode::<wire::Frame>(&landed.bytes),
     };
+    let mut frame =
+        read.map_err(|words| ViewFault::drawing(DrawingReason::UnreadableDrawing, words))?;
     if frame.unchanged {
         frame.root = None;
     }
     if frame.unchanged || frame.root.is_some() {
         frame.patches = Vec::new();
     }
-    let cuts = wire::sanitize(&mut frame, styles).map_err(|refused| refused.to_string())?;
+    let cuts = wire::sanitize(&mut frame, styles)?;
     Ok((frame, cuts))
 }
 

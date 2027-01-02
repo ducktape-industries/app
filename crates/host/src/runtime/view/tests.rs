@@ -60,11 +60,18 @@ fn a_vm_dump_keeps_the_trap_stack_without_guest_memory() {
     view.memory_mut_for_test()[1024..1024 + secret.len()].copy_from_slice(secret);
     view.init("wat").unwrap();
     view.tick();
-    let fault = view.fault.clone().expect("tick traps");
+    let fault = view
+        .fault
+        .as_ref()
+        .map(ViewFault::words)
+        .expect("tick traps");
     let failure = view.failure(own(fault));
     let Failure::Trapped(stopped) = failure else {
         panic!("a trap reports its VM diagnostics");
     };
+    assert!(
+        matches!(&stopped.stop, crate::crash::ScreenStop::Trace(Some(trace)) if trace.trap == "unreachable")
+    );
     assert!(stopped.vm_dump.contains("Runner: Wasmtime"));
     assert!(stopped.vm_dump.contains("View SHA256:"));
     assert!(stopped.vm_dump.contains("wasm function"));
@@ -73,6 +80,64 @@ fn a_vm_dump_keeps_the_trap_stack_without_guest_memory() {
         !stopped
             .vm_dump
             .contains(std::str::from_utf8(secret).unwrap())
+    );
+}
+
+#[test]
+fn a_refused_drawing_reports_only_the_reason_and_child_indices() {
+    use crate::crash::{Ran, of_a_screen};
+
+    const PRIVATE_ID: &str = "row-with-someone-elses-words";
+    let container = |id, children| {
+        wire::Node::Container(wire::ContainerNode {
+            id,
+            children,
+            style: crate::render::plain_style(),
+            interactivity: None,
+        })
+    };
+    let row = || container(Some(wire::ElementIdWire::Name(PRIVATE_ID.into())), vec![]);
+    let root = container(
+        None,
+        vec![
+            wire::Node::Space,
+            wire::Node::Space,
+            container(None, vec![row(), row()]),
+        ],
+    );
+    let mut view = scripted_view();
+    answer(
+        &mut view,
+        &crate::render::sent(wire::Frame {
+            root: Some(root),
+            ..Default::default()
+        }),
+    );
+    let fault = view.fault.as_ref().expect("the drawing stops the view");
+    assert!(fault.words().contains(PRIVATE_ID));
+    let Failure::Trapped(stopped) = view.failure(own(fault)) else {
+        panic!("the stopped view has a report");
+    };
+    let app = "4f1d0c6b2a9e8d7c5b3a190f8e6d4c2b0a917f35";
+    let commit = "9c2e7a1b4d6f8035e1c9a7b5d3f10e2c4a6b8d70";
+    let ran = Ran {
+        program: "acme/orders",
+        commit,
+        code: abi::BlobId::Sha256([0x5e; 32]),
+    };
+    let report = of_a_screen(app, ran, &stopped.stop);
+    let fields: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(
+        fields,
+        serde_json::json!({
+            "app": app,
+            "on": std::env::consts::OS,
+            "program": "acme/orders",
+            "commit": commit,
+            "code": "5e".repeat(32),
+            "trap": "frame_refused",
+            "refusal": { "reason": "duplicate_id", "at": [2, 1] },
+        })
     );
 }
 
@@ -144,7 +209,7 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
     };
     let mut view = scripted_view();
     answer(&mut view, &whole(0));
-    assert_eq!((view.fault.as_deref(), view.styles.len()), (None, 1));
+    assert_eq!((view.fault.is_none(), view.styles.len()), (true, 1));
 
     let patch = wire::Frame {
         patches: vec![wire::Patch::Replace {
@@ -155,7 +220,7 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
         ..Default::default()
     };
     answer(&mut view, &patch);
-    assert_eq!((view.fault.as_deref(), view.styles.len()), (None, 2));
+    assert_eq!((view.fault.is_none(), view.styles.len()), (true, 2));
     assert_eq!(view.root(), Some(&boxed(1)));
     assert_eq!(
         view.styles[wire::StyleId(1)].size.height,
@@ -168,15 +233,15 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
 
     answer(&mut view, &whole(0));
     assert_eq!(
-        (view.fault.as_deref(), view.styles.len()),
-        (None, 1),
+        (view.fault.is_none(), view.styles.len()),
+        (true, 1),
         "a whole frame's table is the table"
     );
 
     // the id the patch's entry had, in a table that no longer holds it
     answer(&mut view, &whole(1));
     assert_eq!(
-        view.fault.as_deref(),
+        view.fault.as_ref().map(ViewFault::words),
         Some("Container at []: a node names a style its table does not hold")
     );
     assert_eq!(view.root(), Some(&boxed(0)), "the refused tree is not held");
@@ -225,7 +290,7 @@ fn a_hostile_sheet_or_back_is_refused() {
                 ..Default::default()
             }),
         );
-        view.fault.clone()
+        view.fault.as_ref().map(|fault| fault.words.clone())
     };
     let holds = |children| backed(2, vec![sheet("s1", vec![0.6, 1.], children)]);
     assert_eq!(
@@ -479,7 +544,12 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     assert_eq!(view.unknown_logged.len(), 1, "{:?}", view.unknown_logged);
     frame[second] = 0xc1;
     answer_bytes(&mut view, &frame);
-    let fault = view.fault.clone().expect("the view stopped");
+    let fault = view
+        .fault
+        .as_ref()
+        .expect("the view stopped")
+        .words()
+        .to_owned();
     assert!(fault.starts_with("node at [1]: "), "{fault}");
 
     let says_both = |built: u32| {
@@ -500,9 +570,17 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     );
     assert_eq!(later.to_string(), says_both(next));
     view.listing.wire = wire::WIRE_LEVEL.to_string();
-    assert!(
-        matches!(view.failure(own(&fault)), Failure::Trapped(stopped) if stopped.reason == own(&fault))
-    );
+    let Failure::Trapped(stopped) = view.failure(own(&fault)) else {
+        panic!("the stopped view has a report");
+    };
+    assert_eq!(stopped.reason, own(&fault));
+    assert!(matches!(
+        stopped.stop,
+        crate::crash::ScreenStop::Refusal(DrawingRefusal {
+            reason: DrawingReason::UnreadableDrawing,
+            at: None
+        })
+    ));
 }
 
 fn growing_past_memory(in_init: bool) -> View {
@@ -553,11 +631,15 @@ fn a_view_past_its_memory_stops_as_that_whatever_wire_it_was_built_at() {
     let mut view = growing_past_memory(false);
     view.init("past-memory").expect("init grows nothing");
     view.tick();
-    let fault = view.fault.clone().expect("the grow stopped the view");
+    let fault = view
+        .fault
+        .as_ref()
+        .map(ViewFault::words)
+        .expect("the grow stopped the view");
     assert_eq!(fault, Fault::Memory.to_string());
-    let failure = view.failure(own(&fault));
+    let failure = view.failure(own(fault));
     assert_eq!(failure.title().english(), "This screen stopped");
-    assert_eq!(failure.said().english(), &*fault);
+    assert_eq!(failure.said().english(), fault);
     assert_eq!(
         failure.said().said(Tongue::brought("ko")),
         "이 화면의 메모리 사용량이 이 기기에 설정된 프로그램 한도를 초과했습니다"
@@ -763,7 +845,7 @@ fn a_stopped_view_is_replaced_by_the_next_deployment() {
     });
     let ok = |len: usize| format!("i64.const {}", wire::abi::pack(0, len as u32));
     let mut old = wat_view(&ok(1), &ok(1), Some(&frame));
-    old.fault = Some("trapped for the test".into());
+    old.fault = Some("trapped for the test".to_owned().into());
     let (swapped, _) = swap(old, wat_code(&ok(1), &ok(1), Some(&frame)));
     let fresh = swapped.expect("a stopped view is replaced");
     assert!(fresh.staged && init_ran(&fresh), "started clean");
@@ -1057,8 +1139,8 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
         let name = format!("`{}`", own.as_str());
         assert!(
             view.fault
-                .as_deref()
-                .is_some_and(|fault| fault.contains(&name)),
+                .as_ref()
+                .is_some_and(|fault| fault.words().contains(&name)),
             "{name}: {:?}",
             view.fault
         );

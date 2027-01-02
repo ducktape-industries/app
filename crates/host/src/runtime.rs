@@ -1271,7 +1271,7 @@ pub fn fault_for_test(network: &Network, program: &str, instance: u64) {
     let Slot::Ready(view) = &mut locked.slot else {
         panic!("{program} is not seated");
     };
-    view.fault = Some("trapped for the test".into());
+    view.fault = Some("trapped for the test".to_owned().into());
     locked.wake.send_replace(());
 }
 

@@ -585,8 +585,8 @@ impl View {
         if self.ticks == 0 {
             return Handover::Has(self.from.as_ref().map(|left| left.state.clone()));
         }
-        if let Some(fault) = self.fault.clone() {
-            state_dropped(self.program, Some(to), "view_stopped", &fault);
+        if let Some(fault) = &self.fault {
+            state_dropped(self.program, Some(to), "view_stopped", fault.words());
             return Handover::Has(None);
         }
         let landing = self.begin_state();
@@ -868,20 +868,27 @@ impl View {
             () if self.ran_on => Some("fuel"),
             () => None,
         };
-        let trace = match (self.running.trace(), why) {
-            (Some(trace), Some(trap)) => Some(Trace { trap, ..trace }),
-            (None, Some(trap)) => Some(Trace {
-                trap,
-                place: None,
-                stack: Vec::new(),
-            }),
-            (trace, None) => trace,
+        let refusal = self.fault.as_ref().and_then(|fault| fault.refusal.clone());
+        let stop = match (why, refusal) {
+            (None, Some(refusal)) => crate::crash::ScreenStop::Refusal(refusal),
+            (why, _) => {
+                let trace = match (self.running.trace(), why) {
+                    (Some(trace), Some(trap)) => Some(Trace { trap, ..trace }),
+                    (None, Some(trap)) => Some(Trace {
+                        trap,
+                        place: None,
+                        stack: Vec::new(),
+                    }),
+                    (trace, None) => trace,
+                };
+                crate::crash::ScreenStop::Trace(trace)
+            }
         };
         let stopped = |reason, code: Option<&ViewCode>| {
             Box::new(super::super::seat::Stopped {
                 reason,
                 vm_dump,
-                trace,
+                stop,
                 code: code.and_then(|code| code.blob),
             })
         };

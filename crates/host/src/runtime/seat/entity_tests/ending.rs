@@ -4,6 +4,7 @@
 use super::super::first_frame_tests::frames_wat;
 use super::super::past_a_slice::RUNS_ON;
 use super::*;
+use crate::crash::ScreenStop;
 
 fn press(mounted: &Arc<Mutex<Mounted>>) {
     match &mut lock(mounted).slot {
@@ -377,8 +378,10 @@ fn says_it_ran_on(seat: &Entity<Seat>, native: &VisualTestContext) {
     let why = stop.expect("its pane says nothing of a stop").why;
     assert_eq!(why.words, phrase!(view_ran_on));
     assert!(why.retry, "nothing brings it back");
-    let trace = why.stopped.expect("no stop to send").trace;
-    assert_eq!(trace.expect("a report without why").trap, "fuel");
+    let ScreenStop::Trace(Some(trace)) = why.stopped.expect("no stop to send").stop else {
+        panic!("a report without a VM trace");
+    };
+    assert_eq!(trace.trap, "fuel");
 }
 
 /// A view in a tick that never returns, and a person's press that waits for it.

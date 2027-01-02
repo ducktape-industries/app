@@ -2873,7 +2873,7 @@ impl Seat {
         let Some((code, road)) = code.zip(cx.try_global::<Road>().cloned()) else {
             return asking;
         };
-        let (asked, trace) = (asking.downgrade(), stopped.trace.clone());
+        let (asked, stop) = (asking.downgrade(), stopped.stop.clone());
         cx.spawn(async move |_, cx| {
             let built_from = crate::runtime::kernel::built_from(&connection, &code);
             let commit = built_from.await;
@@ -2885,7 +2885,7 @@ impl Seat {
                 commit: &commit,
                 code,
             };
-            let report = crate::crash::of_a_screen(road.app, ran, trace.as_ref());
+            let report = crate::crash::of_a_screen(road.app, ran, &stop);
             let _ = asked.update(cx, |asked, cx| asked.may_send(report, cx));
         })
         .detach();

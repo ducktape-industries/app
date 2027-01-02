@@ -1907,6 +1907,10 @@ That press is the one way out: nothing else in the app asks anything of that add
 sends by itself, and a report that is closed is gone (`crates/host/src/crash/tests.rs` holds
 it). A report is numbers and words out of short lists: the build, the kind of device, the
 program with the commit and digest of its code, the kind of stop and its place in the source.
+When a drawing is refused and the screen stops, the frame checks keep a fixed reason and, if
+known, the child indices of the node they refused. The report shows these instead of a source
+line and stack. Node IDs, keys, screen contents and the local error stay on the device. A
+patch refused during tree merge only asks for a fresh frame; it does not open a report.
 A panic's message stays in what is copied, because it can quote what the person was writing,
 and so does the network's id. The network hears nothing of it, since whoever runs it cannot
 mend the app.

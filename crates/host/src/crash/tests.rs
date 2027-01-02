@@ -91,7 +91,20 @@ fn a_screen() -> String {
             },
         ],
     };
-    of_a_screen(APP, ran, Some(&trace))
+    of_a_screen(APP, ran, &ScreenStop::Trace(Some(trace)))
+}
+
+fn a_refusal() -> String {
+    let ran = Ran {
+        program: "acme/orders",
+        commit: COMMIT,
+        code: abi::BlobId::Sha256([0x5e; 32]),
+    };
+    let refusal = DrawingRefusal {
+        reason: DrawingReason::UndeclaredCapability,
+        at: None,
+    };
+    of_a_screen(APP, ran, &ScreenStop::Refusal(refusal))
 }
 
 #[test]
@@ -168,7 +181,7 @@ fn nothing_leaves_but_what_was_shown_by_the_press_under_it(cx: &mut TestAppConte
     let progress = |cx: &TestAppContext| asking.read_with(cx, |asking, _| asking.progress());
     asking.update(cx, |asking, cx| {
         asking.send(cx);
-        asking.may_send(a_screen(), cx);
+        asking.may_send(a_refusal(), cx);
         asking.send(cx);
         asking.show(cx);
         asking.cancel(cx);
@@ -182,14 +195,14 @@ fn nothing_leaves_but_what_was_shown_by_the_press_under_it(cx: &mut TestAppConte
         asking.send(cx);
         asking.send(cx);
     });
-    assert_eq!(address.sent(), [a_screen()]);
+    assert_eq!(address.sent(), [a_refusal()]);
     address.answers(Answer::NotThrough, cx);
     assert_eq!(progress(cx), Progress::Answered(Answer::NotThrough));
     asking.update(cx, |asking, cx| asking.send(cx));
     address.answers(Answer::Taken, cx);
     assert_eq!(progress(cx), Progress::Answered(Answer::Taken));
     asking.update(cx, |asking, cx| asking.send(cx));
-    assert_eq!(address.sent(), [a_screen(), a_screen()]);
+    assert_eq!(address.sent(), [a_refusal(), a_refusal()]);
 }
 
 #[gpui_kit::test]

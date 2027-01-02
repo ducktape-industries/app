@@ -104,12 +104,48 @@ pub(crate) struct Ran<'a> {
     pub code: abi::BlobId,
 }
 
+/// The reportable facts about a stopped screen, not the error spoken on the device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScreenStop {
+    Trace(Option<Trace>),
+    Refusal(DrawingRefusal),
+}
+
+/// The only facts of a drawing refusal that may go into the report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DrawingRefusal {
+    pub reason: DrawingReason,
+    pub at: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrawingReason {
+    DuplicateId,
+    InvalidDrawing,
+    UnreadableDrawing,
+    UndeclaredCapability,
+    SpotlightRestriction,
+}
+
+impl DrawingReason {
+    fn word(self) -> &'static str {
+        match self {
+            Self::DuplicateId => "duplicate_id",
+            Self::InvalidDrawing => "invalid_drawing",
+            Self::UnreadableDrawing => "unreadable_drawing",
+            Self::UndeclaredCapability => "undeclared_capability",
+            Self::SpotlightRestriction => "spotlight_restriction",
+        }
+    }
+}
+
 struct Stop<'a> {
     trap: &'a str,
     place: Option<&'a str>,
     stack: &'a [Step],
     /// The app's own build id, for reading the offsets of its stack.
     binary: Option<&'a str>,
+    refusal: Option<&'a DrawingRefusal>,
 }
 
 /// Whether `said` is a commit in full: what a build of a tree that was changed since says is none.
@@ -154,17 +190,32 @@ fn report(app: &str, ran: Option<Ran>, stop: Stop) -> String {
         Some(format!("  \"{name}\": {word}"))
     });
     let steps = (!stop.stack.is_empty()).then(|| format!("  \"stack\": {}", stack(stop.stack)));
-    let fields: Vec<String> = words.chain(steps).collect();
+    let refusal = stop.refusal.map(|refusal| {
+        let reason = serde_json::Value::from(refusal.reason.word());
+        let at = serde_json::json!(refusal.at);
+        format!("  \"refusal\": {{\"reason\": {reason}, \"at\": {at}}}")
+    });
+    let fields: Vec<String> = words.chain(steps).chain(refusal).collect();
     format!("{{\n{}\n}}", fields.join(",\n"))
 }
 
 /// The report of a screen that stopped.
-pub(crate) fn of_a_screen(app: &str, ran: Ran, trace: Option<&Trace>) -> String {
-    let stop = Stop {
-        trap: trace.map_or("unknown", |trace| trace.trap),
-        place: trace.and_then(|trace| trace.place.as_deref()),
-        stack: trace.map_or(&[], |trace| &trace.stack),
-        binary: None,
+pub(crate) fn of_a_screen(app: &str, ran: Ran, stopped: &ScreenStop) -> String {
+    let stop = match stopped {
+        ScreenStop::Trace(trace) => Stop {
+            trap: trace.as_ref().map_or("unknown", |trace| trace.trap),
+            place: trace.as_ref().and_then(|trace| trace.place.as_deref()),
+            stack: trace.as_ref().map_or(&[], |trace| trace.stack.as_slice()),
+            binary: None,
+            refusal: None,
+        },
+        ScreenStop::Refusal(refusal) => Stop {
+            trap: "frame_refused",
+            place: None,
+            stack: &[],
+            binary: None,
+            refusal: Some(refusal),
+        },
     };
     report(app, Some(ran), stop)
 }
@@ -202,6 +253,7 @@ impl Own {
             place: None,
             stack: &in_the_binary(end.stack),
             binary: Some(&self.binary),
+            refusal: None,
         };
         let report = report(&self.app, None, stop);
         Some(Ended {
@@ -277,6 +329,7 @@ impl Watched {
             place,
             stack: &in_the_binary(stack),
             binary: self.binary.as_deref(),
+            refusal: None,
         };
         let ended = Ended {
             report: report(self.app, None, stop),

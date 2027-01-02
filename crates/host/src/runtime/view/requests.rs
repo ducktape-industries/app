@@ -580,9 +580,11 @@ impl View {
             Landed::Frame(frame) => Ok(frame),
             Landed::Fault(fault) => {
                 self.past_memory |= fault == Fault::Memory;
-                Err(fault.to_string())
+                Err(ViewFault::from(fault.to_string()))
             }
-            other => Err(format!("the view answered a tick with {other:?}")),
+            other => Err(ViewFault::from(format!(
+                "the view answered a tick with {other:?}"
+            ))),
         };
         if perf::on() {
             perf::record(key, "fuel.tick", self.fuel_used());
@@ -595,7 +597,7 @@ impl View {
             perf::record(key, "frame_bytes", frame.bytes.len() as u64);
             let _decoded = perf::time(key, "tick.decode");
             match headless {
-                true => notifier::turn(&frame.bytes, level),
+                true => notifier::turn(&frame.bytes, level).map_err(ViewFault::from),
                 false => shape(frame, &mut self.styles),
             }
         });
@@ -603,8 +605,9 @@ impl View {
             match shaped.0.undeclared(&self.listing.capabilities) {
                 Some(capability) => {
                     let name = capability.as_str();
-                    Err(format!(
-                        "the view places a {name} piece, and its manifest does not declare `{name}`"
+                    Err(ViewFault::drawing(
+                        DrawingReason::UndeclaredCapability,
+                        format!("the view places a {name} piece, and its manifest does not declare `{name}`"),
                     ))
                 }
                 None => Ok(shaped),
@@ -612,8 +615,9 @@ impl View {
         });
         let outcome = outcome.and_then(|shaped| {
             match super::spotlight::beyond(&shaped.0, &self.listing.capabilities) {
-                Some(piece) => Err(format!(
-                    "the view places {piece}, which one that lays out Spotlight may not"
+                Some(piece) => Err(ViewFault::drawing(
+                    DrawingReason::SpotlightRestriction,
+                    format!("the view places {piece}, which one that lays out Spotlight may not"),
                 )),
                 None => Ok(shaped),
             }
@@ -685,17 +689,16 @@ impl View {
                     perf::gauge(key, "memory", self.running.memory_bytes() as u64);
                 }
             }
-            Err(trap) => {
+            Err(fault) => {
                 perf::count(key, "faults", 1);
-                let reason = trap;
                 tracing::warn!(
                     target: "ducktape::app",
                     program = self.program,
                     reason = "program_view_trapped",
-                    error = %reason,
+                    error = %fault,
                     "program view ended"
                 );
-                self.end(reason);
+                self.finish(fault);
                 self.frame_rev += 1;
             }
         }

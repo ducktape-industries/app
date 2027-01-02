@@ -4844,7 +4844,7 @@ fn a_view_that_stopped_may_be_copied_and_none_is_sent_that_nobody_can_mend(
         let failure = Failure::Trapped(Box::new(Stopped {
             reason: noded_client::words::own("unreachable executed"),
             vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
-            trace: None,
+            stop: crate::crash::ScreenStop::Trace(None),
             code,
         }));
         mounted.lock().unwrap().show(0, Slot::Failed(failure));
@@ -5330,7 +5330,7 @@ fn next_after_a_close_undrawn(
         native.run_until_parked();
     }
     if let Slot::Ready(view) = &mut lock(&mounted).slot {
-        view.fault = fault;
+        view.fault = fault.map(Into::into);
     }
     let instance = seat.read_with(&native, |seat, _| seat.instance());
     let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
