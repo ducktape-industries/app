@@ -1,6 +1,7 @@
 //! A follow of a program, on the node's one session, carries its changes and its standing queries
-//! (`program.watch`), and a view hears every request it has on one feed through one joint, so one
-//! block lands in one redraw.
+//! (`program.watch`), and a view hears every request it has on one feed through one joint, so what a
+//! follow says of one block lands in one redraw. A node stands so many queries on a follow, and a feed
+//! has as many follows as its queries take.
 use super::*;
 use noded_client::Heard;
 use noded_client::wire::{Outcome, Pushed, Tip, Watch, Writes};
@@ -250,6 +251,62 @@ pub(super) async fn socket(
     pushing.run().await
 }
 
+/// The follows one feed's questions stand on.
+#[derive(Default)]
+struct Follows {
+    each: Vec<OneFollow>,
+    heard: futures::stream::SelectAll<rt::BoxStream<'static, Told>>,
+}
+
+struct OneFollow {
+    watching: noded_client::Watching,
+    /// What the node was asked on it, each with the tip its frame was signed over.
+    sent: BTreeMap<u32, Tip>,
+}
+
+/// What one of the follows heard, by its place among them, or nothing once its socket closed.
+type Told = (usize, Option<noded_client::Result<Heard>>);
+
+type Opened = (
+    noded_client::Watching,
+    rt::BoxStream<'static, noded_client::Result<Heard>>,
+);
+
+impl Follows {
+    fn add(&mut self, (watching, hears): Opened) {
+        use futures::StreamExt as _;
+        let nth = self.each.len();
+        let heard = hears.map(move |heard| (nth, Some(heard)));
+        let closed = futures::stream::iter([(nth, None)]);
+        self.heard.push(Box::pin(heard.chain(closed)));
+        self.each.push(OneFollow {
+            watching,
+            sent: BTreeMap::new(),
+        });
+    }
+
+    fn sent(&self, id: u32) -> bool {
+        self.each.iter().any(|follow| follow.sent.contains_key(&id))
+    }
+
+    fn forget(&mut self, id: u32) -> Option<Tip> {
+        (self.each.iter_mut()).find_map(|follow| follow.sent.remove(&id))
+    }
+
+    /// Lets go of what nobody holds any more, which makes room on the follow it stood on.
+    fn drop_all_but(&mut self, held: &BTreeMap<u32, Standing>) -> bool {
+        self.each.iter_mut().all(|OneFollow { watching, sent }| {
+            let gone: Vec<u32> = (sent.keys().copied())
+                .filter(|id| !held.contains_key(id))
+                .collect();
+            gone.into_iter().all(|id| {
+                sent.remove(&id);
+                watching.send(Watch::Drop { id })
+            })
+        })
+    }
+}
+
 struct Pushing<'a> {
     client: &'a RpcClient,
     program: &'a str,
@@ -325,7 +382,7 @@ impl Pushing<'_> {
     async fn followed(&self) -> noded_client::Result<String> {
         let writes = self.hears.writes();
         match self.client.watch(self.program, writes).await {
-            Ok((watching, hears)) => self.watched(&watching, hears).await,
+            Ok(first) => self.watched(first).await,
             Err(noded_client::Error::Failed { status: 404, .. }) => {
                 let changes = self.client.changed_keys(self.program).await?;
                 self.reopened();
@@ -351,26 +408,29 @@ impl Pushing<'_> {
         ));
     }
 
-    /// The questions go out right behind the follow, before the node has said that it took it.
-    async fn watched(
-        &self,
-        watching: &noded_client::Watching,
-        mut hears: impl futures::Stream<Item = noded_client::Result<Heard>> + Unpin,
-    ) -> noded_client::Result<String> {
+    /// The questions go out right behind the follow, before the node has said that it took it. The first follow alone
+    /// hears what this feed does of the program's keys; a further one is for the questions the others have no room for.
+    async fn watched(&self, first: Opened) -> noded_client::Result<String> {
         use futures::StreamExt as _;
-        let (mut sent, mut parked) = (BTreeMap::new(), BTreeSet::new());
+        let mut follows = Follows::default();
+        follows.add(first);
+        let mut parked = BTreeSet::new();
         let mut heads = None;
         let mut stands = false;
         loop {
-            let open = self.asked(watching, &mut sent, &mut parked).await;
+            let open = match self.asked(&mut follows, &mut parked).await {
+                Ok(open) => open,
+                Err(error) if !stands => return Err(error),
+                Err(error) => return Ok(error.to_string()),
+            };
             if stands && !open {
                 return Ok("the socket closed".to_owned());
             }
             if !parked.is_empty() {
                 heads.get_or_insert_with(|| heads_feed(self.client));
             }
-            let heard = tokio::select! {
-                heard = hears.next() => heard,
+            let (nth, heard) = tokio::select! {
+                Some(told) = follows.heard.next() => told,
                 () = self.standings.moved.notified() => continue,
                 () = next_head(heads.as_ref()), if !parked.is_empty() => {
                     parked.clear();
@@ -378,11 +438,14 @@ impl Pushing<'_> {
                 }
             };
             match heard {
-                Some(Ok(Heard::Stands)) => {
+                Some(Ok(Heard::Stands)) if nth == 0 => {
                     stands = true;
                     self.reopened();
                 }
-                Some(Ok(Heard::Pushed(pushed))) => self.heard(pushed, &mut sent, &mut parked).await,
+                Some(Ok(Heard::Stands)) => {}
+                Some(Ok(Heard::Pushed(pushed))) => {
+                    self.heard(pushed, &mut follows, &mut parked).await
+                }
                 Some(Err(error)) if !stands => return Err(error),
                 Some(Err(error)) => return Ok(error.to_string()),
                 None => return Ok("the socket closed".to_owned()),
@@ -390,39 +453,45 @@ impl Pushing<'_> {
         }
     }
 
+    /// A node stands only so many questions on one follow.
+    async fn with_room<'f>(
+        &self,
+        follows: &'f mut Follows,
+    ) -> noded_client::Result<&'f mut OneFollow> {
+        let has_room =
+            |follow: &OneFollow| follow.sent.len() < noded_client::wire::MOST_LISTED as usize;
+        let nth = match follows.each.iter().position(has_room) {
+            Some(nth) => nth,
+            None => {
+                let writes = Hears::NoKey.writes();
+                follows.add(self.client.watch(self.program, writes).await?);
+                follows.each.len() - 1
+            }
+        };
+        Ok(&mut follows.each[nth])
+    }
+
     async fn asked(
         &self,
-        watching: &noded_client::Watching,
-        sent: &mut BTreeMap<u32, Tip>,
+        follows: &mut Follows,
         parked: &mut BTreeSet<u32>,
-    ) -> bool {
-        let (asks, drops) = {
+    ) -> noded_client::Result<bool> {
+        let asks: Vec<_> = {
             let table = lock(&self.standings.table);
             parked.retain(|id| table.held.contains_key(id));
-            let asks: Vec<_> = table
-                .held
-                .iter()
-                .filter(|(id, standing)| {
-                    !sent.contains_key(*id) && !parked.contains(*id) && !standing.ended()
-                })
-                .map(|(id, standing)| {
-                    let signer = standing.signer.clone();
-                    (*id, standing.body.clone(), signer, standing.network.clone())
-                })
-                .collect();
-            let drops: Vec<u32> = sent
-                .keys()
-                .filter(|id| !table.held.contains_key(*id))
-                .copied()
-                .collect();
-            (asks, drops)
-        };
-        for id in drops {
-            sent.remove(&id);
-            if !watching.send(Watch::Drop { id }) {
-                return false;
+            if !follows.drop_all_but(&table.held) {
+                return Ok(false);
             }
-        }
+            let held = table.held.iter();
+            held.filter(|(id, standing)| {
+                !follows.sent(**id) && !parked.contains(*id) && !standing.ended()
+            })
+            .map(|(id, standing)| {
+                let signer = standing.signer.clone();
+                (*id, standing.body.clone(), signer, standing.network.clone())
+            })
+            .collect()
+        };
         for (id, body, signer, network) in asks {
             let asked = self
                 .client
@@ -442,28 +511,24 @@ impl Pushing<'_> {
                     continue;
                 }
             };
-            sent.insert(id, frame.body.anchor);
+            let follow = self.with_room(follows).await?;
+            follow.sent.insert(id, frame.body.anchor);
             let frame = frame.encode();
-            if !watching.send(Watch::Ask { id, frame }) {
-                return false;
+            if !follow.watching.send(Watch::Ask { id, frame }) {
+                return Ok(false);
             }
         }
-        true
+        Ok(true)
     }
 
-    async fn heard(
-        &self,
-        pushed: Pushed,
-        sent: &mut BTreeMap<u32, Tip>,
-        parked: &mut BTreeSet<u32>,
-    ) {
+    async fn heard(&self, pushed: Pushed, follows: &mut Follows, parked: &mut BTreeSet<u32>) {
         match pushed {
             Pushed::Answer {
                 id,
                 outcome: Outcome::Refused(refusal),
                 ..
             } => {
-                let signed_over = sent.remove(&id);
+                let signed_over = follows.forget(id);
                 if refusal.reason == abi::reason::ANCHOR {
                     if !self.may_ask_again(id) {
                         parked.insert(id);

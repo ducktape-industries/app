@@ -2432,8 +2432,7 @@ fn watch_node_at(
                     return;
                 };
                 let _ = saw.send(Seen::Opened);
-                let mut pushes = pushes.lock().await;
-                serve_watch(socket, watching, &saw, &mut pushes, &cutting).await;
+                serve_watch(socket, watching, &saw, &pushes, &cutting).await;
             });
         }
     });
@@ -2468,12 +2467,13 @@ async fn serve_watch(
     socket: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     watching: bool,
     saw: &std::sync::mpsc::Sender<Seen>,
-    pushes: &mut tokio::sync::mpsc::UnboundedReceiver<noded::Pushed>,
+    pushes: &tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<noded::Pushed>>,
     cut: &tokio::sync::Notify,
 ) {
     use futures::{SinkExt as _, StreamExt as _};
     use tokio_tungstenite::tungstenite::Message;
     let (mut sink, mut heard) = socket.split();
+    let mut stands = std::collections::BTreeSet::new();
     loop {
         let sent = tokio::select! {
             message = heard.next() => {
@@ -2487,18 +2487,29 @@ async fn serve_watch(
                 match abi::decode::<noded::Watch>(&bytes).unwrap() {
                     noded::Watch::Ask { id, frame } => {
                         let frame: noded::Frame = abi::decode(&frame).unwrap();
-                        let outcome = at_ask(&frame.body.payload, id);
+                        let has_room = stands.len() < noded::MOST_LISTED as usize;
+                        let outcome = match has_room {
+                            true => at_ask(&frame.body.payload, id),
+                            false => noded::Outcome::Refused(abi::Refusal::new(
+                                abi::reason::CAPACITY,
+                                "no room on this follow",
+                            )),
+                        };
+                        if !matches!(outcome, noded::Outcome::Refused(_)) {
+                            stands.insert(id);
+                        }
                         let _ = saw.send(Seen::Ask(id, Box::new(frame)));
                         let height = TIP.height;
                         abi::encode(&noded::Pushed::Answer { id, height, outcome })
                     }
                     noded::Watch::Drop { id } => {
+                        stands.remove(&id);
                         let _ = saw.send(Seen::Drop(id));
                         continue;
                     }
                 }
             }
-            Some(pushed) = pushes.recv() => match (watching, pushed) {
+            Some(pushed) = async { pushes.lock().await.recv().await } => match (watching, pushed) {
                 (true, pushed) => abi::encode(&pushed),
                 (false, noded::Pushed::Block { height, root, writes, .. }) => {
                     abi::encode(&noded::Change { height, root, writes })
@@ -3015,6 +3026,21 @@ fn a_covered_view_hears_each_block_and_nothing_is_read_again_when_it_shows() {
         );
     }
     assert_eq!(fake.seen.try_recv().ok(), None, "the node is asked nothing");
+}
+
+#[test]
+fn each_question_is_answered_however_many_stand_of_one_program() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    let questions = u64::from(noded::MOST_LISTED) + 3;
+    for id in 1..=questions {
+        watched(&mut view, id, &id.to_le_bytes());
+    }
+    let is_answered = |event: &wire::Event| matches!(event, wire::Event::Response { result, .. } if result.is_ok());
+    assert!(drained(&view, questions as usize).iter().all(is_answered));
+    let follows = fake.seen.try_iter().filter(|seen| *seen == Seen::Opened);
+    assert_eq!(follows.count(), 2);
 }
 
 fn until_only_these_are_held(fake: &WatchNode, count: usize) {
